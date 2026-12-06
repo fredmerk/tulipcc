@@ -2,7 +2,7 @@
 
 Scope: selected source reviews and Windows build baseline, not a complete audit. All findings remain open unless explicitly linked to another finding. Priorities are provisional investigation/remediation priorities, not validated severity or exploitability. P0 = investigate first (potential critical memory/security impact); P1 = high; P2 = medium; Investigate = insufficient evidence; Release gate = unresolved redistribution evidence. Linked entries retain their original IDs for traceability and are not separate remediation work items. Source evidence is not runtime reproduction. No production changes authorized by this register.
 
-Source revision: audit-baseline c6fee76b30437afa77ad3fe5d9e102aba432f37d; AMY a3bd14b6c6594ac01ee075e30e07c511bb89c471. Source reports retain original line references. Counts: 67 IDs; {"Investigate":3,"P1":30,"Release gate":13,"P2":16,"Linked":2,"P0":3}.
+Source revision: audit-baseline c6fee76b30437afa77ad3fe5d9e102aba432f37d; AMY a3bd14b6c6594ac01ee075e30e07c511bb89c471. Source reports retain original line references. Counts: 70 IDs; {"Investigate":3,"P1":33,"Release gate":13,"P2":16,"Linked":2,"P0":3}.
 
 | ID | Priority | Evidence / topic | Validation / remaining work | Source |
 |---|---|---|---|---|
@@ -73,6 +73,10 @@ Source revision: audit-baseline c6fee76b30437afa77ad3fe5d9e102aba432f37d; AMY a3
 | SEC-007 | P2 | tuliprequests.py:186-188 only catches OSError; tulip.py:297-315 lacks explicit response close/finally | Medium: cleanup on parser/transfer errors; test malformed responses and interrupted downloads. | [Report](SECURITY_AUDIT.md) |
 | SEC-008 | P2 | shared/py/_boot.py:43 marks app valid | Medium: establish ordering relative to audio, filesystem and UI readiness; verify rollback configuration and failure recovery. | [Report](SECURITY_AUDIT.md) |
 | SEC-009 | Investigate | esp32s3/network_wlan.c:241 WIFI_STORAGE_RAM | Investigation: positive driver credential storage policy; inspect user configuration, provisioning, logging, NVS encryption and active services. | [Report](SECURITY_AUDIT.md) |
+
+| ARCH-002 | P1 | esp32s3/main.c:380-440 starts tasks with fixed delays, without local creation result checks | Inject startup failures and verify readiness / cleanup. | [Report](ARCHITECTURE_AUDIT.md) |
+| MEM-009 | P1 | shared/polyfills.c:113-120 Desktop calloc_caps returns malloc(size*count) | Verify zero initialization contract, overflow and actual callers; host regression. | [Report](ARCHITECTURE_AUDIT.md) |
+| EXC-006 | P1 | shared/tsequencer.c:20-25 clears deferred slot regardless of scheduler return | Saturate scheduler in harness; verify delivery or explicit failure and safe publication. | [Report](ARCHITECTURE_AUDIT.md) |
 
 ## Shared validation campaigns
 

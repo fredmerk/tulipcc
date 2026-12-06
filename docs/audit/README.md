@@ -9,3 +9,7 @@ Reports: [licenses](LICENSE_AUDIT.md), [architecture](ARCHITECTURE_AUDIT.md), [c
 Exit criteria: scope and exclusions documented; dependency inventory reviewed; critical paths reviewed; baseline measurements recorded or explicitly blocked; findings triaged with evidence and validation plans. Unresolved licensing questions block affected distribution. Audit completion is not certification.
 
 Local builds and hardware tests require a developer's Windows machine and board. Record logs and exact revisions; do not commit secrets, private data or generated binaries.
+
+## Handoff
+
+Source review consolidation: [architecture](ARCHITECTURE_AUDIT.md), [findings](FINDINGS.md), [47 planned tests](TEST_PLAN.md), [local execution mission](CODEX_AUDIT_MISSION.md), [results register](TEST_RESULTS.md). Source-only review is not exhaustive; licensing, effective configuration and runtime validation remain open. No merge or release authorization.

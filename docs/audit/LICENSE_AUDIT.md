@@ -53,3 +53,16 @@ Review recursive dependencies, asset origins, fonts, ESP-IDF and Windows toolcha
 ## Recursive dependency inventory — first pass
 
 [DEPENDENCY_INVENTORY.csv](DEPENDENCY_INVENTORY.csv) records 27 nested gitlinks: all 22 direct MicroPython children and five children of its pinned Pico SDK. Pinned AMY and TinyCC trees contain no gitlinks. The three top-level gitlinks remain recorded above. The Windows build baseline reports 85 recursive entries; this partial inventory accounts for 30 including the three roots, leaving 55 entries to reconcile. The exact counting convention must be checked against the local recursive status log. Fifteen child license indications come from the pinned MicroPython LICENSE summary, not independent upstream clearance; seven direct children remain unknown. All linkage fields remain unverified. Pico SDK nested upstream URLs are candidates pending .gitmodules verification. One remote tree retrieval failed; no absence of children is inferred from that failure. No dependencies removed or modified. Prioritize BTstack and CYW43 terms, BSD-4-Clause advertising obligations, axtls build exceptions, and target-specific inclusion. Use local recursive status and link maps for final reconciliation; do not infer runtime inclusion from checkout presence.
+
+## Inventory reconciliation and additional pinned evidence
+
+The earlier 30/85 count is historical. DEPENDENCY_INVENTORY.csv now contains 85 rows including the three direct gitlinks, reconciled against the user's recursive status. ASSET_INVENTORY.csv records 439 main-tree assets. Neither inventory is clearance. LICENSE_POLICY.md and tools/audit/check_licenses.py were committed at c6fee76; local execution and CI result pending.
+
+| Component | Exact evidence inspected | Conclusion / remaining work |
+|---|---|---|
+| LodePNG | tulip/shared/lodepng.h header, version 20220109, copyright 2005–2022 Lode Vandevenne | Zlib-style terms; preserve notice and mark altered sources. Separate LVGL copy requires its own check. |
+| miniaudio | AMY pinned src/miniaudio.h header, v0.11.21 2023-11-15 | Header states public domain or MIT-0 choice; inspect full end-of-file license and embedded components before clearance. |
+| SDL2 | https://github.com/libsdl-org/SDL/blob/release-2.30.9/LICENSE.txt | Zlib text inspected for release tag; actual Windows archive and any bundled third-party notices still verify. |
+| ESP-IDF | https://github.com/espressif/esp-idf/blob/4c2820d377d1375e787bcef612f0c32c1427d183/LICENSE | Apache-2.0 root text inspected at baseline revision; component-specific terms, binary blobs and notices remain. |
+
+Remaining blockers: exact transitive dependency license texts, AMY sample rights, fonts and other assets, toolchain redistributables, generated content, source/binary packaging and human review. External provenance references in ASSET_AUDIT.md remain leads until independently matched to files. No legal clearance, no new dependency installed. Obtain maintainer evidence where repository cannot establish rights. Treat unresolved source-distribution rights as well as binary release rights seriously. Local tool approval requires exact package provenance, checksum, license and dependency obligations; no blanket approval for Ruff/LLVM/Cppcheck. See CODEX_AUDIT_MISSION.md for local evidence collection.

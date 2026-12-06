@@ -1,6 +1,6 @@
 # Test plan — Tulip baseline and hardening
 
-Status: proposed, not executed. Reference: [FINDINGS.md](FINDINGS.md), consolidated commit 438b8d6fc09fb922926651030dff55248b6971d7 (67 IDs). Targets: native Windows x64 Desktop (D), TULIP4_R11 ESP32-S3 (E), source/build/document review (R). Host mocks (M) do not establish hardware behavior. All thresholds below are proposed engineering acceptance criteria, not measured results.
+Status: proposed, not executed. Reference: [FINDINGS.md](FINDINGS.md), consolidated commit 438b8d6fc09fb922926651030dff55248b6971d7 (original 67 IDs; three follow-up IDs added below). Targets: native Windows x64 Desktop (D), TULIP4_R11 ESP32-S3 (E), source/build/document review (R). Host mocks (M) do not establish hardware behavior. All thresholds below are proposed engineering acceptance criteria, not measured results.
 
 ## Common protocol
 
@@ -122,4 +122,14 @@ After targeted tests, propose 100 controlled boots and 72-hour nominal soak with
 4. Authorized E measurements and endurance; license evidence work in parallel.
 5. Produce docs/audit/TEST_RESULTS.md with one row per test ID, status, target, revision, exact command, expected/observed, log reference and finding IDs. Keep raw logs local. Record baseline and post-fix results separately.
 
-Do not close findings merely because a test plan exists. All 67 register IDs are mapped above (ranges inclusive); linked IDs retain call-site coverage. Additional open audit work in FINDINGS.md remains open. Release requires separate license clearance, resolved critical findings and reviewed regression evidence.
+Do not close findings merely because a test plan exists. All original 67 register IDs are mapped above (ranges inclusive); linked IDs retain call-site coverage. Additional open audit work in FINDINGS.md remains open. Release requires separate license clearance, resolved critical findings and reviewed regression evidence.
+
+## Follow-up architecture tests
+
+| Test | Findings | Target | Procedure | Acceptance |
+|---|---|---|---|---|
+| T-BUILD-05 | ARCH-002 | M/E | Inject task creation failures and delayed initialization in isolated startup harness | Controlled failure and explicit readiness; no invalid task use |
+| T-MEM-07 | MEM-009 | D/M | Verify calloc_caps returns zeroed storage and handles invalid size products | Correct zero initialization and controlled allocation failure |
+| T-LIFE-07 | EXC-006 | D/M/E | Fill scheduler before a deferred callback becomes due, test publication and teardown | Explicit failure/retry policy, no silent loss or stale callback access |
+
+T-MEM-05 also covers MP heap allocation in main.c:248 before gc_init. Verify ESP-IDF task stack argument units in T-BUILD-05. Total planned procedures: 47, covering 70 register IDs. No execution implied.
