@@ -1,13 +1,24 @@
-param([switch]$BuildOnly, [switch]$SkipBuild)
+param(
+    [switch]$BuildOnly, [switch]$SkipBuild,
+    [string]$ToolchainBin = $env:TULIP_DESKTOP_TOOLCHAIN,
+    [string]$SdlRoot = $env:TULIP_DESKTOP_SDL,
+    [string]$Python = $env:TULIP_DESKTOP_PYTHON
+)
 $ErrorActionPreference = 'Stop'
 $tulipRoot = Split-Path $PSScriptRoot -Parent
 $tulipWindows = Join-Path $tulipRoot 'tulip/windows'
-$tulipTools = Join-Path $tulipRoot '.idf/host/w64devkit/bin'
-$tulipPython = (Get-Command python.exe -ErrorAction Stop).Source.Replace('\', '/')
-$tulipSdl = Join-Path $tulipRoot 'windows/_sdl/SDL2-2.30.9/x86_64-w64-mingw32'
-if (-not (Test-Path $tulipSdl)) {
+if (-not $ToolchainBin) { $ToolchainBin = Join-Path $tulipRoot '.idf/host/w64devkit/bin' }
+$tulipTools = [IO.Path]::GetFullPath($ToolchainBin)
+if (-not $Python) { $Python = (Get-Command python.exe -ErrorAction Stop).Source }
+$tulipPython = $Python.Replace('\', '/')
+$tulipSdl = $SdlRoot
+if (-not $tulipSdl) {
+    $tulipSdl = Join-Path $tulipRoot 'windows/_sdl/SDL2-2.30.9/x86_64-w64-mingw32'
+}
+if (-not $SdlRoot -and -not (Test-Path $tulipSdl)) {
     $tulipSdl = Join-Path $tulipWindows '_sdl/SDL2-2.30.9/x86_64-w64-mingw32'
 }
+$tulipSdl = [IO.Path]::GetFullPath($tulipSdl)
 $tulipOutput = Join-Path $tulipWindows 'build-standard'
 $tulipExe = Join-Path $tulipOutput 'tulip.exe'
 $env:Path = "C:\Program Files\Git\usr\bin;$tulipTools;$env:Path"
