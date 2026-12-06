@@ -1,0 +1,24 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Tulip: preparer le workspace",
+            "type": "process",
+            "command": "${env:windir}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/.vscode/Build-Tulip.ps1", "-PrepareOnly"],
+            "runOptions": { "runOn": "folderOpen" },
+            "problemMatcher": [],
+            "presentation": { "reveal": "silent", "panel": "dedicated" }
+        },
+        {
+            "label": "Tulip: compiler TULIP4_R11",
+            "type": "process",
+            "command": "${env:windir}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/.vscode/Build-Tulip.ps1"],
+            "dependsOn": "Tulip: preparer le workspace",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"],
+            "presentation": { "reveal": "always", "panel": "dedicated" }
+        }
+    ]
+}

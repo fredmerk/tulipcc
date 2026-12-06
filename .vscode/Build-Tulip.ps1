@@ -1,0 +1,30 @@
+param([switch]$PrepareOnly)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Enter-TulipIdf.ps1')
+
+if (-not (Test-Path (Join-Path $tulipRoot '.submodules_ok'))) {
+    Push-Location (Join-Path $tulipRoot 'tulip\shared')
+    try {
+        & 'C:\Program Files\Git\bin\bash.exe' ./grab_submodules.sh
+        if ($LASTEXITCODE -ne 0) { throw 'Tulip submodule setup failed.' }
+    } finally { Pop-Location }
+}
+
+$tulipMake = Join-Path $tulipLocal 'host\w64devkit\bin\make.exe'
+if (-not (Test-Path -LiteralPath $tulipMake)) {
+    throw 'Missing workspace host toolchain (.idf/host/w64devkit). See README-esp-idf.md.'
+}
+& $tulipMake -C (Join-Path $tulipRoot 'micropython\mpy-cross') `
+    "BUILD=$($tulipRoot.Replace('\', '/'))/.idf/mpy-cross" `
+    "CC=$($tulipLocal.Replace('\', '/'))/host/w64devkit/bin/gcc.exe" `
+    "PYTHON=$($tulipPython.Replace('\', '/'))" -j4
+if ($LASTEXITCODE -ne 0) { throw 'mpy-cross build failed.' }
+if (-not (Test-Path -LiteralPath $env:MICROPY_MPYCROSS)) {
+    throw 'mpy-cross executable was not generated.'
+}
+if ($PrepareOnly) {
+    Write-Host 'Tulip CC is ready. Press Ctrl+Shift+B to build.'
+    exit 0
+}
+& $tulipPython (Join-Path $env:IDF_PATH 'tools\idf.py') -DMICROPY_BOARD=TULIP4_R11 build
+exit $LASTEXITCODE

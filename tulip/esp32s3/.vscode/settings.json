@@ -1,0 +1,25 @@
+{
+    "idf.customExtraVars": {
+        "IDF_PATH": "${workspaceFolder}/../../.idf/esp-idf-v5.4.1",
+        "IDF_TOOLS_PATH": "${workspaceFolder}/../../.idf/tools",
+        "IDF_PYTHON_ENV_PATH": "${workspaceFolder}/../../.idf/tools/python_env/idf5.4_py3.11_env",
+        "IDF_TARGET": "esp32s3",
+        "MICROPY_MPYCROSS": "${workspaceFolder}/../../.idf/mpy-cross/mpy-cross.exe",
+        "TEMP": "${workspaceFolder}/../../.idf/tmp",
+        "TMP": "${workspaceFolder}/../../.idf/tmp",
+        "TMPDIR": "${workspaceFolder}/../../.idf/tmp",
+        "CCACHE_DIR": "${workspaceFolder}/../../.idf/cache/ccache",
+        "XDG_CACHE_HOME": "${workspaceFolder}/../../.idf/cache",
+        "IDF_COMPONENT_CACHE_PATH": "${workspaceFolder}/../../.idf/cache/components",
+        "PIP_CACHE_DIR": "${workspaceFolder}/../../.idf/cache/pip",
+        "Path": "C:\\Program Files\\Git\\bin;C:\\Program Files\\Git\\usr\\bin;${env:Path}"
+    },
+    "idf.buildPath": "${workspaceFolder}/build",
+    "idf.sdkconfigFilePath": "${workspaceFolder}/build/sdkconfig",
+    "idf.cmakeCompilerArgs": [
+        "-G", "Ninja", "-DPYTHON_DEPS_CHECKED=1", "-DESP_PLATFORM=1",
+        "-DMICROPY_BOARD=TULIP4_R11", "-DIDF_TARGET=esp32s3"
+    ],
+    "idf.flashType": "UART",
+    "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json"
+}
