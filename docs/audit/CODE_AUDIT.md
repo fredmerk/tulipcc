@@ -14,3 +14,17 @@ Scope: selected Tulip C/Python sources, not exhaustive; no runtime reproduction 
 | CODE-005 | shared/amy_connector.c:538-539, shared/modtulip.c:314-318,337-341, shared/display.c:1166 onward | Medium pending allocator contract: local allocation checks absent at selected sites. Trace malloc_caps/calloc_caps and inject allocation failures. |
 
 Also inspected MIDI Python callback references and GT911 source screening; no comprehensive conclusion. Existing BUILD-001 compiler warning remains separate. No code fixes or dependency changes. Next inspect allocator implementation, MIDI producer contexts, display/UI ownership and Python app lifecycle; run host tests and static analysis after tool license review.
+
+## Graphics, LVGL and touch review — 2026-12-06
+Manual source review, no runtime measurements. ESP32 GT911 task polls with 10/portTICK_PERIOD_MS delay and I2C transaction overhead; held timeout 150 ms (gt911_touchscreen.c:134-187). LVGL input timer configured to 5 ms (display.c:1125-1130), not a guaranteed service period. VSYNC calls display_frame_done_generic (esp32s3_display.c:23-29; display.c:183-203), which schedules LVGL through MicroPython. Touch edges also schedule LVGL (ui.c). LVGL partial RGB332 flush copies into scanout background (display.c:1016-1027); GDMA bounce callback composes background, text and sprites (233-285).
+
+| ID | Evidence | Risk and validation |
+|---|---|---|
+| GFX-001 | modtulip.c:1190-1252 LVGL runs via MP scheduler; comments document historical saturation | High: variable GUI latency under Python load; measure enqueue-to-run, render duration and GC correlation. |
+| GFX-002 | modtulip.c:1205-1210 volatile check/set without atomic claim | High conditional: concurrent VSYNC/touch producers can duplicate claims; trace cores and critical sections. |
+| GFX-003 | modtulip.c:1255-1259 ignores scheduling result despite must-never-drop comment; ui.c single pending down latch, display.c:1043-1073 consumes it | High conditional: lost Python edge callbacks or coalesced rapid taps; stress test with scheduler saturation and multiple taps. LVGL latch is separate from Python callbacks. |
+| GFX-004 | display.c:183-203,233-285 and esp32s3_display.c LCD callbacks | High investigation: per-line composition and per-frame scrolling in LCD callback contexts; measure worst-case execution, deadlines and IRAM/cache safety, not just averages. |
+| GFX-005 | display.c:1016-1027 writes background concurrently scanned by bounce callback | Medium: potential tearing; confirm ownership and synchronization elsewhere before asserting race. |
+| GFX-006 | esp32s3_display.c:197-221 ignores notification timeout result; display.c:230-231,284-285 updates shared counters | Medium: FPS and utilization may be inaccurate; count actual VSYNC and snapshot counters safely. |
+
+Positive design features: partial LVGL render, RGB332 storage, DMA bounce buffers, touch coordinate clamping, held timeout, down latch and coalescing of repeated scheduler requests. No evidence yet that these mechanisms cause observed latency. Proposed measurement stages: GT911 read completion, touch publication, scheduler enqueue/start, LVGL input processing, flush completion, physical display response; p50/p95/p99/max, dropped edges, queue occupancy, audio underruns, idle and stressed conditions. Compare Windows and ESP32 without treating desktop timings as hardware evidence. No code changes. Do not move LVGL to another task without resolving MicroPython callback/GC ownership and LVGL thread safety.
