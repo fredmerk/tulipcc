@@ -42,3 +42,19 @@ Pinned AMY a3bd14b6c6594ac01ee075e30e07c511bb89c471. Reviewed src/i2s.c:290-469,
 | AUD-006 | Tulip amy_connector.c:65-67 overload notification ignores scheduler return | Medium: UI notification may be lost; separate from engine recovery; overlaps CODE-003. |
 
 Measurement plan: per-block elapsed and lock wait distributions, worker imbalance, I2S return codes/partial transfers, actual DMA underruns, task stack high-water marks, heap and overload recovery under polyphony, patch changes, MIDI bursts, UI interaction and WiFi. Verify task priorities/affinities and build macros from local compile commands before tuning. No code changes, no runtime tests, no dependency updates. Do not lower audio priority or split render lock without evidence. Existing BUILD-001 MIDI diagnostic remains open.
+
+## Python application lifecycle and resource ownership — 2026-12-06
+Manual review of shared/py/ui.py, tulip.py, midi.py, sequencer.py, synth.py, juno6.py, drums.py, voices.py and _boot.py. No runtime tests. Paths below relative to tulip/shared/py.
+
+| ID | Evidence | Risk / validation |
+|---|---|---|
+| LIFE-001 | ui.py:94-95,118 creates screen and keyboard group; 188-213 and 285-290 delete children but not explicitly screen/group | High conditional native resource retention; inspect LVGL binding ownership/finalizers and keypad detachment, count native objects across cycles. |
+| LIFE-002 | ui.py:188-213 invokes deactivate and quit callbacks before cleanup without finally | High: callback exception aborts subsequent cleanup; inject exceptions at each stage. |
+| LIFE-003 | sequencer.py:116-129 monotonic SEQUENCE_TAG; 169-172 clear removes events but does not recycle tag; comment explicitly documents 256 default limit | High: finite tag exhaustion with repeated sequence construction in same module lifetime; verify actual config and AMY out-of-range behavior; test 300+ creations and independent sequences. |
+| LIFE-004 | midi.py:284-314 global callback set; juno6.py:642-643 unregisters on quit, 663 registers | High conditional: failed/missing teardown retains callback and referenced state; test callback counts and exceptions. |
+| LIFE-005 | ui.py:121 registry keyed by name, 209 deletes by name; tulip.py:344-355 reload removes sys.modules entry only | Medium: duplicate names and retained module/global references; trace launcher and import ownership before claiming leak. |
+| LIFE-006 | ui.py:212 gc.collect before repl_screen.present | Medium: synchronous GC may delay UI and cannot reclaim still-rooted/native resources; measure duration and heap after quiescence. |
+| LIFE-007 | midi.py:308-314 drains until empty and invokes callbacks without local exception isolation | Medium: sustained producer or failing callback can delay scheduler and other consumers; test burst load and callback failure. |
+| LIFE-008 | midi.py:70-73 sets self.arpeggiator_per_channel.synth = None rather than indexed entry | Medium: apparent attribute assignment on mapping; verify mapping type and exercise removal. |
+
+Positive: explicit app callbacks, child deletion, Juno MIDI unregister, drums clears both sequences (drums.py:267-270), synth.release sends num_voices=0 (synth.py:137-143). Background audio and inactive apps may intentionally persist; distinguish ownership from leaks. Proposed lifecycle resource registry, idempotent close and exception-safe rollback, bounded reusable tag allocation, callback ownership and generation checks; design only, no fixes. Test 1000 launch/switch/close cycles, 300+ sequence creations, duplicate app names, injected exceptions, pending callbacks and active notes. Track Python heap after GC, native heap/PSRAM largest free block, LVGL screen/group counts, callback/sequence counts, AMY voices and audio deadlines. No claim of measured leak or stability. Update central findings in later triage.
