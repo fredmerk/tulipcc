@@ -1,4 +1,7 @@
 .DS_Store
+# Workspace-local ESP-IDF SDK, tools and Python environment
+/.idf/
+/windows/_sdl/
 __pycache__
 tulip/macos/gon_config.json
 esp-idf/components/bootloader/subproject/dependencies.lock
