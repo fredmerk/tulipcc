@@ -1,0 +1,35 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Tulip: compiler TULIP4_R11",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/.vscode/Build-Tulip.ps1\"",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Tulip: compiler et flasher TULIP4_R11",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/.vscode/Build-Tulip.ps1\" -Flash",
+            "cwd": "${workspaceFolder}",
+            "env": { "TULIP_FLASH_PORT": "${input:tulipFlashPort}" }
+        },
+        {
+            "name": "Tulip: simuler Windows",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/.vscode/Simulate-Tulip.ps1\"",
+            "cwd": "${workspaceFolder}"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "tulipFlashPort",
+            "type": "promptString",
+            "description": "Port serie Tulip (COM3, COM4...). Vide : detection automatique ESP-IDF.",
+            "default": ""
+        }
+    ]
+}

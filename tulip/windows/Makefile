@@ -71,13 +71,16 @@ LVGL_BINDING_DIR = $(TOP)/../lv_binding_micropython_tulip
 LVGL_DIR = $(LVGL_BINDING_DIR)/lvgl
 LVGL_GENERIC_DRV_DIR = $(LVGL_BINDING_DIR)/driver/generic
 INC += -I$(LVGL_BINDING_DIR) -I.
-ALL_LVGL_SRC = $(shell find $(LVGL_DIR) -type f)
+# Enumerate with make itself: native Windows find/glob handling differs from
+# the Unix tools used by the cross-build.
+rwildcard = $(foreach d,$(wildcard $1*),$(call rwildcard,$d/,$2) $(filter $(subst *,%,$2),$d))
+ALL_LVGL_SRC = $(call rwildcard,$(LVGL_DIR)/,*)
 LVGL_PP = $(BUILD)/lvgl/lvgl.pp.c
 LVGL_MPY = $(BUILD)/lvgl/lv_mpy.c
 LVGL_MPY_METADATA = $(BUILD)/lvgl/lv_mpy.json
 QSTR_GLOBAL_DEPENDENCIES += $(LVGL_MPY)
 CFLAGS_MOD += $(LV_CFLAGS)
-SRC_C += $(shell find $(LVGL_DIR)/src -type f -name '*.c')
+SRC_C += $(call rwildcard,$(LVGL_DIR)/src/,*.c)
 CFLAGS += -DLV_CONF_INCLUDE_SIMPLE
 CFLAGS += -DSTATIC=static
 

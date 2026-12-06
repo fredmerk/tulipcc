@@ -1,5 +1,6 @@
 # Build + downloaded-dependency artifacts (not source).
 build-*/
+build-native.log
 _sdl/
 dev/
 *.exe

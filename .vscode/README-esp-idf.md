@@ -5,6 +5,34 @@ Ouvrir **tulipcc.code-workspace** à la racine. **Tulip CC** est le projet ESP-I
 
 ## Utilisation
 
+### Lanceurs VS Code
+
+Dans **Exécuter et déboguer** (**Ctrl+Maj+D**), sélectionner un lanceur puis
+cliquer sur le triangle vert ou appuyer sur **Ctrl+F5** :
+
+| Lanceur | Action |
+| --- | --- |
+| **Tulip: compiler TULIP4_R11** | Prépare l'environnement et compile le firmware. |
+| **Tulip: compiler et flasher TULIP4_R11** | Demande le port COM, compile puis flashe la carte connectée. |
+| **Tulip: simuler Windows** | Compile et lance Tulip Desktop pour Windows. |
+
+Dans le workspace à deux dossiers, les lanceurs sont associés au dossier
+**Sources**. Ils exécutent les scripts dans un terminal ; ils ne proposent
+pas encore de débogage matériel ni de points d'arrêt.
+Les mêmes actions sont disponibles via **Terminal > Exécuter la tâche**.
+
+Pour le flash, saisir par exemple `COM3` ou laisser vide pour la détection
+automatique ESP-IDF. Le flash concerne le firmware ; les exemples de
+`tulip/fs/` nécessitent leur transfert séparé sur le système de fichiers.
+
+En ligne de commande :
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Tulip.ps1 -Flash -Port COM3
+```
+
+### Compilation
+
 La tâche **Tulip: preparer le workspace** s'exécute à l'ouverture : elle active
 ESP-IDF et vérifie/recompile mpy-cross depuis les sources du dépôt. Si VS Code
 le demande, autoriser les tâches automatiques pour ce dossier.
@@ -29,6 +57,34 @@ Ajouter `-PrepareOnly` pour seulement vérifier les prérequis.
 Les résultats sont dans `tulip/esp32s3/build/`.
 
 ## Validation sur ce workspace
+
+### Simulateur Windows
+
+Le lanceur **Tulip: simuler Windows** compile le port natif `tulip/windows`
+avec le GCC/Make portable du workspace, puis ouvre Tulip Desktop.
+Il utilise Git Bash, Python (avec numpy pour générer les banques de sons),
+et SDL2 2.30.9 déjà extrait dans `windows/_sdl/` ou `tulip/windows/_sdl/`.
+Il ne nécessite ni Docker ni activation ESP-IDF.
+
+Depuis la racine du dépôt :
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Simulate-Tulip.ps1
+```
+
+Ajouter `-BuildOnly` pour compiler sans lancer, ou `-SkipBuild` pour lancer
+la dernière compilation. L'exécutable et SDL2.dll sont dans
+`tulip/windows/build-standard/`. Les exemples et les fichiers utilisateur
+du simulateur sont dans `build-standard/data/Documents/tulipcc/`.
+Le lancement actualise les exemples dans `sys/` et conserve `user/`.
+
+Validation : compilation native réussie, fenêtre **Tulip Desktop** ouverte
+et réactive. Imports `tulip`, `lvgl`, `amy` et `ulab.numpy` vérifiés ;
+`numpy.sum(numpy.array([1, 2, 3]))` renvoie `6.0`.
+Les essais lancés par l'agent dans son environnement isolé n'ont pas accès
+au périphérique audio ; le lancement Windows normal fonctionne.
+
+### Firmware ESP32-S3
 
 Compilation complète réussie avec ESP-IDF 5.4.1 et TULIP4_R11 :
 `micropython.bin` (3 348 160 octets), `micropython.elf`, bootloader et table
