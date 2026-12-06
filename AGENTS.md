@@ -1,5 +1,21 @@
 # Agent Instructions for `tulipcc`
 
+## Fork-specific engineering policy (takes precedence over upstream instructions below)
+
+- During audit-baseline, observe, measure and document. Do not change application behavior, dependency pins, or production configuration. Instrumentation must be opt-in, separately reviewable and justified.
+- Correctness, stability, audio continuity and reproducibility take precedence over features. Measure before optimizing. Avoid stylistic rewrites. Keep generic upstream fixes separate from Modula-specific changes.
+- Preserve exact dependency revisions during the audit, including AMY. Upstream pin-update instructions below apply only to explicitly approved dependency updates.
+- Never deploy to upstream services, publish releases, flash hardware, or merge to main without explicit authorization. Use the fork's own branch and resources.
+- Use workspace-relative paths; never assume upstream developers' local paths exist. On Windows use the documented native workspace build tasks; do not require WSL or change global tool settings. Preserve existing Linux/macOS support.
+- Inspect and record submodule diffs, including staged changes and untracked files. Expected build patches are not evidence that every local modification is legitimate. Do not reset or commit submodule changes without approval.
+- Before adding any third-party code, dependency (including transitive dependencies), asset, font, sample, preset or documentation, identify exact origin, version, license and applicable obligations. Public availability is not permission. Preserve copyright, attribution, notices and modification disclosures; check compatibility and source distribution obligations. Never relicense third-party work without authorization. If unclear, stop introduction/distribution and request human review. Record evidence in the license inventory. Automated scanners assist but do not establish legal compliance.
+- For each finding record source revision, file/function, evidence, impact, severity, confidence, reproduction and proposed validation. Distinguish hypotheses from confirmed defects. Never claim tests were run when they were not.
+- Explicitly review memory ownership, allocation failures, bounds, concurrency, lock ordering, task priorities, ISR safety, callback queues, audio deadlines and error recovery. Do not introduce blocking operations into real-time paths.
+- Tests must be reproducible with recorded tool versions, hardware, configuration and workload. Desktop results do not prove ESP32 timing or hardware correctness.
+- No stable release with unresolved critical defects or unresolved licensing obligations. Report untested targets and limitations.
+- Follow [audit plan](docs/audit/README.md) and maintain [findings](docs/audit/FINDINGS.md). Use Markdown and GitHub issues; no additional specification framework required.
+
+
 ## Worktree File Editing
 
 When working in a worktree, **always use relative paths** or the full worktree path for file edits. Never use `/Users/bwhitman/outside/tulipcc/tulip/...` — that's the main repo, not the worktree. The worktree is at the current working directory. Using main repo paths will silently edit the wrong copy and the changes won't appear in your build or in VS Code. This applies to all files including submodules like `amy/`.

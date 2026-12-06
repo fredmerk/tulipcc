@@ -1,0 +1,21 @@
+# Codex local baseline mission — native Windows
+
+Read AGENTS.md and docs/audit/{README,FINDINGS,TEST_PLAN,ARCHITECTURE_AUDIT,LICENSE_POLICY,SECURITY_AUDIT,PERFORMANCE_BASELINE}.md. Stay on audit-baseline. No production fixes, dependency pin updates, global configuration changes, WSL, release, merge, or hardware flashing without explicit authorization. Use C:\WORSPACE\tulipcc or actual root discovered locally. Minimize quota by completing a bounded batch, report blockers rather than retrying indefinitely.
+
+## Batch A — no new tools, no hardware
+1. Record git rev-parse HEAD, git status, git submodule status --recursive, staged/unstaged submodule diffs and installed tool versions. Preserve expected patches, never reset them.
+2. Run python tools/audit/run.py --tool syntax --report .idf/audit/python.json and python tools/audit/check_licenses.py; also --release (expected nonzero). Record exit codes and CI status if accessible. Do not alter baseline inventory to force success. Test unreviewed changes only in disposable checkout.
+3. Locate actual ESP32 compile_commands.json, sdkconfig, map, bootloader config and partition table. Extract relevant CONFIG_FREERTOS_HZ, secure boot, flash encryption, rollback, anti-rollback, PSRAM, heap, task stack units and AMY compile definitions. Record source vs effective config, not physical eFuse state. Inspect current warnings including BUILD-001. Record Windows executable imports, actual build commands/database availability and frozen manifest. Do not remove dependencies.
+4. Re-run existing documented tests from BUILD_BASELINE.md; report exact commands, outputs and exit codes. Record Desktop launch if safe; no claim of audio correctness without measurement.
+
+## Batch B — tool readiness and host tests
+5. Inventory installed Ruff/Cppcheck/Clang-Tidy and compiler sanitizer support. For each missing/unreviewed tool, propose exact version, upstream URL, checksum, license and applicable transitive obligations; stop that installation until human approval. Do not change global PATH. Existing reviewed tools only: run tools/audit/run.py with --approved-version and real --database for C/C++; separate ESP32 and Desktop databases. Preserve unsupported flags and failures, no silent suppression. No automatic fixes.
+6. Establish separate opt-in sanitizer build feasibility. Do not modify production configuration. If native Windows ASan/UBSan unavailable, document reason and propose separate reviewed host alternative, no WSL assumption. Build minimal isolated test harnesses for T-MEM-01 and T-MEM-07, then other memory/lifecycle/MIDI tests as feasible. Use synthetic fixtures, no third-party media. Record baseline failures, do not fix production. Run existing MicroPython application tests on real runtime where possible.
+7. T-SEC-01/02: local isolated test endpoints and mock partitions only, dummy credentials; inspect generated configuration; no actual OTA, external probing or destructive tests. T-SEC-03 onward as feasible within isolated harnesses. Report service/advisory evidence separately, no unverified vulnerability claims.
+
+## Batch C — hardware, only after separate authorization
+8. Obtain task list, affinities/priorities, actual stack high-water marks, tick rate, heap by capability, scheduler occupancy, touch latency, audio block timing/lock waits and underruns. Use opt-in instrumentation and fixed nominal/stress workloads from TEST_PLAN. Verify recovery/backup before flashing; no eFuse writes or destructive update tests. Plan 100 boots and 72h endurance separately; do not claim these completed in a short session.
+
+## Deliverables and stopping rules
+
+Update TEST_RESULTS.md with test ID, target, revision, exact command, expected/observed, exit/status, local log path, findings, evidence confidence. Update PERFORMANCE_BASELINE.md only for measured results. Record baseline failures and blockers explicitly. No secrets, absolute personal paths, generated binaries or raw logs committed. Commit only audit docs and separately reviewable harnesses/scripts; push audit-baseline. Do not merge main. Stop after Batch A with a concise report and proposed Batch B tool approvals; do not burn quota on unavailable tools. Subsequent batches are separately authorized. No requirement that baseline tests pass; objective is reliable evidence. No issue closure or release clearance.
