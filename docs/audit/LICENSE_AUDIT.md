@@ -14,3 +14,38 @@ Inventory each component, including vendored files, nested submodules, build too
 | ESP-IDF, LVGL, ulab, toolchains and other dependencies | Resolve exact versions | Pending inventory | Pending |
 
 Verify pins against baseline tree before relying on them. Evaluate SPDX/REUSE and ScanCode after reviewing their own provenance and licenses. No blanket relicensing or automated clearance.
+
+## Evidence review — 2026-12-06
+
+Status: partial; no distribution clearance. Direct gitlinks verified against audit branch tree df08b3d84f6640bd2f6350f1bd67f13a4e4edc5c.
+
+| Component | Evidence path | Observed license | Remaining work |
+|---|---|---|---|
+| Tulip | LICENSE | MIT, Brian Whitman 2017–2022 | Per-file exceptions |
+| AMY | pinned LICENSE | MIT, Brian Whitman and Daniel PW Ellis 2022 | Assets and embedded third parties |
+| MicroPython | pinned LICENSE | MIT, Damien P. George 2013–2024, exceptions listed | Nested dependencies and actual linkage |
+| TinyCC | pinned COPYING | LGPL 2.1 text | Per-file version terms and distribution obligations |
+| LVGL bindings | lv_binding_micropython_tulip/LICENSE | MIT, LVGL 2019–2021 | Core and embedded libraries separately |
+| LZ4 | lv_binding_micropython_tulip/lvgl/src/libs/lz4/LICENSE | BSD-2-Clause | Build inclusion |
+| pycparser | lv_binding_micropython_tulip/pycparser/LICENSE | BSD-3-Clause | Build/distribution scope |
+| PLY 3.10 | lv_binding_micropython_tulip/pycparser/pycparser/ply/LICENSE | BSD-3-Clause | Build/distribution scope |
+| ulab | tulip/shared/ulab/LICENSE | MIT | Per-file review |
+| xcc700 | tulip/shared/3rdparty/xcc700/LICENSE | MIT | Per-file review |
+| Web esptool | tulip/amyboardweb/static/esptool/license.md | MIT | Bundled dependencies |
+| SDL2 macOS | tulip/macos/SDL2.framework/Versions/A/Resources/License.txt | Zlib | Exact binary version and Windows archive separately |
+
+### LIC-001 — TinyCC
+
+Pinned upstream: https://github.com/TinyCC/tinycc/blob/97a6d8c75f40fd7eaf7646c131e65023fb3f01ec/COPYING . The macOS Makefile conditionally adds libtcc.a to LDFLAGS when present, for runtime C DSP plugins. This establishes a static-link build option, not proof that any released binary contains it. Review LGPL 2.1 sections 4–6, source and relinking provisions, actual release artifacts and other targets. Do not approve affected releases until resolved.
+
+### LIC-002 — MicroPython
+
+Pinned upstream: https://github.com/micropython/micropython/blob/82e69df33e379bf491bea647e217d6d56c5b8090/LICENSE . Root Tulip notice cites 2013–2022 while pinned upstream cites 2013–2024. Review notice completeness. Upstream inventory labels crypto-algorithms NONE; investigate actual file terms and inclusion rather than infer infringement.
+
+### LIC-003 — AMY audio assets
+
+Pinned manifest: https://github.com/shorepine/amy/blob/a3bd14b6c6594ac01ee075e30e07c511bb89c471/sounds/gamma9001/manifest.json . 155 entries; banks: Roland TR-808, Roland TR-909, Linn 9000, Univox Micro Rythmer 12, Tokyo Synthetics, 80s Power Kit, Percussion, Acoustic Percussion, Extras. Manifest fields: bank, bank_name, name, file, root, frames, seconds. No explicit license or original recording provenance field. Shared tulip.mk generates and links amy/build/drums_bin.c from Gamma9001. Desktop build inclusion is specified; inspect actual binary and firmware packaging separately. AMY root MIT alone is insufficient evidence of rights in third-party recordings. Obtain provenance and redistribution permissions or replace with cleared assets. No infringement established.
+
+### Next checks
+
+Review recursive dependencies, asset origins, fonts, ESP-IDF and Windows toolchain notices, release packaging and link maps. Preserve all original notices. No source changes, dependency changes or release approval in this pass. Automated checks remain planned, not installed.
