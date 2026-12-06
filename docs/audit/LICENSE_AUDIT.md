@@ -49,3 +49,7 @@ Pinned manifest: https://github.com/shorepine/amy/blob/a3bd14b6c6594ac01ee075e30
 ### Next checks
 
 Review recursive dependencies, asset origins, fonts, ESP-IDF and Windows toolchain notices, release packaging and link maps. Preserve all original notices. No source changes, dependency changes or release approval in this pass. Automated checks remain planned, not installed.
+
+## Recursive dependency inventory — first pass
+
+[DEPENDENCY_INVENTORY.csv](DEPENDENCY_INVENTORY.csv) records 27 nested gitlinks: all 22 direct MicroPython children and five children of its pinned Pico SDK. Pinned AMY and TinyCC trees contain no gitlinks. The three top-level gitlinks remain recorded above. The Windows build baseline reports 85 recursive entries; this partial inventory accounts for 30 including the three roots, leaving 55 entries to reconcile. The exact counting convention must be checked against the local recursive status log. Fifteen child license indications come from the pinned MicroPython LICENSE summary, not independent upstream clearance; seven direct children remain unknown. All linkage fields remain unverified. Pico SDK nested upstream URLs are candidates pending .gitmodules verification. One remote tree retrieval failed; no absence of children is inferred from that failure. No dependencies removed or modified. Prioritize BTstack and CYW43 terms, BSD-4-Clause advertising obligations, axtls build exceptions, and target-specific inclusion. Use local recursive status and link maps for final reconciliation; do not infer runtime inclusion from checkout presence.
