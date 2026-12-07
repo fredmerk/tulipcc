@@ -63,6 +63,37 @@ def make_metrics(target, artifacts, slot):
     return metrics
 
 
+# These are the only expected local bootstrap paths identified in BUILD_BASELINE.md.
+# A flag does not certify their contents: the operator must review the exact diffs.
+BOOTSTRAP_PATHS = {"mpy-cross/Makefile", "mpy-cross/Makefile.bak",
+                   "ports/esp32/mpconfigport.h"}
+
+
+def reviewed_bootstrap_fingerprint():
+    if git("status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=dirty"):
+        raise ValueError("Tracked root changes or gitlink revision changes prevent bootstrap comparison")
+    root_status = git("status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=none")
+    entries = [item for item in root_status.split(b"\0") if item]
+    if any(item != b" M micropython" for item in entries):
+        raise ValueError("Unexpected root/submodule status; review separately")
+    submodules = git("submodule", "status", "--recursive")
+    if any(line.startswith((b"+", b"U")) for line in submodules.splitlines()):
+        raise ValueError("Recursive gitlink mismatch or conflict")
+    mp = ROOT / "micropython"
+    raw = git("-C", str(mp), "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+    changed = {}
+    for item in (item for item in raw.split(b"\0") if item):
+        status, name = item[:2], item[3:].decode("utf-8")
+        if name not in BOOTSTRAP_PATHS or status not in (b" M", b"M ", b"MM", b"??"):
+            raise ValueError("Unexpected MicroPython change; inspect submodule status")
+        changed[name] = digest_file(mp / name)
+    # Hash contents, not staging flags, so identical staged/unstaged expected
+    # patches can be compared. Review original diffs/untracked files beforehand.
+    if not changed:
+        raise ValueError("No bootstrap changes found; omit --reviewed-bootstrap for a clean build")
+    return digest_json(changed)
+
+
 def capture(args):
     if not STAGE.fullmatch(args.stage):
         raise ValueError("Use a simple stage identifier")
@@ -79,16 +110,19 @@ def capture(args):
     log = digest_file(args.build_log)
     if not log["bytes"]:
         raise ValueError("Empty build log")
-    # Include effective slot capacity in comparison identity.
-    identity = digest_json({"profile": profile, "ota_slot_bytes": args.slot_bytes})
     status = git("status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=none")
     submodules = git("submodule", "status", "--recursive")
+    bootstrap = reviewed_bootstrap_fingerprint() if args.reviewed_bootstrap else None
+    # Keep clean and reviewed bootstrap builds in distinct comparison series.
+    identity = digest_json({"profile": profile, "ota_slot_bytes": args.slot_bytes,
+                            "reviewed_bootstrap_fingerprint": bootstrap})
     now = datetime.now(timezone.utc)
     record = {
         "schema": 1, "stage": args.stage, "captured_at": now.isoformat(),
         "revision": revision, "target": args.target, "profile_id": identity,
         "profile": profile, "provenance": "operator-attested successful build; artifact hashes captured locally",
         "tracked_worktree_dirty": bool(status),
+        "reviewed_bootstrap_fingerprint": bootstrap,
         "tracked_status_sha256": hashlib.sha256(status).hexdigest(),
         "recursive_gitlinks_sha256": hashlib.sha256(submodules).hexdigest(),
         "build_log": log, "artifacts": artifacts, "metrics": metrics,
@@ -125,10 +159,10 @@ def trend(records, metric):
             continue
         value = r["metrics"][metric]
         profile = r.get("profile_id")
-        # A dirty checkout or incomplete historical profile cannot establish a
-        # strict comparable series. Keep the value visible, without a delta.
+        # Dirty snapshots need explicitly reviewed, matching bootstrap content.
+        # Incomplete historical profiles remain visible without a delta.
         key = (r["target"], profile)
-        comparable = bool(profile) and r.get("tracked_worktree_dirty") is False
+        comparable = bool(profile) and (r.get("tracked_worktree_dirty") is False or bool(r.get("reviewed_bootstrap_fingerprint")))
         delta = value - previous[key] if comparable and key in previous else None
         if comparable:
             previous[key] = value
@@ -158,6 +192,8 @@ def main():
     c.add_argument("--artifact", action="append", required=True)
     c.add_argument("--report-file", action="append", default=[])
     c.add_argument("--slot-bytes", type=int)
+    c.add_argument("--reviewed-bootstrap", action="store_true",
+                   help="Operator reviewed expected MicroPython bootstrap diffs; fingerprint exact changed files")
     c.add_argument("--history", type=Path, default=HISTORY)
     c.set_defaults(handler=capture)
     r = commands.add_parser("report")

@@ -8,7 +8,7 @@ Record both targets before the first functional correction, after every successf
 
 ## Initial host utility
 
-`tools/audit/footprint.py` uses Python standard library and Git, does not build, flash, install tools or modify production files. It records file sizes and SHA-256, HEAD, status and recursive submodule status digests, explicit profile, effective OTA capacity and optional evidence report hashes. It relies on the operator to identify the actual freshly built artifact and successful log: a matching HEAD alone cannot prove binary provenance. Save exact build command, relevant config hashes, tool versions, staged/unstaged/untracked submodule changes and fixture information in local build evidence. Expected dirty MicroPython bootstrap state must be documented; current automatic strict comparison excludes dirty checkouts rather than silently normalizing them. A reviewed normalized source fingerprint for expected patches is future work.
+`tools/audit/footprint.py` uses Python standard library and Git, does not build, flash, install tools or modify production files. It records file sizes and SHA-256, HEAD, status and recursive submodule status digests, explicit profile, effective OTA capacity and optional evidence report hashes. It relies on the operator to identify the actual freshly built artifact and successful log: a matching HEAD alone cannot prove binary provenance. Save exact build command, relevant config hashes, tool versions, staged/unstaged/untracked submodule changes and fixture information in local build evidence. Expected dirty MicroPython bootstrap state must be documented. After inspecting actual staged/unstaged/untracked changes against BUILD_BASELINE.md and explicitly reviewing them, the operator may add `--reviewed-bootstrap`. The tool rejects unexpected tracked root changes, gitlink mismatches and unexpected MicroPython paths/statuses, hashes exact contents of the known bootstrap files, and includes that fingerprint in the series identity. This is not a license or patch approval; the operator must review contents, and ignored/untracked root build inputs remain an evidence obligation. Clean and reviewed-bootstrap builds remain separate series. Other dirty snapshots cannot yield deltas.
 
 Create a local JSON profile (example shape only; replace every placeholder with actual evidence):
 ```json
@@ -31,7 +31,7 @@ python tools/audit/footprint.py report --metric app_bytes
 python tools/audit/footprint.py report --metric ota_free_bytes
 python tools/audit/footprint.py report --metric exe_bytes
 ```
-The OTA slot value is historical; confirm actual generated partition layout (use smallest supported OTA slot if unequal). Optional artifact names bootloader, partition_table, system, drums, sdl, etc. produce separate byte metrics; do not sum overlapping/alternative images. Use --report-file map=path or size_components=path to retain report hash without committing raw report. The initial collector does not parse these reports. Report delta is absolute bytes versus preceding comparable snapshot; historical entries and dirty snapshots display n/a. No fabricated zero for missing metrics. Negative OTA headroom exits 2 after storing evidence. A failed build is not a size result.
+The OTA slot value is historical; confirm actual generated partition layout (use smallest supported OTA slot if unequal). Optional artifact names bootloader, partition_table, system, drums, sdl, etc. produce separate byte metrics; do not sum overlapping/alternative images. Use --report-file map=path or size_components=path to retain report hash without committing raw report. The initial collector does not parse these reports. Report delta is absolute bytes versus preceding comparable snapshot; historical entries and unreviewed dirty snapshots display n/a. No fabricated zero for missing metrics. Negative OTA headroom exits 2 after storing evidence. A failed build is not a size result.
 
 ## Planned extensions
 
@@ -39,8 +39,12 @@ The OTA slot value is historical; confirm actual generated partition layout (use
 - Windows PE linked sections, stripped/unstripped copies separately, DLL and distribution size; no stripping production artifacts just to improve metric. Working set/private commit at controlled runtime stages are different metrics.
 - Firmware data partition image bytes, used/free filesystem and assets; compressed artifacts and partition capacity are different measures.
 - Runtime H4 telemetry: heap by capability (overlapping pools must not be summed), low-water and largest block, MicroPython GC heap, task stack high-water units, measured at defined idle/workload/cleanup checkpoints. Compare like-for-like workload and diagnostic mode.
-- Reviewed normalization of expected submodule build patches, automated capture after successful builds, component-level deltas, Markdown/SVG trends and configurable regression warnings. No new external tools required initially. Never set missing values to zero.
+- Further validation of expected bootstrap fingerprinting, automated capture after successful builds, component-level deltas, Markdown/SVG trends and configurable regression warnings. No new external tools required initially. Never set missing values to zero.
 
 ## Budget policy
 
 Reduction is an objective, not permission to remove functionality, safety, TLS, notices or assets without review. OTA image must fit the effective slot; provisional review triggers (not hard release thresholds): >=1% app-image growth versus previous comparable snapshot, >=32 KiB lost OTA margin, or total OTA headroom below 10%. Record explanations for meaningful increases or decreases; do not claim these triggers are implemented in the first collector (only overflow is checked). Measure diagnostic on/off overhead separately. No automatic footprint-driven optimization or release authorization.
+
+## Host self-tests
+
+Run `python tools/audit/test_footprint.py`. Covers byte accounting, hashes, missing required artifacts, series separation and canonical profile identity. Repository capture, reviewed-bootstrap detection, actual local build integration and hardware measurements still require validation. These tests are planned to be run locally; do not infer a pass from their presence.
