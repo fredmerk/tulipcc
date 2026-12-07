@@ -30,11 +30,15 @@ Every original finding ID is assigned once below. Cross-track review and tests m
 
 ## H1 — Native Memory Safety
 
+Offline source-derived candidate patches and remaining work: [H1_MEMORY_PLAN.md](H1_MEMORY_PLAN.md). Isolated hunk harness passed on Linux; no production patch or target validation yet. See LOCAL_VALIDATION.md.
+
 Goals: correct widths, validated bounds before narrowing, overflow-safe lengths, deterministic allocation/error cleanup and explicit ownership. Begin with MEM-001 screenshot output size contract, then MEM-009 Desktop calloc semantics and MEM-002 PNG state cleanup. Review exact library contracts and all affected call sites before patching. Address malformed inputs, partial initialization and native/Python exception boundaries in small patches. AUD-004 requires the enabled build-path and AMY pin policy review.
 
 Validation: T-MEM-01–07, T-MIDI-02, relevant T-AUDIO-04; native Windows sanitizer feasibility, targeted host harnesses and ESP32 allocation checks. Exit: no invalid accesses, undefined behavior or outstanding allocations in covered cases; valid input behavior retained; target limitations recorded. Do not infer platform-wide memory safety from isolated tests.
 
 ## H2 — Concurrency & Messaging
+
+Offline producer/consumer review and sequential protocol model: [H2_CONCURRENCY_PLAN.md](H2_CONCURRENCY_PLAN.md). Six synthetic model tests passed; actual parser synchronization and target concurrency remain unverified.
 
 Goals: inventory actual producer/consumer contexts, specify queue ownership, publication and overflow semantics, then fix MIDI/SysEx and scheduler notification loss. Decide synchronization only after tracing task/ISR contexts; volatile alone is not synchronization. No allocation, logging, unbounded waits or blocking locks introduced in real-time/ISR paths. Preserve supported MIDI ordering and explicit overload recovery; separate lost data from lost notifications. Validate BUILD-001 reachability before changes; AMY changes need separate approval.
 

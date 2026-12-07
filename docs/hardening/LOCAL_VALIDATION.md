@@ -71,10 +71,14 @@ Python 3.13.5 on isolated Linux host; command python -m unittest -v test_footpri
 
 | ID | Task | Status |
 |---|---|---|
-| PC-12 | Verify exact source and apply H1 candidate patches individually in disposable checkout / approved implementation branch; run host harness | PREPARED; not applied, not target-tested |
+| PC-12 | Verify exact source and apply H1 candidate patches individually in disposable checkout / approved implementation branch; run host harness | HOST PASS on isolated hunk harness; patches not applied, not target-tested |
 | PC-13 | Actual LodePNG screenshot tests, allocation failure, Python VFS exception/short write, bounds and filename/arity cases; compare image output and footprint | NOT RUN |
 | PC-14 | Desktop calloc behavior and alignment call-site audit, ESP32 build regression | NOT RUN |
 | PC-15 | Confirm AMY parser producer serialization, MIDI task config, desktop threads and MP scheduler/GC contexts; decide queue ownership and overflow policy | PREPARED source map; target evidence pending |
 | HW-05 | MIDI/USB/UART/local simultaneous traffic and scheduler saturation, audio continuity and note recovery; measure memory/latency | NOT RUN; separate hardware authorization |
 
 See H1_MEMORY_PLAN.md and H2_CONCURRENCY_PLAN.md. Preserve baseline before patches; no changes to production code until focused implementation is authorized. Review additional screenshot observations for register/test IDs.
+
+### Offline H1/H2 evidence
+
+Linux x64 GCC 14.2.0 / Python 3.13.5: memory candidate hunk harness PASS; six MIDI protocol model tests PASS (6250 short serial sequences). Commands: python tools/audit/test_memory_candidates.py --cc <reviewed compiler> (local candidate copies provided with --candidates), python tools/audit/test_midi_protocol_model.py -v. Actual execution used /usr/bin/cc and isolated temporary copies, not Windows or a full Tulip checkout. Git blob identities of tested source: memory harness 92d696bcb56788370669c2c522fd0ed29f5e8404; protocol model e8d0735d14140e302ae012682f167e18a2484da2; PNG patch 6b350b2647f3bedcf30195650842ecaa649124bb; calloc patch 4c355b3d7916095768fcae88ffe93757cd89d488. Compare committed blobs before relying on identity. Add the above commands to PC-12/15 (compiler path on Windows must be the reviewed workspace GCC, not assumed global cc); still no real LodePNG, native thread, firmware or footprint results. All target tasks remain open. No new tool installed.

@@ -6,7 +6,7 @@ Status: offline candidate patches, not applied to production. Reference 116ad94d
 
 - candidates/H1-MEM-001-002.patch: display.c screenshot encode output uses size_t, checks encoder return and output size before narrowing to the uint32_t write_file API, initializes output pointer and cleans LodePNG state. Exact pinned lodepng.c:5840 onward writes size_t through output pointer, initializes outputs; lodepng_state_cleanup:5093 frees both color states; allocator hooks:76–98 use malloc_caps/free_caps. This is intentionally a partial screenshot safety fix, not complete exception-safe teardown. Palette add errors, allocation failure, VFS exceptions/short writes, region clipping and display_stop synchronization remain separate follow-up. Existing function returns void; silently skipping failed output is not final error-reporting policy. Review behavior with maintainer before integration.
 - candidates/H1-MEM-009.patch: Desktop calloc_caps (polyfills.c:113–120) uses calloc with size_t operands and a checked product. ESP branch unchanged. Desktop alignment argument remains ignored as before: verify actual alignment requirements of LVGL/display buffers separately. Zero-size result follows C allocator contract. Does not fix allocator failure handling at caller sites.
-- Candidate patch files are exact source-derived unified diffs, not applied. The isolated host harness extracts actual candidate functions after applying patches to disposable copies, uses stubs for screenshot encoder/write/display functions and actual host allocator for calloc. It cannot prove real LodePNG/MP/ESP32 behavior.
+- Candidate patch files are exact source-derived unified diffs, not applied. The isolated host harness extracts the exact added hunk bodies (not full functions and not applied to production files), uses stubs for screenshot encoder/write/free/state functions and the actual host allocator for calloc. It cannot prove real LodePNG/MP/ESP32 behavior.
 
 ## Further H1 work, ordered
 
@@ -27,3 +27,7 @@ H1-SCREEN-01: modtulip.c:1530–1546 uses strcpy into char fn[50]; 1..5 argument
 ## Validation
 
 Read LOCAL_VALIDATION.md. Host unit tests may be run without target; actual production builds, screenshot image equality, MP exception cleanup, target heap and footprint still pending. No firmware flash. Candidate patches may not be marked fixed without target validation.
+
+## Host evidence and patch application
+
+`python tools/audit/test_memory_candidates.py --cc <reviewed compiler>` compiles the added hunk bodies in an isolated C99 harness using -Wall -Wextra -Werror. On Linux x64 GCC 14.2.0 / Python 3.13.5, five PNG stub cases (success, encoder error, null output, zero output size, size above UINT32_MAX) and calloc zero initialization passed. Stubs count cleanup calls; they do not prove actual memory release, actual PNG output, overflow allocation failure, VFS exceptions or target correctness. No baseline sanitizer reproduction. The candidate patches contain zero unchanged context; before use verify exact preimage at the source reference and run `git apply --check --unidiff-zero <patch>` in an authorized isolated checkout. Do not apply a shifted or modified preimage blindly. Prefer regenerating normal-context diffs in the implementation branch. No source files have been patched here.

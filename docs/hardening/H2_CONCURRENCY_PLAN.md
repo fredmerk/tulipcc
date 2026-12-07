@@ -29,3 +29,7 @@ Status: offline design, no production queue change. Reference 116ad94de1914ac3b2
 ## Acceptance and unresolved decisions
 
 T-MIDI-01–06, T-UI-02, T-LIFE-07, T-BUILD-02. Verify no loss/duplication/corruption under agreed nominal load; overload explicitly counted and recovery safe. Choose capacity and overflow policy after measurement, not intuition. Confirm exact AMY parser caller context, scheduler internals and GC root ownership, ESP32 primitive/ISR constraints, desktop callback threads, supported other targets. No production changes or AMY pin update. Candidate fixes and host model are not synchronization proof.
+
+## Executable protocol model
+
+`python tools/audit/test_midi_protocol_model.py -v` specifies bounded queue/notification behavior using atomic abstract serial transitions. Six tests passed on Linux CPython 3.13.5: retry without new ingress, bounded drain/rejected re-notification, both full-queue policies, invalid length, copied payload ownership, and 2 x 5^5 = 6250 short serial event sequences with conservation assertions. This is a specification model, not firmware, native ring wraparound, actual scheduler, callback timing, SysEx ownership or concurrency proof. No drop policy chosen for production. The independently guaranteed retry source and atomic release/recheck remain implementation decisions subject to context review.
