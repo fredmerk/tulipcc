@@ -25,3 +25,7 @@ D0 host ledger (initial script and historical baseline in footprint/). D1 inspec
 - Validate counters under synthetic controlled workloads with known event counts and errors. Missing support must be explicit, not zero. Check concurrent snapshots and wraparound.
 - Measure timing overhead and audio/touch distributions against baseline with fixed workload. Set numeric CPU/RAM budget only after initial measurements; no arbitrary promise of zero runtime overhead.
 - Retain real measurements at each integrated milestone, with exact revision, build profile, test seed, hardware, duration and evidence. Follow TEST_PLAN.md, PERFORMANCE_BASELINE.md and AGENTS.md. No dependency or production changes implied by this design.
+
+## D1 follow-up
+
+See [source map and proposed snapshot contract](DIAGNOSTICS_CONTRACT.md). Reuse verified existing counters where safe; actual context, synchronization, disabled-build equivalence and measurement overhead still need implementation and tests. [Local queue](LOCAL_VALIDATION.md) records target prerequisites.

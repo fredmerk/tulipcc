@@ -48,6 +48,8 @@ Validation: T-LIFE-01–07, T-BUILD-05, T-AUDIO-01, T-MEM-05. Exit: 1000 launch/
 
 ## H4 — Diagnostics & Observability
 
+Current offline preparation and pending target validation are tracked in [LOCAL_VALIDATION.md](LOCAL_VALIDATION.md). Source reuse review and proposed snapshot API: [DIAGNOSTICS_CONTRACT.md](DIAGNOSTICS_CONTRACT.md). Host-only footprint budget review and CSV/JSON export are available; target capture and CI integration still pending.
+
 Permanent footprint tracking is part of H4 and applies to all tracks: see [diagnostics design](DIAGNOSTICS_DESIGN.md) and [footprint history](footprint/README.md). Preserve the historical baseline, capture comparable target/profile snapshots before functional changes and at integration milestones, and review meaningful growth. Reduction is a goal, not a reason to compromise safety or functionality. Host-only capture must not add firmware overhead. Runtime telemetry remains opt-in. The initial collector records artifacts; automated CI and section/runtime metrics are planned.
 
 Goals: opt-in, bounded instrumentation with explicit metric units, ownership, snapshot and reset semantics. Begin with measurement of scheduler occupancy/high-water/failures, MIDI losses, monotonic timing, heap by capability, actual VSYNC and audio deadline/error counters. Define nominal versus overload workloads. Use existing facilities where valid; do not invent hardware underrun counts from software write failures. Counters must be safely published across tasks/cores; no synchronous logging, dynamic allocation or display updates in critical paths. Separate collection from UI, provide a lightweight readout/export first; a Diagnostics app is optional later, not a prerequisite.

@@ -20,6 +20,8 @@
 
 ### Tests and evidence
 
+- Maintain [LOCAL_VALIDATION.md](docs/hardening/LOCAL_VALIDATION.md) as durable handoff for every deferred Windows/ESP32 validation, with exact commands, prerequisites, status and evidence destination. While the owner has no local access, prepare offline work and run isolated host tests when feasible; never report host/mock tests as Windows or ESP32 validation. Do not request immediate PC execution until the owner indicates availability. Reconcile this queue at each handoff.
+
 - Track build footprint as a permanent H4 quality metric: capture the comparable reference before functional fixes, then after successful integration-candidate builds and milestones. Follow [footprint history](docs/hardening/footprint/README.md). Preserve prior snapshots, separate target/build profile and diagnostic mode, record actual artifact sizes/hashes and build evidence, report meaningful size deltas or explicit blockers. Reduction is desirable but never at the expense of correctness, audio, security, functionality or license compliance. Do not fabricate measurements or overwrite history.
 
 - Tests must be reproducible with recorded tool versions, gitlinks, build flags, hardware, workload, fixture provenance and exact commands. Compare before/after at defined configuration; keep raw logs local and redact secrets. Use native Windows Desktop and TULIP4_R11 as initial validation targets; preserve Linux/macOS and other existing targets, record untested coverage.

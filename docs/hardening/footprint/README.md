@@ -43,8 +43,12 @@ The OTA slot value is historical; confirm actual generated partition layout (use
 
 ## Budget policy
 
-Reduction is an objective, not permission to remove functionality, safety, TLS, notices or assets without review. OTA image must fit the effective slot; provisional review triggers (not hard release thresholds): >=1% app-image growth versus previous comparable snapshot, >=32 KiB lost OTA margin, or total OTA headroom below 10%. Record explanations for meaningful increases or decreases; do not claim these triggers are implemented in the first collector (only overflow is checked). Measure diagnostic on/off overhead separately. No automatic footprint-driven optimization or release authorization.
+Reduction is an objective, not permission to remove functionality, safety, TLS, notices or assets without review. OTA image must fit the effective slot; provisional review triggers (not hard release thresholds): >=1% app-image growth versus previous comparable snapshot, >=32 KiB lost OTA margin, or total OTA headroom below 10%. Record explanations for meaningful increases or decreases; The capture collector checks overflow only; the separate read-only review command below flags all three provisional review triggers. No automatic CI or merge gate is installed. Measure diagnostic on/off overhead separately. No automatic footprint-driven optimization or release authorization.
 
 ## Host self-tests
 
 Run `python tools/audit/test_footprint.py`. Covers byte accounting, hashes, missing required artifacts, series separation and canonical profile identity. Repository capture, reviewed-bootstrap detection, actual local build integration and hardware measurements still require validation. These tests are planned to be run locally; do not infer a pass from their presence.
+
+## Budget review and export
+
+Run `python tools/audit/footprint_review.py --metric app_bytes` (CSV) or `python tools/audit/footprint_review.py --format json`. The report checks absolute OTA headroom even for historical rows, compares deltas only within comparable target/profile series, flags >=1% app growth and >=32768 bytes lost margin, and exits 2 on overflow (even if a metric filter hides the row), 1 on invalid input. Other warnings do not fail the command. No snapshots are changed. Six synthetic unit tests executed in an isolated Linux host environment; actual Windows collector/capture and repository/target integration remain unvalidated. Test source and review source SHA-256 recorded in local queue follow-up. Run test_footprint_review.py on the PC when available. See ../LOCAL_VALIDATION.md for deferred tasks.

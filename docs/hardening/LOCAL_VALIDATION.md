@@ -1,0 +1,64 @@
+# Local validation and resumption queue
+
+Status 2026-12-07: owner temporarily has no access to the Windows development PC. This file is the durable handoff, not a request to run anything now. Work remotely on source review, isolated host tools, design and test preparation. No firmware changes, tool installation, flash, release or merge are authorized by this queue. Never mark a task PASS merely because its implementation or plan exists.
+
+Status terminology: PREPARED = implementation/specification available but target validation pending; HOST PASS = actually executed in a non-target environment, not Windows/ESP32; NOT RUN = no execution evidence; BLOCKED = prerequisite missing; PASS = relevant target evidence recorded.
+
+## A — first local session, no hardware or new tools
+
+| ID | Task | Current status | Acceptance / evidence |
+|---|---|---|---|
+| PC-01 | Fetch and inspect tulip-hardening; preserve local/submodule changes | NOT RUN | Exact revision, root and recursive status, reviewed expected MP bootstrap diffs |
+| PC-02 | Audit runner syntax and license inventory, release mode | NOT RUN (historical syntax PASS at f4a56ba) | Exact exit codes; 439 historical assets / 85 dependency rows expected at initial baseline; release checker expected to fail; investigate any unexpected failure |
+| PC-03 | Footprint collector and review unit tests | PREPARED; review logic six tests HOST PASS on synthetic fixtures, exact committed source identity to verify | Windows CPython tests, report output, no mutation of history |
+| PC-04 | Check GitHub Actions results | NOT RUN | Report actual code/license workflow statuses; no automatic release or deploy |
+| PC-05 | Execute original audit mission Batch A on isolated unchanged baseline | NOT RUN | docs/audit/CODEX_AUDIT_MISSION.md; actual compile DB, generated sdkconfig, partition table, warnings, existing tests; keep baseline separate from fixes |
+| PC-06 | Obtain comparable diagnostics-off ESP32 and Windows build snapshots before functional corrections | NOT RUN | Fresh successful build evidence, exact profiles, artifact hashes, verified partition layout, local reports, sanitized JSON history |
+
+From root in PowerShell, inspect status before any switch or pull; stop on unexpected changes. Do not reset expected MicroPython changes.
+
+~~~powershell
+git status
+git fetch origin
+git switch tulip-hardening
+git pull --ff-only origin tulip-hardening
+git rev-parse HEAD
+git submodule status --recursive
+git -C micropython status --short -uall
+git -C micropython diff --cached
+git -C micropython diff
+python tools/audit/run.py --tool syntax --report .idf/audit/python.json
+python tools/audit/check_licenses.py
+python tools/audit/check_licenses.py --release
+python tools/audit/test_footprint.py
+python tools/audit/test_footprint_review.py
+python tools/audit/footprint_review.py --metric app_bytes
+python tools/audit/footprint_review.py --metric exe_bytes
+~~~
+
+Record each native exit code independently. --release intentionally fails; do not bypass it. Existing mission Batch A is historical and baseline-only; do not apply its branch/push instructions to hardening patches. A separate checkout may require additional workspace preparation; ask for approval rather than changing the user's existing workspace.
+
+For PC-06, run the documented Windows build scripts (without -Flash), separately, after source state and tool/profile review. Use successful build logs and confirm actual output paths. ESP32 CMake project is micropython; expected default build path tulip/esp32s3/build/micropython.bin, but verify from generated project description/build logs rather than select by filename alone. Windows script copies the executable to tulip/windows/build-standard/tulip.exe. Create explicit profile JSON using footprint/README.md and use the collector commands there, with actual evidence paths and reviewed-bootstrap only after actual diff review. Never relabel a stale artifact with current HEAD. Historical snapshots have incomplete profile fingerprints and remain historical. Do not force them into the new comparison series.
+
+Collect IDF size, size-components and size-files reports in the activated local environment after verifying build directory and tool version. Activation . .\.vscode\Enter-TulipIdf.ps1 changes working directory to tulip/esp32s3. Run idf.py size, idf.py size-components, idf.py size-files from there using existing configured build. Preserve output headers, version and exact commands; no guessed parser. Windows collect PE section data with existing reviewed w64devkit objdump/size, exact compiler flags and SDL2 DLL size. Keep raw logs/maps/config locally. No new binaries in Git.
+
+## B — host validation, separately authorized tool setup
+
+| ID | Task | Status | Acceptance / evidence |
+|---|---|---|---|
+| PC-07 | Exact tool version/provenance/license approval for Ruff, Cppcheck, Clang-Tidy and sanitizer configuration | NOT RUN | Follow original Batch B; no global installation or unapproved tool |
+| PC-08 | Run existing analyzer adapters and evaluate sanitizer availability | NOT RUN | Exact commands, actual DBs, unsupported flags, errors and reports; no silent suppression |
+| PC-09 | Validate footprint capture end-to-end including reviewed MP bootstrap, unexpected changes, stale artifact procedure and overflow | PREPARED | Disposable checkout and synthetic fixtures, no fabricated build result |
+| PC-10 | Verify build-wrapper capture and IDF/PE report formats before automatic integration | BLOCKED on PC-06 | Exact schemas and build success/failure semantics; no automatic snapshot of failed build |
+| PC-11 | Prioritized MEM-001/SEC-001/SEC-002 baseline tests; other targeted regressions | NOT RUN | TEST_PLAN.md; host mocks first; separate branch and approval for fixes |
+
+## C — actual hardware, separate authorization
+
+| ID | Task | Status |
+|---|---|---|
+| HW-01 | Confirm effective configuration, task stacks and affinities, safe recovery/backup | NOT RUN |
+| HW-02 | Validate diagnostics off/on, metric accuracy, overhead and snapshot safety | NOT RUN; design only |
+| HW-03 | Capture idle/nominal/stress heap, PSRAM, GC, scheduler, MIDI, audio and physical touch metrics | NOT RUN |
+| HW-04 | Hardware regression, 100 controlled boots, 72h endurance | NOT RUN; later readiness target |
+
+No flash, real OTA, destructive power interruption or eFuse operations without explicit authorization. Do not claim desktop evidence proves hardware. Track each result with exact revision, command, status and evidence in TEST_RESULTS.md / PERFORMANCE_BASELINE.md; append actual footprint snapshots separately. Update this queue after each session; record newly deferred local steps here instead of relying on chat memory. No production correction may be called verified before its relevant target validation.
