@@ -1,0 +1,18 @@
+diff --git a/tulip/shared/polyfills.c b/tulip/shared/polyfills.c
+--- a/tulip/shared/polyfills.c
++++ b/tulip/shared/polyfills.c
+@@ -118,5 +118,9 @@
+-    return (void*)malloc(size*count);
+-#endif
+-}
+-
+-void *realloc_caps(void* ptr, uint32_t size, uint32_t caps) {
++    // Preserve calloc semantics and avoid overflow before allocation.
++    if (size != 0 && (size_t)count > SIZE_MAX / (size_t)size) {
++        return NULL;
++    }
++    return calloc((size_t)count, (size_t)size);
++#endif
++}
++
++void *realloc_caps(void* ptr, uint32_t size, uint32_t caps) {

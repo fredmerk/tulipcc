@@ -1,0 +1,21 @@
+diff --git a/tulip/shared/display.c b/tulip/shared/display.c
+--- a/tulip/shared/display.c
++++ b/tulip/shared/display.c
+@@ -655,7 +655,10 @@
+-    // encode png
+-    uint32_t outsize = 0;
+-    uint8_t *out;
+-    err = lodepng_encode(&out, (size_t*)&outsize,bg_tfb, w, h, &state);
+-    write_file(screenshot_fn, out, outsize, 1);
+-    free_caps(out);
+-    free_caps(screenshot_bb);
++    // encode png
++    size_t outsize = 0;
++    uint8_t *out = NULL;
++    err = lodepng_encode(&out, &outsize, bg_tfb, w, h, &state);
++    lodepng_state_cleanup(&state);
++    if (err == 0 && out != NULL && outsize > 0 && outsize <= UINT32_MAX) {
++        write_file(screenshot_fn, out, (uint32_t)outsize, 1);
++    }
++    free_caps(out);
++    free_caps(screenshot_bb);

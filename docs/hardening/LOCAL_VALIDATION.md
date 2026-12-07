@@ -66,3 +66,15 @@ No flash, real OTA, destructive power interruption or eFuse operations without e
 ## Offline evidence — 2026-12-07
 
 Python 3.13.5 on isolated Linux host; command python -m unittest -v test_footprint_review, 6 tests PASS (synthetic fixtures). Source identity confirmed by matching local git hash-object to committed blob IDs: footprint_review.py 13dcd80595a8cffbb849f422d3c77a5aa68ae6f6, test_footprint_review.py f1a5adc58d8c352b1dc40ab3faae521dcea22f4c. SHA-256 respectively 0ecc629ee78a13c698c359def2fb39fa190bd33e9000fc6ec1672b1d3f613a14 and a936a77d09fef1e31f7023c87e0d717a08fb5dda3bf14f6b71dbd2ae152702f9. No Windows, actual artifact capture, original collector tests, native build or firmware execution performed. All corresponding PC tasks remain open.
+
+## H1/H2 deferred follow-up (2026-12-07)
+
+| ID | Task | Status |
+|---|---|---|
+| PC-12 | Verify exact source and apply H1 candidate patches individually in disposable checkout / approved implementation branch; run host harness | PREPARED; not applied, not target-tested |
+| PC-13 | Actual LodePNG screenshot tests, allocation failure, Python VFS exception/short write, bounds and filename/arity cases; compare image output and footprint | NOT RUN |
+| PC-14 | Desktop calloc behavior and alignment call-site audit, ESP32 build regression | NOT RUN |
+| PC-15 | Confirm AMY parser producer serialization, MIDI task config, desktop threads and MP scheduler/GC contexts; decide queue ownership and overflow policy | PREPARED source map; target evidence pending |
+| HW-05 | MIDI/USB/UART/local simultaneous traffic and scheduler saturation, audio continuity and note recovery; measure memory/latency | NOT RUN; separate hardware authorization |
+
+See H1_MEMORY_PLAN.md and H2_CONCURRENCY_PLAN.md. Preserve baseline before patches; no changes to production code until focused implementation is authorized. Review additional screenshot observations for register/test IDs.
