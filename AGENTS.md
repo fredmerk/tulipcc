@@ -2,19 +2,40 @@
 
 ## Fork-specific engineering policy (takes precedence over upstream instructions below)
 
-- During audit-baseline, observe, measure and document. Do not change application behavior, dependency pins, or production configuration. Instrumentation must be opt-in, separately reviewable and justified.
-- Correctness, stability, audio continuity and reproducibility take precedence over features. Measure before optimizing. Avoid stylistic rewrites. Keep generic upstream fixes separate from Modula-specific changes.
-- Preserve exact dependency revisions during the audit, including AMY. Upstream pin-update instructions below apply only to explicitly approved dependency updates.
-- Never deploy to upstream services, publish releases, flash hardware, or merge to main without explicit authorization. Use the fork's own branch and resources.
-- Use workspace-relative paths; never assume upstream developers' local paths exist. On Windows use the documented native workspace build tasks; do not require WSL or change global tool settings. Preserve existing Linux/macOS support.
-- Inspect and record submodule diffs, including staged changes and untracked files. Expected build patches are not evidence that every local modification is legitimate. Do not reset or commit submodule changes without approval.
-- Before adding any third-party code, dependency (including transitive dependencies), asset, font, sample, preset or documentation, identify exact origin, version, license and applicable obligations. Public availability is not permission. Preserve copyright, attribution, notices and modification disclosures; check compatibility and source distribution obligations. Never relicense third-party work without authorization. If unclear, stop introduction/distribution and request human review. Record evidence in the license inventory. Automated scanners assist but do not establish legal compliance.
-- For each finding record source revision, file/function, evidence, impact, severity, confidence, reproduction and proposed validation. Distinguish hypotheses from confirmed defects. Never claim tests were run when they were not.
-- Explicitly review memory ownership, allocation failures, bounds, concurrency, lock ordering, task priorities, ISR safety, callback queues, audio deadlines and error recovery. Do not introduce blocking operations into real-time paths.
-- Tests must be reproducible with recorded tool versions, hardware, configuration and workload. Desktop results do not prove ESP32 timing or hardware correctness.
-- No stable release with unresolved critical defects or unresolved licensing obligations. Report untested targets and limitations.
-- Follow [audit plan](docs/audit/README.md) and maintain [findings](docs/audit/FINDINGS.md). Use Markdown and GitHub issues; no additional specification framework required.
+### Phase and authority
 
+- Read [hardening roadmap](docs/hardening/HARDENING_ROADMAP.md), [audit findings](docs/audit/FINDINGS.md), [test plan](docs/audit/TEST_PLAN.md) and [license policy](docs/audit/LICENSE_POLICY.md) before hardening work. Use Markdown and GitHub issues; no additional specification framework required.
+- `audit-baseline` remains observe/measure/document only: no application behavior, dependency pin or production configuration changes. Preserve historical evidence and distinguish baseline from post-fix measurements. The historical [Codex baseline mission](docs/audit/CODEX_AUDIT_MISSION.md) remains baseline-only and does not authorize implementation.
+- `tulip-hardening` is the integration branch. Documentation planning may be committed here when requested. Prepare focused implementation branches (hardening/memory-safety, concurrency, app-lifecycle, diagnostics, security, performance) as authorized and needed. No production change merely because a finding or roadmap entry exists; implement only the requested scope. Do not create branches/issues or merge automatically. Keep main and upstream untouched without explicit authorization.
+- Preserve the original upstream instructions below as reference, but this fork policy supersedes conflicting paths, AMY update/merge requirements, service operations and release workflows. Never deploy to upstream services, publish releases, flash hardware, program eFuses, modify upstream repositories, or merge to main without explicit authorization. Inspect automatic CI publication/deploy triggers before any merge; no release without actual release gate and human authorization.
+
+### Quality and focused changes
+
+- Correctness, stability, audio continuity, reproducibility and license compliance precede features. Preserve musical behavior, supported APIs and platform support. Measure before optimizing. Avoid stylistic rewrites and unrelated refactors. Keep generic upstream fixes separate from Modula-specific changes.
+- Before changing behavior, record finding ID, exact source revision/function, root cause evidence or reproduction, affected targets, expected behavior, test IDs, risks and rollback. Distinguish a hypothesis from a confirmed defect; do not silently expand scope. Prefer a failing baseline test then a minimal fix and regression test. If baseline reproduction is impractical, document reviewed source proof and test limitation; do not label an unexecuted patch verified.
+- Keep changes small and independently reviewable; add targeted tests and document failure behavior. Preserve existing behavior for valid input. API or architecture changes require rationale and explicit approval when breaking or materially expanding scope.
+- Explicitly review memory ownership, allocation failures, overflow-safe bounds, integer widths, concurrency, lock ordering, task priorities, ISR safety, callback queues, audio deadlines and error recovery. Validate before narrowing/indexing; release resources on every failure path; avoid silent truncation and silent loss.
+- No blocking operations, unbounded waits, dynamic allocation or synchronous logging added to ISR/audio render paths. Verify producer/consumer execution contexts and synchronization instead of assuming volatile suffices. Never change task affinity, priority or locking strategy without evidence of timing and ownership. Diagnostics opt-in, bounded, separately reviewable, with explicit overhead and safe cross-context snapshots; no invented metrics.
+- For application lifecycle, make ownership explicit, close idempotent, late callbacks safe, partial startup recoverable and exceptions observable. Preserve intentionally backgrounded audio. Inspect native ownership/finalizers before freeing resources.
+
+### Tests and evidence
+
+- Tests must be reproducible with recorded tool versions, gitlinks, build flags, hardware, workload, fixture provenance and exact commands. Compare before/after at defined configuration; keep raw logs local and redact secrets. Use native Windows Desktop and TULIP4_R11 as initial validation targets; preserve Linux/macOS and other existing targets, record untested coverage.
+- Run relevant existing tests and targeted regressions; shared C changes require Desktop and ESP32 build evidence before verified integration. CPython syntax checks are not MicroPython runtime validation; Desktop or mocks do not prove ESP32 timing/hardware correctness. Use explicit PASS/FAIL/BLOCKED/NOT RUN/NOT APPLICABLE; never claim tests ran or passed when they did not.
+- Maintain FINDINGS.md, TEST_PLAN.md, TEST_RESULTS.md and PERFORMANCE_BASELINE.md with evidence, test IDs, confidence and actual measurements only. No finding closed merely by writing code or a plan. Report unavailable tooling, tests, unsupported targets and residual risk. No stable release with unresolved critical defects or licensing obligations.
+- Test network/update behavior only in isolated authorized environments with dummy credentials; no real OTA, destructive hardware tests, irreversible configuration changes or upstream production probes without separate authorization and verified recovery.
+
+### Dependencies, tools and licensing
+
+- Preserve exact dependency revisions, including AMY and MicroPython. Upstream pin-update instructions below apply only after explicit approval of the specific dependency update. If a defect requires a submodule patch, propose a separate reviewed fork/upstream plan; never edit or push upstream autonomously.
+- Inspect and record submodule diffs, including staged changes and untracked files. Expected build patches are not evidence that every local modification is legitimate. Do not reset or commit submodule changes without approval.
+- Before adding any third-party code, dependency (including transitive dependencies), asset, font, sample, preset or documentation, identify exact origin, version, license and applicable obligations. Apply the same review to tools, generated content and test fixtures. Public availability is not permission. Preserve copyright, attribution, notices and modification disclosures; check compatibility and source/binary distribution obligations. Never relicense third-party work without authorization. If unclear, stop introduction/distribution and request human review. Record evidence in the license inventory. Automated scanners and inventory checks assist but do not establish legal compliance. Do not bypass release checks or mark inventory entries VERIFIED without evidence/human review.
+- Use workspace-relative paths; never assume upstream developers' local paths exist. On Windows use the documented native workspace build tasks; do not require WSL or change global tool settings. No unapproved tool installs. Preserve existing Linux/macOS support.
+
+### Integration
+
+- Link changes to the roadmap track and finding/test IDs. Keep independent fixes in separate commits or branches. Do not merge a patch as verified without sufficient relevant validation evidence and human authorization. Keep a rollback path and record actual merge result. Do not force push or discard unrelated work.
+- Human review and explicit authorization are required for merges and release. A development CI pass, baseline merge or completed roadmap is not legal or release clearance. Follow safe Git merge procedure below, with the fork's stricter restrictions taking precedence.
 
 ## Worktree File Editing
 
