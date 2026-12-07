@@ -10,7 +10,7 @@ Status terminology: PREPARED = implementation/specification available but target
 |---|---|---|---|
 | PC-01 | Fetch and inspect tulip-hardening; preserve local/submodule changes | NOT RUN | Exact revision, root and recursive status, reviewed expected MP bootstrap diffs |
 | PC-02 | Audit runner syntax and license inventory, release mode | NOT RUN (historical syntax PASS at f4a56ba) | Exact exit codes; 439 historical assets / 85 dependency rows expected at initial baseline; release checker expected to fail; investigate any unexpected failure |
-| PC-03 | Footprint collector and review unit tests | PREPARED; review logic six tests HOST PASS on synthetic fixtures, exact committed source identity to verify | Windows CPython tests, report output, no mutation of history |
+| PC-03 | Footprint collector and review unit tests | PREPARED; review logic six tests HOST PASS on synthetic fixtures, exact committed source identity verified by Git blob hashes | Windows CPython tests, report output, no mutation of history |
 | PC-04 | Check GitHub Actions results | NOT RUN | Report actual code/license workflow statuses; no automatic release or deploy |
 | PC-05 | Execute original audit mission Batch A on isolated unchanged baseline | NOT RUN | docs/audit/CODEX_AUDIT_MISSION.md; actual compile DB, generated sdkconfig, partition table, warnings, existing tests; keep baseline separate from fixes |
 | PC-06 | Obtain comparable diagnostics-off ESP32 and Windows build snapshots before functional corrections | NOT RUN | Fresh successful build evidence, exact profiles, artifact hashes, verified partition layout, local reports, sanitized JSON history |
@@ -62,3 +62,7 @@ Collect IDF size, size-components and size-files reports in the activated local 
 | HW-04 | Hardware regression, 100 controlled boots, 72h endurance | NOT RUN; later readiness target |
 
 No flash, real OTA, destructive power interruption or eFuse operations without explicit authorization. Do not claim desktop evidence proves hardware. Track each result with exact revision, command, status and evidence in TEST_RESULTS.md / PERFORMANCE_BASELINE.md; append actual footprint snapshots separately. Update this queue after each session; record newly deferred local steps here instead of relying on chat memory. No production correction may be called verified before its relevant target validation.
+
+## Offline evidence — 2026-12-07
+
+Python 3.13.5 on isolated Linux host; command python -m unittest -v test_footprint_review, 6 tests PASS (synthetic fixtures). Source identity confirmed by matching local git hash-object to committed blob IDs: footprint_review.py 13dcd80595a8cffbb849f422d3c77a5aa68ae6f6, test_footprint_review.py f1a5adc58d8c352b1dc40ab3faae521dcea22f4c. SHA-256 respectively 0ecc629ee78a13c698c359def2fb39fa190bd33e9000fc6ec1672b1d3f613a14 and a936a77d09fef1e31f7023c87e0d717a08fb5dda3bf14f6b71dbd2ae152702f9. No Windows, actual artifact capture, original collector tests, native build or firmware execution performed. All corresponding PC tasks remain open.
