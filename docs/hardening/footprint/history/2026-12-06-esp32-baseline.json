@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "stage": "audit-baseline",
+  "captured_at": "2026-12-06",
+  "revision": "63ccafa932c96d4302cb8535454c8a83ea17ac3f",
+  "target": "esp32-TULIP4_R11",
+  "profile_id": null,
+  "profile": {
+    "build_type": "performance",
+    "toolchain": "ESP-IDF 5.4.1 / Xtensa GCC 14.2.0",
+    "sdkconfig_sha256": "46749de45bce1e7ad76ca018ea13f6297bda6fd6efb8fb24e235379277c09ed1",
+    "diagnostics": "not separately characterized"
+  },
+  "provenance": "historical measurement from docs/audit/BUILD_BASELINE.md; incomplete comparison fingerprint",
+  "metrics": {
+    "app_bytes": 3348160,
+    "ota_slot_bytes": 3735552,
+    "ota_free_bytes": 387392,
+    "bootloader_bytes": 18352,
+    "partition_table_bytes": 3072
+  },
+  "artifacts": {
+    "app": {
+      "bytes": 3348160,
+      "sha256": "239d47f3d706dfb6119d9fcf59e08b9122edf5bd76e3bb9a402ba6fa0128a3bc"
+    }
+  }
+}

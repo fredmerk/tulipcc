@@ -20,6 +20,8 @@
 
 ### Tests and evidence
 
+- Track build footprint as a permanent H4 quality metric: capture the comparable reference before functional fixes, then after successful integration-candidate builds and milestones. Follow [footprint history](docs/hardening/footprint/README.md). Preserve prior snapshots, separate target/build profile and diagnostic mode, record actual artifact sizes/hashes and build evidence, report meaningful size deltas or explicit blockers. Reduction is desirable but never at the expense of correctness, audio, security, functionality or license compliance. Do not fabricate measurements or overwrite history.
+
 - Tests must be reproducible with recorded tool versions, gitlinks, build flags, hardware, workload, fixture provenance and exact commands. Compare before/after at defined configuration; keep raw logs local and redact secrets. Use native Windows Desktop and TULIP4_R11 as initial validation targets; preserve Linux/macOS and other existing targets, record untested coverage.
 - Run relevant existing tests and targeted regressions; shared C changes require Desktop and ESP32 build evidence before verified integration. CPython syntax checks are not MicroPython runtime validation; Desktop or mocks do not prove ESP32 timing/hardware correctness. Use explicit PASS/FAIL/BLOCKED/NOT RUN/NOT APPLICABLE; never claim tests ran or passed when they did not.
 - Maintain FINDINGS.md, TEST_PLAN.md, TEST_RESULTS.md and PERFORMANCE_BASELINE.md with evidence, test IDs, confidence and actual measurements only. No finding closed merely by writing code or a plan. Report unavailable tooling, tests, unsupported targets and residual risk. No stable release with unresolved critical defects or licensing obligations.

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "stage": "audit-baseline",
+  "captured_at": "2026-12-06",
+  "revision": "63ccafa932c96d4302cb8535454c8a83ea17ac3f",
+  "target": "windows-x64",
+  "profile_id": null,
+  "profile": {
+    "build_type": "debug -O0 -g",
+    "toolchain": "w64devkit 2.4.0 / GCC 15.2.0",
+    "sdl": "2.30.9",
+    "diagnostics": "not separately characterized"
+  },
+  "provenance": "historical measurement from docs/audit/BUILD_BASELINE.md; incomplete comparison fingerprint",
+  "metrics": {
+    "exe_bytes": 34687795
+  },
+  "artifacts": {
+    "exe": {
+      "bytes": 34687795,
+      "sha256": "ef36c6f44bde76e329d4f4ccf35df5e2ab660078297aa74ed8661c81ad0a7220"
+    }
+  }
+}
