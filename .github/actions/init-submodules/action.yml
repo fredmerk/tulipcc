@@ -3,7 +3,7 @@ description: >-
   Initialize only the submodules our builds actually use. Run this immediately
   after actions/checkout, in place of its `submodules: recursive` input.
 
-# Why this exists: `submodules: recursive` clones 85 repositories and takes
+# Why this exists: `submodules: recursive` clones 84 repositories and takes
 # ~5.5 minutes -- about 35% of a ~16-minute firmware+web job. Almost all of it
 # is micropython/lib/pico-sdk -> tinyusb -> every vendor MCU SDK (nuclei-sdk,
 # nxp/mcux-sdk, nrfx, stm32lib, ch32v307, lpcopen, ...), i.e. the RP2040 and

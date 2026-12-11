@@ -15,7 +15,8 @@ The ESP32-S3 build passed. The baseline tag remains pending explicit approval.
 
 ## M1 — Native migration
 - Reuse audit evidence; prioritize retained AMY, LVGL, drivers, memory, audio, MIDI, concurrency and license obligations.
-- Progressively remove TinyCC, unused Python applications and bindings, then MicroPython runtime after native replacements work. Host Python build/test utilities may remain.
+- M1-001 removes runtime C compilation and its dedicated examples. See [the implementation record](docs/M1_001_RESULTS.md).
+- Progressively remove unused Python applications and bindings, then the MicroPython runtime after native replacements work. Host Python build/test utilities may remain.
 - Keep each change small, reversible and validated. No requirement to preserve Tulip application compatibility.
 
 ## M2 — Modula 1.0.0
