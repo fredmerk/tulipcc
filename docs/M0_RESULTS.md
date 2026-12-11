@@ -316,3 +316,11 @@ remaining blocker within M0's Windows foundation scope.
 
 The final ESP-IDF 5.4.1 build passed; 387,152 bytes remain in the smallest app
 partition. Raw logs and artifact identities are under `.idf/m0/accepted-*`.
+
+An assisted follow-up used the final Release executable after the receive-queue
+correction. It logged 1,539 physical KeyStep events (770 Note On and 769 Note
+Off), with zero input drops and zero WinMM driver errors. Discrete 4 loopback
+recorded 7,536 ten-millisecond peak windows. The pre-note median peak was
+zero, and the median during playing was 0.04715 full scale. The post-playback
+median returned to zero. The session also logged mouse and keyboard input
+in the Buttons example. Raw evidence: `.idf/m0/accept-listening/`.
