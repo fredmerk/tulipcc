@@ -1529,8 +1529,10 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_gpu_reset_obj, 0, 0, tulip_gpu_
 
 
 STATIC mp_obj_t tulip_int_screenshot(size_t n_args, const mp_obj_t *args) {
-    char fn[50];
-    strcpy(fn, mp_obj_str_get_str(args[0]));
+    if (n_args != 1 && n_args != 5) {
+        mp_raise_TypeError(MP_ERROR_TEXT("expected filename or filename,x,y,w,h"));
+    }
+    const char *fn = mp_obj_str_get_str(args[0]);
     if(n_args>1) {
         int16_t x = mp_obj_get_int(args[1]);
         int16_t y = mp_obj_get_int(args[2]);

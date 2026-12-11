@@ -197,7 +197,11 @@ int unix_display_draw() {
 
     uint8_t *pixels;
     int pitch;
-    SDL_LockTexture(framebuffer, NULL, (void**)&pixels, &pitch);
+    if (SDL_LockTexture(framebuffer, NULL, (void**)&pixels, &pitch) != 0) {
+        fprintf(stderr, "Cannot lock display texture: %s\n", SDL_GetError());
+        unix_display_flag = -1;
+        return 0;
+    }
     // bounce the entire screen at once to the ARGB8888 color framebuffer
     for(uint16_t y=0;y<V_RES;y=y+FONT_HEIGHT) {
         if(y+FONT_HEIGHT <= V_RES) {
@@ -217,9 +221,8 @@ int unix_display_draw() {
 
 
     // Copy the framebuffer (and stretch if needed into the renderer)
-    SDL_RenderCopy(default_renderer, framebuffer, &tulip_rect, &viewport);
-
     SDL_UnlockTexture(framebuffer);
+    SDL_RenderCopy(default_renderer, framebuffer, &tulip_rect, &viewport);
 
 #ifndef __EMSCRIPTEN__
     SDL_RenderPresent(default_renderer);
@@ -237,10 +240,17 @@ int unix_display_draw() {
     display_frame_done_generic();
 
     // Are we restarting the display for a mode change, or quitting
-    if(unix_display_flag < 0) {
+    // Windows owns final teardown after the VM and audio callbacks have stopped.
+    if(unix_display_flag < 0
+#ifdef TULIP_WINDOWS_PORT
+       && unix_display_flag != -1
+#endif
+    ) {
         destroy_window();
         #ifndef __EMSCRIPTEN__
+        #ifndef TULIP_WINDOWS_PORT
         display_teardown();
+        #endif
         #endif
 
         if(unix_display_flag == -2){
@@ -296,8 +306,24 @@ void init_window() {
         default_renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE | SDL_RENDERER_PRESENTVSYNC);
         #endif
         framebuffer= SDL_CreateTexture(default_renderer,SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, tulip_rect.w,tulip_rect.h);
+        #ifdef TULIP_WINDOWS_PORT
+        if (!default_renderer || !framebuffer) {
+            fprintf(stderr, "Cannot create display renderer/texture: %s\n", SDL_GetError());
+            SDL_DestroyTexture(framebuffer);
+            SDL_DestroyRenderer(default_renderer);
+            SDL_DestroyWindow(window);
+            framebuffer = NULL;
+            default_renderer = NULL;
+            window = NULL;
+            return;
+        }
+        #endif
         #ifndef __EMSCRIPTEN__
+        #ifdef TULIP_WINDOWS_PORT
+        SDL_RenderSetLogicalSize(default_renderer, H_RES, V_RES);
+        #else
         force_rescale();
+        #endif
         #endif
     }
     // If this is not set it prevents sleep on a mac (at least)
@@ -321,6 +347,10 @@ void destroy_window() {
     SDL_DestroyRenderer(default_renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();    
+    frame_bb = NULL;
+    framebuffer = NULL;
+    default_renderer = NULL;
+    window = NULL;
     sdl_ready = 0;
 }
 
@@ -390,7 +420,12 @@ void check_key() {
                     drawable_w = e.window.data1;
                     drawable_h = e.window.data2;
                     #ifndef __EMSCRIPTEN__
+                    #ifdef TULIP_WINDOWS_PORT
+                    // Resize the renderer only; VM-owned framebuffers remain live.
+                    // SDL logical size maintains aspect ratio and input mapping.
+                    #else
                     unix_display_flag = -2;
+                    #endif
                     #else
                     force_rescale();
                     #endif
@@ -406,7 +441,7 @@ void check_key() {
         } 
         int x,y;
         uint32_t button = SDL_GetMouseState(&x, &y);
-        #ifdef __EMSCRIPTEN__
+        #if defined(__EMSCRIPTEN__) || defined(TULIP_WINDOWS_PORT)
         float newx, newy;
         SDL_RenderWindowToLogical(default_renderer, x,y , &newx, &newy);
         //if(button) fprintf(stderr, "x,y was %d,%d is now %d,%d vs is %f\n", x,y, (int)newx, (int)newy, viewport_scale);
@@ -447,7 +482,15 @@ void unix_display_init() {
 
     compute_viewport(H_RES,V_RES,0);
    
+    #ifdef TULIP_WINDOWS_PORT
+    static bool display_initialized = false;
+    if (!display_initialized) {
+        display_init();
+        display_initialized = true;
+    }
+    #else
     display_init();
+    #endif
 
     init_window(); 
 

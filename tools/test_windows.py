@@ -1,0 +1,130 @@
+"""Native Windows M0 smoke tests. Uses an isolated HOME below build-standard.
+
+Runs the real SDL/AMY/VM executable, including audio device initialization.
+Does not prove audible output, MIDI hardware, or real-time deadlines.
+"""
+import ctypes
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "tulip/windows/build-standard"
+EXE = OUTPUT / "tulip.exe"
+HOME = OUTPUT / "m0-test-home"
+ENV = dict(os.environ, HOME=HOME.as_posix())
+DEVICE_ARGS = ["-d", os.environ.get("M0_PLAYBACK_DEVICE", "0"),
+               "-C", os.environ.get("M0_CAPTURE_DEVICE", "0")]
+
+
+class WindowsSmoke(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        data = HOME / "Documents/tulipcc"
+        (data / "user").mkdir(parents=True, exist_ok=True)
+        shutil.copytree(ROOT / "tulip/fs", data / "sys", dirs_exist_ok=True)
+
+    def run_code(self, code, expected=0):
+        result = subprocess.run([str(EXE), *DEVICE_ARGS, "-c", code], cwd=OUTPUT, env=ENV,
+                                capture_output=True, timeout=40)
+        self.assertEqual(result.returncode, expected,
+                         (result.stdout + result.stderr).decode(errors="replace"))
+        return result.stdout.decode(errors="replace")
+
+    def test_identity(self):
+        result = subprocess.run([str(EXE), "--build-info"], capture_output=True,
+                                check=True, timeout=10)
+        identity = json.loads(result.stdout)
+        self.assertEqual(identity, json.loads((OUTPUT / "build_identity.json").read_text()))
+        self.assertEqual(identity["version"], (ROOT / "VERSION").read_text().strip())
+        self.assertEqual(identity["target"], "windows-x86_64")
+
+    def test_imports_and_exit_status(self):
+        self.assertIn("M0_IMPORTS_OK", self.run_code(
+            "import tulip, lvgl, amy; from ulab import numpy as np; "
+            "assert np.sum(np.array([1,2,3])) == 6; print('M0_IMPORTS_OK')"))
+        self.run_code("raise ValueError('M0 expected failure')", 1)
+        self.run_code("raise SystemExit(7)", 7)
+        self.assertIn("M0_ATEXIT_OK", self.run_code(
+            "import sys,amy; "
+            "sys.atexit(lambda: (amy.send(osc=0,vel=0), print('M0_ATEXIT_OK')))"))
+        self.run_code("import sys; sys.atexit(lambda: 1/0)", 1)
+
+    def test_screenshots(self):
+        code = """
+import tulip
+for i in range(12):
+    tulip.int_screenshot('m0.png', 0, 0, 64, 48)
+for args in [('a', 1), ('a', 1, 2), ('a', 1, 2, 3)]:
+    try:
+        tulip.int_screenshot(*args)
+        raise AssertionError('arity accepted')
+    except TypeError:
+        pass
+try:
+    tulip.int_screenshot('missing_directory/' + 'x' * 80 + '.png')
+except OSError:
+    pass
+else:
+    raise AssertionError('bad path accepted')
+tulip.int_screenshot('m0-edge.png', 1023, 599, 32767, 32767)
+print('M0_PNG_OK')
+"""
+        self.assertIn("M0_PNG_OK", self.run_code(code))
+        png = (HOME / "Documents/tulipcc/user/m0.png").read_bytes()
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", png[16:24]), (64, 48))
+
+    def test_repeated_window_close(self):
+        user32 = ctypes.windll.user32
+        callback_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+        user32.MoveWindow.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int, ctypes.c_bool]
+        for attempt in range(3):
+            process = subprocess.Popen([str(EXE), *DEVICE_ARGS], cwd=OUTPUT, env=ENV,
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE)
+            try:
+                windows = []
+                @callback_type
+                def find_window(hwnd, _):
+                    pid = ctypes.c_ulong()
+                    user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+                    if pid.value == process.pid and user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+                        windows.append(hwnd)
+                    return True
+                deadline = time.monotonic() + 15
+                while not windows and time.monotonic() < deadline:
+                    user32.EnumWindows(find_window, 0)
+                    time.sleep(0.1)
+                self.assertTrue(windows, "No visible simulator window")
+                time.sleep(2)
+                user32.MoveWindow(windows[0], 50, 50, 800, 500, True)
+                time.sleep(0.2)
+                if attempt == 0:
+                    # Target this SDL window only; do not type into other apps.
+                    for char in "print('M0_KEYBOARD_OK')":
+                        user32.PostMessageW(windows[0], 0x102, ord(char), 1)  # WM_CHAR
+                    user32.PostMessageW(windows[0], 0x100, 13, 1 | (0x1c << 16))
+                    user32.PostMessageW(windows[0], 0x101, 13, 1 | (0x1c << 16) | (3 << 30))
+                    time.sleep(0.5)
+                user32.PostMessageW(windows[0], 0x10, 0, 0)  # WM_CLOSE
+                process.wait(timeout=15)  # Keep stdin open: close must wake the VM.
+                stdout, stderr = process.communicate(timeout=5)
+                self.assertEqual(process.returncode, 0, (stdout + stderr).decode(errors="replace"))
+                if attempt == 0:
+                    self.assertIn(b"M0_KEYBOARD_OK\r\n", stdout)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.communicate(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

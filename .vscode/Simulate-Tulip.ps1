@@ -1,5 +1,6 @@
 param(
     [switch]$BuildOnly, [switch]$SkipBuild,
+    [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
     [string]$ToolchainBin = $env:TULIP_DESKTOP_TOOLCHAIN,
     [string]$SdlRoot = $env:TULIP_DESKTOP_SDL,
     [string]$Python = $env:TULIP_DESKTOP_PYTHON
@@ -21,18 +22,26 @@ if (-not $SdlRoot -and -not (Test-Path $tulipSdl)) {
 $tulipSdl = [IO.Path]::GetFullPath($tulipSdl)
 $tulipOutput = Join-Path $tulipWindows 'build-standard'
 $tulipExe = Join-Path $tulipOutput 'tulip.exe'
+$tulipSavedEnvironment = @{}
+foreach ($tulipEnvName in @('Path', 'MICROPY_MPYCROSS', 'MICROPY_MPYCROSS_DEPENDENCY')) {
+    $tulipSavedEnvironment[$tulipEnvName] = [Environment]::GetEnvironmentVariable($tulipEnvName, 'Process')
+}
+try {
 $env:Path = "C:\Program Files\Git\usr\bin;$tulipTools;$env:Path"
 if (-not $SkipBuild) {
     foreach ($tulipRequired in @("$tulipTools/make.exe", "$tulipSdl/bin/SDL2.dll", 'C:/Program Files/Git/bin/bash.exe')) {
         if (-not (Test-Path -LiteralPath $tulipRequired)) { throw "Prerequis manquant : $tulipRequired" }
     }
-    Push-Location (Join-Path $tulipRoot 'tulip/shared')
-    try {
-        & 'C:/Program Files/Git/bin/bash.exe' ./grab_submodules.sh
-        if ($LASTEXITCODE -ne 0) { throw 'Initialisation des sous-modules impossible.' }
-    } finally { Pop-Location }
+    # Building must not fetch, change pins, or patch submodule worktrees.
+    $tulipSubmodules = & git -C $tulipRoot submodule status --recursive
+    if ($LASTEXITCODE -ne 0 -or ($tulipSubmodules | Where-Object { $_ -match '^[-+U]' })) {
+        throw 'Submodules must be initialized at recorded pins. See docs/WINDOWS.md.'
+    }
+    $ErrorActionPreference = 'Continue' # PS 5 treats native stderr warnings as errors when redirected.
     & "$tulipTools/make.exe" -C "$tulipRoot/micropython/mpy-cross" `
-        "BUILD=$($tulipRoot.Replace('\', '/'))/.idf/mpy-cross" "PYTHON=$tulipPython" -j4
+        "BUILD=$($tulipRoot.Replace('\', '/'))/.idf/mpy-cross" "PYTHON=$tulipPython" `
+        'CFLAGS_EXTRA=-Wno-error=unterminated-string-initialization' -j4
+    $ErrorActionPreference = 'Stop'
     if ($LASTEXITCODE -ne 0) { throw 'Compilation de mpy-cross impossible.' }
     $env:MICROPY_MPYCROSS = (Join-Path $tulipRoot '.idf/mpy-cross/mpy-cross.exe').Replace('\', '/')
     $env:MICROPY_MPYCROSS_DEPENDENCY = $env:MICROPY_MPYCROSS
@@ -50,14 +59,20 @@ if (-not $SkipBuild) {
         }
     }
     $tulipSdlMake = $tulipSdl.Replace('\', '/')
+    $tulipDebug = if ($Configuration -eq 'Debug') { '1' } else { '0' }
+    $tulipBuild = "build-standard/$($Configuration.ToLower())/tulip/obj"
     Push-Location $tulipWindows
     try {
+        $ErrorActionPreference = 'Continue'
         & "$tulipTools/make.exe" -f native.mk -j8 'SHELL=C:/PROGRA~1/Git/bin/sh.exe' `
+            "BUILD=$tulipBuild" "DEBUG=$tulipDebug" `
             "PYTHON=$tulipPython" `
             "SDL_INC=-I$tulipSdlMake/include/SDL2 -I$tulipSdlMake/include" `
             "SDL_LIB=-L$tulipSdlMake/lib -lmingw32 -lSDL2main -lSDL2"
+        $ErrorActionPreference = 'Stop'
         if ($LASTEXITCODE -ne 0) { throw 'Compilation du simulateur impossible.' }
-        Copy-Item 'build-standard/tulip/obj/tulip.exe' $tulipExe -Force
+        Copy-Item "$tulipBuild/tulip.exe" $tulipExe -Force
+        Copy-Item "$tulipBuild/genhdr/build_identity.json" "$tulipOutput/build_identity.json" -Force
         Copy-Item "$tulipSdl/bin/SDL2.dll" $tulipOutput -Force
     } finally { Pop-Location }
 }
@@ -65,9 +80,19 @@ if (-not (Test-Path $tulipExe)) { throw "Executable manquant : $tulipExe" }
 Write-Host "Simulateur : $tulipExe"
 if (-not $BuildOnly) {
     # Tulip uses HOME/Documents on Windows; scope HOME to the child process.
-    $env:HOME = (Join-Path $tulipOutput 'data').Replace('\', '/')
-    $tulipData = Join-Path $env:HOME 'Documents/tulipcc'
+    $tulipRuntimeHome = (Join-Path $tulipOutput 'data').Replace('\', '/')
+    $tulipData = Join-Path $tulipRuntimeHome 'Documents/tulipcc'
     New-Item -ItemType Directory -Force "$tulipData/sys", "$tulipData/user" | Out-Null
     Copy-Item "$tulipRoot/tulip/fs/*" "$tulipData/sys" -Recurse -Force
-    Start-Process -FilePath $tulipExe -WorkingDirectory $tulipOutput
+    $tulipStart = New-Object System.Diagnostics.ProcessStartInfo
+    $tulipStart.FileName = $tulipExe
+    $tulipStart.WorkingDirectory = $tulipOutput
+    $tulipStart.UseShellExecute = $false
+    $tulipStart.EnvironmentVariables['HOME'] = $tulipRuntimeHome
+    [System.Diagnostics.Process]::Start($tulipStart) | Out-Null
+}
+} finally {
+    foreach ($tulipEnvName in $tulipSavedEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($tulipEnvName, $tulipSavedEnvironment[$tulipEnvName], 'Process')
+    }
 }

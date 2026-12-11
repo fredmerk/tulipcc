@@ -123,7 +123,7 @@ CFLAGS += -DSTATIC=static
 # Use the system libc printf, not MP's minimal one (which aborts on AMY's %hu).
 CFLAGS += -DMICROPY_USE_INTERNAL_PRINTF=0
 
-ifdef DEBUG
+ifeq ($(DEBUG),1)
 COPT += -O0 -g
 else
 COPT += -Os -DNDEBUG
@@ -196,3 +196,13 @@ LIB += -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
 LIB += -static-libgcc
 
 include $(TOP)/py/mkrules.mk
+
+# Always inspect Git, but only recompile main when identity actually changes.
+# Shared by native.mk and the historical cross-build entry point.
+.PHONY: modula_identity
+modula_identity:
+	$(Q)$(PYTHON) ../../tools/build_identity.py --output $(HEADER_BUILD) --configuration $(if $(filter 1,$(DEBUG)),Debug,Release)
+
+$(HEADER_BUILD)/build_identity.h: modula_identity
+$(BUILD)/main.o: $(HEADER_BUILD)/build_identity.h
+$(HEADER_BUILD)/qstr.i.last: | $(HEADER_BUILD)/build_identity.h

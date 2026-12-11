@@ -236,6 +236,7 @@ static int esc_seq_chr(void) {
 }
 
 int mp_hal_stdin_rx_chr(void) {
+    extern int tulip_win_shutdown_requested(void);
     // currently processing escape seq?
     const int e = esc_seq_chr();
     if (e) {
@@ -248,6 +249,21 @@ int mp_hal_stdin_rx_chr(void) {
     // injection ring so paste / scripted keys work headlessly.
     if (!stdin_is_console) {
         for (;;) {
+            if (tulip_win_shutdown_requested()) return CHAR_CTRL_D;
+            int injected = ringbuf_get(&stdin_ringbuf);
+            if (injected != -1) return injected;
+            if (!std_in || std_in == INVALID_HANDLE_VALUE) {
+                MICROPY_EVENT_POLL_HOOK
+                continue;
+            }
+            if (GetFileType(std_in) == FILE_TYPE_PIPE) {
+                DWORD available = 0;
+                if (!PeekNamedPipe(std_in, NULL, 0, NULL, &available, NULL)) return CHAR_CTRL_D;
+                if (!available) {
+                    MICROPY_EVENT_POLL_HOOK
+                    continue;
+                }
+            }
             unsigned char c;
             ssize_t ret = read(0, &c, 1);
             if (ret == 1) {
@@ -274,6 +290,7 @@ int mp_hal_stdin_rx_chr(void) {
     DWORD num_read;
     INPUT_RECORD rec;
     for (;;) {
+        if (tulip_win_shutdown_requested()) return CHAR_CTRL_D;
         int rc = ringbuf_get(&stdin_ringbuf);
         if (rc != -1) {
             return rc;

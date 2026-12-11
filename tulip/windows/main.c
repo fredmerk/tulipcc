@@ -44,6 +44,7 @@
 #include "extmod/vfs.h"
 #include "extmod/vfs_posix.h"
 #include "genhdr/mpversion.h"
+#include "genhdr/build_identity.h"
 #include "input.h"
 #include "display.h"
 #include "shared/runtime/pyexec.h"
@@ -54,6 +55,19 @@ static uint emit_opt = MP_EMIT_OPT_NONE;
 
 // If a `-c "<code>"` was passed, run it after _boot and then exit.
 static const char *win_exec_cmd = NULL;
+static int win_exit_code = 0;
+static int capture_device_id = -1;
+static int playback_device_id = -1;
+static volatile LONG vm_done = 0;
+static volatile LONG vm_ready = 0;
+static volatile LONG rendering_stopped = 0;
+static volatile LONG shutdown_requested = 0;
+int tulip_win_shutdown_requested(void) {
+    return InterlockedCompareExchange(&shutdown_requested, 0, 0) != 0;
+}
+extern void run_amy(uint8_t capture_device_id, uint8_t playback_device_id);
+extern void amy_stop(void);
+extern void tsequencer_init(void);
 
 #if MICROPY_ENABLE_GC
 long heap_size = 4 * 1024 * 1024 * (sizeof(mp_uint_t) / 4);
@@ -234,6 +248,11 @@ MP_NOINLINE void *main_(void *vargs) {
 
     #if MICROPY_ENABLE_GC
     char *heap = malloc(heap_size);
+    if (heap == NULL) {
+        win_exit_code = 1;
+        InterlockedExchange(&vm_done, 1);
+        return NULL;
+    }
     gc_init(heap, heap + heap_size);
     #endif
 
@@ -245,6 +264,9 @@ MP_NOINLINE void *main_(void *vargs) {
     #endif
 
     mp_init();
+    // Audio callbacks can schedule Python work: initialize the VM first.
+    tsequencer_init();
+    run_amy(capture_device_id, playback_device_id);
 
     #if MICROPY_EMIT_NATIVE
     MP_STATE_VM(default_emit_opt) = emit_opt;
@@ -253,6 +275,7 @@ MP_NOINLINE void *main_(void *vargs) {
     #endif
 
     setup_lvgl();
+    InterlockedExchange(&vm_ready, 1);
 
     #if MICROPY_VFS_POSIX
     {
@@ -271,38 +294,59 @@ MP_NOINLINE void *main_(void *vargs) {
     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR_));
     mp_obj_list_init(MP_OBJ_TO_PTR(mp_sys_argv), 0);
 
+    nlr_buf_t run_nlr;
+    if (nlr_push(&run_nlr) != 0) {
+        win_exit_code = tulip_win_shutdown_requested() ? 0 :
+            (handle_uncaught_exception(run_nlr.ret_val) & 255);
+        goto soft_reset_exit;
+    }
     pyexec_frozen_module("_boot.py", false);
     pyexec_file_if_exists("boot.py");
 
     if (win_exec_cmd != NULL) {
         // Headless proof / scripted run: exec the -c string and exit.
-        (void)do_str(win_exec_cmd);
-        unix_display_flag = -1; // ask the display loop (if any) to quit
+        win_exit_code = do_str(win_exec_cmd) & 255;
     } else {
         if (pyexec_mode_kind == PYEXEC_MODE_FRIENDLY_REPL) {
             int r = pyexec_file_if_exists("main.py");
             if (r & PYEXEC_FORCED_EXIT) {
+                win_exit_code = r & 255;
+                nlr_pop();
                 goto soft_reset_exit;
             }
         }
         prompt_read_history();
-        do_repl();
+        win_exit_code = do_repl() & 255;
         prompt_write_history();
-        unix_display_flag = -1; // REPL ended -> quit
     }
+    nlr_pop();
 
 soft_reset_exit:
+    InterlockedExchange(&vm_done, 1);
+    while (!InterlockedCompareExchange(&rendering_stopped, 0, 0)) Sleep(1);
     #if MICROPY_PY_SYS_ATEXIT
     if (mp_obj_is_callable(MP_STATE_VM(sys_exitfunc))) {
-        mp_call_function_0(MP_STATE_VM(sys_exitfunc));
+        // Exit callbacks may still use AMY. Keep it alive, but guarantee cleanup
+        // even when the callback raises.
+        nlr_buf_t exit_nlr;
+        if (nlr_push(&exit_nlr) == 0) {
+            mp_call_function_0(MP_STATE_VM(sys_exitfunc));
+            nlr_pop();
+        } else {
+            win_exit_code = handle_uncaught_exception(exit_nlr.ret_val) & 255;
+        }
     }
     #endif
+
+    // Quiesce audio/sequencer producers before destroying the Python heap.
+    amy_stop();
 
     mp_deinit();
 
-    #if MICROPY_ENABLE_GC && !defined(NDEBUG)
+    #if MICROPY_ENABLE_GC
     free(heap);
     #endif
+    InterlockedExchange(&vm_done, 1);
     return NULL;
 }
 
@@ -327,10 +371,12 @@ static void win_console_setup(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-    int capture_device_id = -1;
-    int playback_device_id = -1;
-
     win_console_setup(argc, argv);
+
+    if (argc == 2 && strcmp(argv[1], "--build-info") == 0) {
+        puts(MODULA_BUILD_IDENTITY);
+        return 0;
+    }
 
     // Minimal arg handling (no getopt dependency).
     for (int a = 1; a < argc; a++) {
@@ -357,22 +403,27 @@ int main(int argc, char **argv) {
 
     unix_display_init(); // over a headless session this leaves `window` == NULL
 
-    run_amy(capture_device_id, playback_device_id);
-
     pthread_t mp_thread_id;
-    pthread_create(&mp_thread_id, NULL, main_, NULL);
-
-    tsequencer_init();
-    delay_ms(100);
+    if (pthread_create(&mp_thread_id, NULL, main_, NULL) != 0) {
+        fprintf(stderr, "Unable to create VM thread\n");
+        return 1;
+    }
 
     if (window == NULL) {
         // Headless: no display. Let MicroPython run (REPL / -c) to the end.
+        InterlockedExchange(&rendering_stopped, 1);
         pthread_join(mp_thread_id, NULL);
-        return 0;
+        extern void destroy_window(void);
+        destroy_window();
+        display_teardown();
+        return win_exit_code;
     }
 
+    while (!InterlockedCompareExchange(&vm_ready, 0, 0)
+           && !InterlockedCompareExchange(&vm_done, 0, 0)) Sleep(1);
+
 display_jump:
-    while (unix_display_flag >= 0) {
+    while (unix_display_flag >= 0 && !InterlockedCompareExchange(&vm_done, 0, 0)) {
         int ticks = unix_display_draw();
         int sleep_ms_for_frame = (int)((1000.0 / TARGET_DESKTOP_FPS) - ticks);
         if (sleep_ms_for_frame > 0) {
@@ -386,7 +437,17 @@ display_jump:
         goto display_jump;
     }
 
-    return 0;
+    if (!InterlockedCompareExchange(&vm_done, 0, 0)) {
+        InterlockedExchange(&shutdown_requested, 1);
+        mp_sched_keyboard_interrupt();
+    }
+    // Keep the VM alive until the last cross-thread scheduler access is done.
+    InterlockedExchange(&rendering_stopped, 1);
+    pthread_join(mp_thread_id, NULL);
+    extern void destroy_window(void);
+    destroy_window();
+    display_teardown();
+    return win_exit_code;
 }
 
 void nlr_jump_fail(void *val) {

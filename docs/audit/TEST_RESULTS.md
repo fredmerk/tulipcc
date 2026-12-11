@@ -53,3 +53,10 @@ Status: planned execution; no new tests run in this document creation. Previous 
 | T-LIFE-07 | NOT RUN | — | — | — |
 
 Use PASS/FAIL/BLOCKED/NOT RUN/NOT APPLICABLE with reason. Preserve raw local logs, redact secrets, record baseline and post-fix separately.
+
+## M0 implementation evidence — 2026-12-11
+
+Native Windows implementation and actual test results at base revision
+`61b7415e90077d8e07ca29382823be4dad1f86c6` plus dirty M0 changes are recorded in
+[M0_RESULTS.md](../M0_RESULTS.md). This supplements the historical register;
+it does not mark the broader audit, sanitizer or hardware test matrix complete.

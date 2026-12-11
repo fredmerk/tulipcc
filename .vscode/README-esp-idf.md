@@ -120,10 +120,11 @@ supprimer `.idf/`.
 
 ## Adaptations Windows
 
-Le sous-module MicroPython reste au commit épinglé. La préparation utilise
-`tulip/shared/grab_submodules.sh` depuis `tulip/shared`. Les changements locaux
-MicroPython de ce script et la copie de mpconfigport.h par le CMake Tulip
-sont attendus.
+Le sous-module MicroPython reste au commit épinglé. La préparation historique
+utilisait `tulip/shared/grab_submodules.sh` depuis `tulip/shared`. Les changements
+locaux déjà présents de ce script et la copie de mpconfigport.h par le CMake
+Tulip sont conservés. Depuis M0, le build Windows natif ne lance plus ce script
+et ne modifie pas les sous-modules ; voir [le guide Windows](../docs/WINDOWS.md).
 
 `windows_micropython.cmake` adapte une copie des règles MicroPython générée
 dans build : arguments stockés dans des fichiers pour éviter la limite de

@@ -8,6 +8,10 @@ One permanent branch: main. Short-lived task branches, reviewed merges. No paral
 - Implement build revision identification: VERSION, Git SHA, dirty state, target and configuration.
 - Tag the validated Tulip reference as tulip-windows-baseline. No Modula release yet.
 
+M0 implementation and measured Windows results: [docs/M0_RESULTS.md](docs/M0_RESULTS.md).
+Contributor setup: [docs/WINDOWS.md](docs/WINDOWS.md). M0 remains in progress;
+physical Windows MIDI and the remaining acceptance checks are not yet complete.
+
 ## M1 — Native migration
 - Reuse audit evidence; prioritize retained AMY, LVGL, drivers, memory, audio, MIDI, concurrency and license obligations.
 - Progressively remove TinyCC, unused Python applications and bindings, then MicroPython runtime after native replacements work. Host Python build/test utilities may remain.

@@ -1,5 +1,8 @@
 # Native Windows Desktop
 
+Current M0 setup, build configurations, identity and tests:
+[docs/WINDOWS.md](../docs/WINDOWS.md). The older results below are historical.
+
 Run **Tulip: simuler Windows** to build and launch, **Tulip: Build Desktop** to build only,
 or **Tulip: Run Desktop** to launch the existing build. All tasks use the validated
 `Simulate-Tulip.ps1` implementation. The ESP32 firmware remains the default build task.

@@ -608,15 +608,19 @@ void disable_mouse_pointer() {
 #endif
 
 // Palletized version of screenshot. about 3x as fast, RGB332 only
-void display_screenshot(char * screenshot_fn, int16_t x, int16_t y, int16_t w, int16_t h) {
+void display_screenshot(const char * screenshot_fn, int16_t x, int16_t y, int16_t w, int16_t h) {
     if(x<0 || x>=H_RES) x = 0;
     if(y<0 || y>=V_RES) y = 0;
-    if(w<0 || w>=H_RES) w = H_RES;
-    if(h<0 || h>=V_RES) h = V_RES;
+    if(w<=0 || w>H_RES-x) w = H_RES-x;
+    if(h<=0 || h>V_RES-y) h = V_RES-y;
     // Blank the display
     display_stop();
 
     uint8_t * screenshot_bb = (uint8_t *) malloc_caps(FONT_HEIGHT*H_RES*BYTES_PER_PIXEL,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (screenshot_bb == NULL) {
+        display_start();
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("screenshot buffer"));
+    }
     uint8_t r,g,b,a;
 
     LodePNGState state;
@@ -627,7 +631,13 @@ void display_screenshot(char * screenshot_fn, int16_t x, int16_t y, int16_t w, i
         unpack_pal_idx(i, &r, &g, &b);
         // You make the same entry in both the input image and the output image 
         err = lodepng_palette_add(&state.info_png.color, r,g,b,a);
-        err = lodepng_palette_add(&state.info_raw, r,g,b,a);        
+        if (!err) err = lodepng_palette_add(&state.info_raw, r,g,b,a);
+        if (err) {
+            lodepng_state_cleanup(&state);
+            free_caps(screenshot_bb);
+            display_start();
+            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("screenshot palette"));
+        }
     }
 
     (void)err;
@@ -639,8 +649,10 @@ void display_screenshot(char * screenshot_fn, int16_t x, int16_t y, int16_t w, i
 
     uint16_t y_counter = 0;
     for(uint16_t scan_y=y;scan_y<y+h;scan_y=scan_y+FONT_HEIGHT) {
-        display_bounce_empty(screenshot_bb, scan_y*H_RES, H_RES*FONT_HEIGHT*BYTES_PER_PIXEL, NULL);
-        for(uint8_t ly=0;ly<FONT_HEIGHT;ly++) {
+        uint16_t rows = V_RES - scan_y;
+        if (rows > FONT_HEIGHT) rows = FONT_HEIGHT;
+        display_bounce_empty(screenshot_bb, scan_y*H_RES, H_RES*rows*BYTES_PER_PIXEL, NULL);
+        for(uint8_t ly=0;ly<rows;ly++) {
             uint16_t x_counter = 0;
             for(uint16_t scan_x=x;scan_x<x+w;scan_x++) {
                 if(y_counter<h) {
@@ -653,17 +665,31 @@ void display_screenshot(char * screenshot_fn, int16_t x, int16_t y, int16_t w, i
     // now bg_tfb has rendered sprites/tfb/etc on screen
 
     // encode png
-    uint32_t outsize = 0;
-    uint8_t *out;
-    err = lodepng_encode(&out, (size_t*)&outsize,bg_tfb, w, h, &state);
-    write_file(screenshot_fn, out, outsize, 1);
-    free_caps(out);
+    size_t outsize = 0;
+    uint8_t *out = NULL;
+    err = lodepng_encode(&out, &outsize, bg_tfb, w, h, &state);
+    lodepng_state_cleanup(&state);
     free_caps(screenshot_bb);
 
     // redraw the tfb
     display_tfb_update(-1);
     // Restart the display
     display_start();
+    if (err || out == NULL || outsize > UINT32_MAX) {
+        free_caps(out);
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG encoding failed"));
+    }
+    // VFS operations can raise through NLR; always release the encoded buffer.
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        uint32_t written = write_file(screenshot_fn, out, (uint32_t)outsize, 1);
+        if (written != outsize) mp_raise_OSError(MP_EIO);
+        nlr_pop();
+        free_caps(out);
+    } else {
+        free_caps(out);
+        nlr_jump(nlr.ret_val);
+    }
 }
 
 void display_set_bg_pixel_pal(uint16_t x, uint16_t y, uint8_t pal_idx) {
