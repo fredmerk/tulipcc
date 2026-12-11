@@ -46,12 +46,21 @@ static bool valid(const uint8_t *bytes, size_t length) {
 }
 
 static bool push(midi_queue *queue, const win_midi_message *message) {
-    if (!TryAcquireSRWLockExclusive(&queue->lock)) return false;
-    LONG direction = queue == &rx ? INPUT_ACTIVE : OUTPUT_ACTIVE;
-    bool accepted = (read_counter(&running) & direction) && queue->count < QUEUE_SIZE;
+    bool receiving = queue == &rx;
+    if (receiving) {
+        // The WinMM worker, unlike audio-side senders, can wait for a copy.
+        AcquireSRWLockExclusive(&queue->lock);
+    } else if (!TryAcquireSRWLockExclusive(&queue->lock)) {
+        return false;
+    }
+    LONG direction = receiving ? INPUT_ACTIVE : OUTPUT_ACTIVE;
+    bool active = (read_counter(&running) & direction) != 0;
+    bool accepted = active && queue->count < QUEUE_SIZE;
     if (accepted) {
         queue->items[(queue->head + queue->count) % QUEUE_SIZE] = *message;
         ++queue->count;
+    } else if (receiving && active) {
+        InterlockedIncrement(&input_dropped);
     }
     ReleaseSRWLockExclusive(&queue->lock);
     return accepted;
@@ -132,8 +141,7 @@ static DWORD WINAPI run_midi_worker(void *unused) {
                 .bytes = { packed & 255, (packed >> 8) & 255, (packed >> 16) & 255 },
                 .length = short_length(packed & 255)
             };
-            if (valid(message.bytes, message.length) && !push(&rx, &message))
-                InterlockedIncrement(&input_dropped);
+            if (valid(message.bytes, message.length)) push(&rx, &message);
         }
         win_midi_message message;
         for (unsigned i = 0; i < BATCH_SIZE && output && pop(&tx, &message); ++i) {

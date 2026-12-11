@@ -77,6 +77,16 @@ int main(void) {
     worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, &thread_id);
     assert(worker && WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0);
     InterlockedOr(&running, INPUT_ACTIVE);
+    AcquireSRWLockExclusive(&rx.lock);
+    assert(PostThreadMessage(thread_id, MM_MIM_DATA, 0, 0x00403d90));
+    Sleep(25);
+    ReleaseSRWLockExclusive(&rx.lock);
+    ULONGLONG contention_deadline = GetTickCount64() + 5000;
+    while (!win_midi_receive(&message)) {
+        assert(GetTickCount64() < contention_deadline);
+        Sleep(1);
+    }
+    assert(message.bytes[1] == 61 && win_midi_get_stats().input_dropped == 0);
     const DWORD packed[] = {0x00403c90, 0x00003c80, 0x004001b0, 0x004000e0, 0x000001c0, 0x000000f8};
     const uint8_t expected_length[] = {3, 3, 3, 3, 2, 1};
     for (unsigned i = 0; i < sizeof(expected_length); ++i) {

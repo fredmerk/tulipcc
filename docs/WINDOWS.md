@@ -114,8 +114,10 @@ Native callers can enumerate ports with `win_midi_device_count()` and
 `win_midi_device_name()`. Names are UTF-8 and indices are direction-specific.
 One worker owns the WinMM handles for the active session. Start and stop
 are serialized control operations. Stop signals and joins the worker before
-returning. Send and receive use fixed queues and try-locks. The queues drop
-new messages when full or contended and leave queued messages in FIFO order.
+returning. Public send and receive use fixed queues and try-locks. Both queues
+drop new messages when full. Output also drops on contention. The input
+worker waits for the short receive-side copy to finish before enqueueing.
+Queued messages remain in FIFO order.
 Quiesce producers before switching ports when their events belong to the
 old session.
 
