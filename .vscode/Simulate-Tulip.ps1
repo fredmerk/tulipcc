@@ -83,7 +83,7 @@ if (-not $BuildOnly) {
     $tulipRuntimeHome = (Join-Path $tulipOutput 'data').Replace('\', '/')
     $tulipData = Join-Path $tulipRuntimeHome 'Documents/tulipcc'
     New-Item -ItemType Directory -Force "$tulipData/sys", "$tulipData/user" | Out-Null
-    Copy-Item "$tulipRoot/tulip/fs/*" "$tulipData/sys" -Recurse -Force
+    Copy-Item "$tulipRoot/tulip/fs/tulip/*" "$tulipData/sys" -Recurse -Force
     $tulipStart = New-Object System.Diagnostics.ProcessStartInfo
     $tulipStart.FileName = $tulipExe
     $tulipStart.WorkingDirectory = $tulipOutput

@@ -31,7 +31,7 @@ class WindowsSmoke(unittest.TestCase):
     def setUpClass(cls):
         data = HOME / "Documents/tulipcc"
         (data / "user").mkdir(parents=True, exist_ok=True)
-        shutil.copytree(ROOT / "tulip/fs", data / "sys", dirs_exist_ok=True)
+        shutil.copytree(ROOT / "tulip/fs/tulip", data / "sys", dirs_exist_ok=True)
 
     def run_code(self, code, expected=0):
         result = subprocess.run([str(EXE), *DEVICE_ARGS, "-c", code], cwd=OUTPUT, env=ENV,
@@ -50,7 +50,8 @@ class WindowsSmoke(unittest.TestCase):
 
     def test_imports_and_exit_status(self):
         self.assertIn("M0_IMPORTS_OK", self.run_code(
-            "import tulip, lvgl, amy; from ulab import numpy as np; "
+            "import tulip, lvgl, amy, buttons; from ulab import numpy as np; "
+            "assert callable(buttons.run); "
             "assert np.sum(np.array([1,2,3])) == 6; print('M0_IMPORTS_OK')"))
         self.run_code("raise ValueError('M0 expected failure')", 1)
         self.run_code("raise SystemExit(7)", 7)
