@@ -16,6 +16,7 @@ The ESP32-S3 build passed. The baseline tag remains pending explicit approval.
 ## M1 — Native migration
 - Reuse audit evidence; prioritize retained AMY, LVGL, drivers, memory, audio, MIDI, concurrency and license obligations.
 - M1-001 removes runtime C compilation and its dedicated examples. See [the implementation record](docs/M1_001_RESULTS.md).
+- M1-002 trims the bundled environment to musical apps and system tools. See [the validation record](docs/M1_002_RESULTS.md).
 - Progressively remove unused Python applications and bindings, then the MicroPython runtime after native replacements work. Host Python build/test utilities may remain.
 - Keep each change small, reversible and validated. No requirement to preserve Tulip application compatibility.
 
