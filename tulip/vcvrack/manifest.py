@@ -3,5 +3,5 @@
 include("$(MPY_DIR)/extmod/asyncio")
 freeze("$(MPY_DIR)/../tulip/shared/py")
 freeze("$(MPY_DIR)/../tulip/shared/amyboard-py", "amyboard.py")
-package("amy", base_path="$(MPY_DIR)/../amy")
+include("$(MPY_DIR)/../tulip/shared/manifest_amy.py")
 require("bundle-networking")

@@ -1,7 +1,7 @@
 # The asyncio package is built from the standard implementation but with the
 # core scheduler replaced with a custom scheduler that uses the JavaScript
 # runtime (with setTimeout an Promise's) to contrtol the scheduling.
-package("amy", base_path="$(MPY_DIR)/../amy")
+include("$(MPY_DIR)/../tulip/shared/manifest_amy.py")
 
 
 package(

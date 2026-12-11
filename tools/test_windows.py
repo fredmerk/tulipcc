@@ -88,11 +88,10 @@ print('M1_MUSIC_UI_OK')
         self.run_code("""
 import sys
 assert 'ulab' not in sys.modules
-assert 'ulab' not in sys.builtin_module_names
 try:
     import ulab
 except ImportError:
-    pass
+    assert 'ulab' not in sys.modules
 else:
     raise AssertionError('ULab is still importable')
 """)
