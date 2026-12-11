@@ -110,12 +110,30 @@ sends a complete short message. SysEx and device hotplug are outside this
 backend. Shutdown prints queue drops, calls accepted by the output driver,
 and WinMM errors when a port is selected.
 
+Native callers can enumerate ports with `win_midi_device_count()` and
+`win_midi_device_name()`. Names are UTF-8 and indices are direction-specific.
+One worker owns the WinMM handles for the active session. Start and stop
+are serialized control operations. Stop signals and joins the worker before
+returning. Send and receive use fixed queues and try-locks. The queues drop
+new messages when full or contended and leave queued messages in FIFO order.
+Quiesce producers before switching ports when their events belong to the
+old session.
+
 For the optional hardware smoke test, set `M0_MIDI_IN` and `M0_MIDI_OUT` to
 the desired indices before running `python tools/test_windows.py`. The
 suite keeps those ports open during the repeated window-close check and
-sends a note-on and note-off on channel 16 to the selected output. Driver
-counters verify submission. To verify delivery, observe those messages with
+sends Note On, Note Off, CC, Pitch Bend, Program Change and MIDI Clock.
+The channel messages use channel 16. Driver counters verify submission.
+To verify delivery, observe those messages with
 a receiving device or route them through a physical loopback to MIDI input.
+
+To run the MIDI queue tests without audio or physical MIDI hardware, add the
+workspace GCC directory to the current process PATH and run from the root:
+
+```powershell
+gcc -std=c11 -Wall -Wextra -Werror tools/test_win_midi.c -o .idf/m0/test_win_midi.exe -lwinmm -luser32
+& ./.idf/m0/test_win_midi.exe
+```
 
 For sustained render measurements use
 `python tools/test_windows_audio.py --seconds 180 --playback 0 --capture 0`.

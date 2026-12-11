@@ -12,13 +12,32 @@ static DWORD WINAPI producer(void *arg) {
     return 0;
 }
 
+static DWORD WINAPI post_input(void *arg) {
+    DWORD id = *(DWORD *)arg;
+    for (unsigned i = 0; i < 4096; ++i) {
+        PostThreadMessage(id, MM_MIM_DATA, 0, 0x00403c90);
+        if (i % 32 == 0) Sleep(1);
+    }
+    return 0;
+}
+
 int main(void) {
-    assert(short_length(0xc0) == 2 && short_length(0xf2) == 3 && short_length(0xf8) == 1);
+    const uint8_t lengths[] = {3, 3, 3, 3, 2, 2, 3};
+    for (unsigned family = 0; family < sizeof(lengths); ++family) {
+        for (unsigned channel = 0; channel < 16; ++channel) {
+            uint8_t bytes[] = {0x80 + (family << 4) + channel, 60, 64};
+            assert(valid(bytes, lengths[family]));
+            assert(!valid(bytes, lengths[family] - 1));
+        }
+    }
+    assert(short_length(0xf2) == 3 && short_length(0xf8) == 1);
+    assert(valid((uint8_t[]){0xf8}, 1));
+    assert(!win_midi_device_name(true, UINT_MAX, (char[WIN_MIDI_DEVICE_NAME_BYTES]){0}));
     assert(!valid(NULL, 0));
     assert(!valid((uint8_t[]){0xf0, 1, 0xf7}, 3));
     assert(!valid((uint8_t[]){0x90, 60}, 2));
     assert(!valid((uint8_t[]){0x90, 0x80, 1}, 3));
-    InterlockedExchange(&running, 1);
+    InterlockedExchange(&running, SESSION_READY | INPUT_ACTIVE | OUTPUT_ACTIVE);
     output_id = 0;
     win_midi_message message;
     for (unsigned i = 0; i < QUEUE_SIZE * 4; ++i) {
@@ -45,7 +64,7 @@ int main(void) {
     win_midi_stop();
     assert(!win_midi_receive(&message));
     assert(!win_midi_send(message.bytes, message.length));
-    InterlockedExchange(&running, 1);
+    InterlockedExchange(&running, SESSION_READY | INPUT_ACTIVE);
     assert(!win_midi_receive(&message)); /* new session has no stale input */
     win_midi_stop();
 
@@ -57,15 +76,31 @@ int main(void) {
     DWORD thread_id;
     worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, &thread_id);
     assert(worker && WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0);
-    assert(PostThreadMessage(thread_id, MM_MIM_DATA, 0, 0x00403c90));
+    InterlockedOr(&running, INPUT_ACTIVE);
+    const DWORD packed[] = {0x00403c90, 0x00003c80, 0x004001b0, 0x004000e0, 0x000001c0, 0x000000f8};
+    const uint8_t expected_length[] = {3, 3, 3, 3, 2, 1};
+    for (unsigned i = 0; i < sizeof(expected_length); ++i) {
+        assert(PostThreadMessage(thread_id, MM_MIM_DATA, 0, packed[i]));
+        ULONGLONG deadline = GetTickCount64() + 5000;
+        while (!win_midi_receive(&message)) {
+            assert(GetTickCount64() < deadline);
+            Sleep(1);
+        }
+        assert(message.length == expected_length[i]);
+        for (unsigned j = 0; j < message.length; ++j)
+            assert(message.bytes[j] == ((packed[i] >> (8 * j)) & 255));
+    }
+    HANDLE flood = CreateThread(NULL, 0, post_input, &thread_id, 0, NULL);
+    assert(flood);
     ULONGLONG deadline = GetTickCount64() + 5000;
-    while (!win_midi_receive(&message)) {
+    while (win_midi_get_stats().input_dropped == 0) {
         assert(GetTickCount64() < deadline);
         Sleep(1);
     }
-    assert(message.length == 3 && message.bytes[0] == 0x90 &&
-           message.bytes[1] == 60 && message.bytes[2] == 64);
+    assert(WaitForSingleObject(flood, 0) == WAIT_TIMEOUT);
     win_midi_stop();
+    assert(WaitForSingleObject(flood, 5000) == WAIT_OBJECT_0);
+    CloseHandle(flood);
     assert(!win_midi_receive(&message));
-    puts("PASS: validation, copy, wraparound, concurrent saturation, messages and joined shutdown");
+    puts("PASS: channel messages, copy, wraparound, RX/TX overflow and shutdown under input");
 }

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from test_windows import ENV, EXE, OUTPUT, WindowsSmoke
+from test_windows import ENV, EXE, MIDI_ARGS, OUTPUT, WindowsSmoke
 
 
 def main():
@@ -36,7 +36,7 @@ time.sleep_ms(200)
 """
     start = time.monotonic()
     result = subprocess.run([executable, "-d", str(args.playback), "-C", str(args.capture),
-                             "-c", code], env=ENV, cwd=OUTPUT,
+                             *MIDI_ARGS, "-c", code], env=ENV, cwd=OUTPUT,
                             capture_output=True, text=True, timeout=args.seconds + 30)
     log = OUTPUT / "m0-audio-samples.log"
     log.write_text(result.stdout + result.stderr, encoding="utf-8")
@@ -50,6 +50,7 @@ time.sleep_ms(200)
         "build": identity,
         "playback": args.playback,
         "capture": args.capture,
+        "midi_args": MIDI_ARGS,
         "wall_seconds": round(time.monotonic() - start, 3),
         "samples": len(samples),
         "vm_elapsed_ms": wall[-1],

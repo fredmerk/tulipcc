@@ -88,12 +88,15 @@ print('M0_PNG_OK')
     def test_midi_output(self):
         result = subprocess.run(
             [str(EXE), *DEVICE_ARGS, *MIDI_ARGS, "-c",
-             "import tulip,time; tulip.midi_out(bytes((159,113,42))); "
-             "time.sleep_ms(100); tulip.midi_out(bytes((143,113,0))); time.sleep_ms(200)"],
+             "import tulip,time; "
+             "messages=(bytes((159,113,42)),bytes((143,113,0)),bytes((191,1,0)),"
+             "bytes((239,0,64)),bytes((207,0)),bytes((248,))); "
+             "[(tulip.midi_out(message),time.sleep_ms(30)) for message in messages]; "
+             "time.sleep_ms(200)"],
             cwd=OUTPUT, env=ENV, capture_output=True, timeout=40,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(b"output_dropped=0 sent=2 driver_errors=0", result.stderr)
+        self.assertIn(b"output_dropped=0 sent=6 driver_errors=0", result.stderr)
 
     def test_repeated_window_close(self):
         user32 = ctypes.windll.user32

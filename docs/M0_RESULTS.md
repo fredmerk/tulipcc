@@ -187,3 +187,43 @@ The clean build passed all four baseline simulator test groups in 19.894 s.
 The revised audio tool also passed a 10-second check on that executable.
 It counted 40 samples, 9,996 ms of AMY clock progress and no stalled samples.
 Logs: `.idf/m0/independent-smoke.log` and `.idf/m0/clean-audio.json`.
+
+## M0-005 WinMM validation
+
+The development branch matched `origin/modula/m0-windows-stability` at
+`7675e096c7366470e10ea23e2c54324cc9675e40` before this pass. Build identity for
+the tests below is Modula `0.0.0-dev`, that base revision plus dirty M0-005
+source, target `windows-x86_64`. The pre-existing MicroPython modifications and
+untracked size report were present. GCC 15.2.0 and the existing SDL2 2.30.9
+were used. The inventory check passed for 439 assets and 85 dependencies.
+
+| Build configuration | EXE bytes | SHA-256 |
+| --- | ---: | --- |
+| Debug | 34,863,496 | `67c85548a62b379d059d8376fea9ceba29d456ef05657ccefd33aac8bc450442` |
+| Release | 29,852,464 | `216facc7c175b4b4f6c4fa7a4ea5eda006804ecd6fb41d164c2a86da507dd190` |
+
+Raw build, smoke, audio and physical capture logs are under
+`.idf/m0/m0-005-*`.
+
+M0-005 adds native UTF-8 device enumeration and serializes start and stop.
+Only the driver thread uses the selected indices and open handles. The public
+send path checks synchronized output availability, then tries to copy the
+message to the bounded queue. The input-only worker waits on Windows messages
+or the stop event. Output sessions also poll their transmit queue. The
+simulator continues to use AMY's output hook and event delivery on the VM
+thread. See [Windows setup](WINDOWS.md) for the public API and test commands.
+
+| Validation | Result |
+| --- | --- |
+| Native MIDI harness | Three consecutive passes of the final harness. It validates all seven channel-message families across 16 channels and MIDI Clock, copies and wraps records, saturates both queues, decodes the six requested messages through the worker, and stops and joins while the input producer is still posting. No physical driver is used for this injected-traffic test. |
+| Debug build and simulator | Build passed. Five smoke tests passed in 21.150 s with KeyStep input 0 and output 1. WinMM accepted Note On, Note Off, CC, Pitch Bend, Program Change and Clock with zero output drops or driver errors. Three window closes with both ports open passed. |
+| Debug audio regression | Discrete 4 playback/capture 0 with both MIDI ports open. 40 samples over 10,000 ms VM time, 10,002 ms AMY clock progress, 250 ms maximum sample gap, zero stalled intervals. |
+| Release build and simulator | Build passed. All five smoke tests passed in 21.191 s, including the same six KeyStep sends and three close cycles with both ports open. |
+| Release audio regression | Same Discrete 4 and KeyStep configuration. 40 samples over 10,000 ms VM time, 10,002 ms AMY clock progress, 250 ms maximum sample gap, zero stalled intervals. |
+| Physical receive and loopback | The updated Debug simulator listened to KeyStep input 0 for 75 seconds. WinMM accepted the two test sends on output 1. The process exited 0 with zero driver errors and zero queue drops. No incoming messages or loopback matches were observed, so physical receive and far-end output delivery remain unverified. |
+
+The backend handles short MIDI messages. SysEx, runtime hotplug, recovery
+after a dropped Note Off, and output latency under load remain unverified
+or unsupported. Audio clock progress does not measure callback deadlines.
+The WinMM driver can delay its own close, so shutdown joins the worker and
+relies on the driver returning. No production worker is forcibly terminated.

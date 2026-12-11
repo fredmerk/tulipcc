@@ -6,6 +6,7 @@
 #include <stdio.h>
 
 enum { QUEUE_SIZE = 256, BATCH_SIZE = 32 };
+enum { SESSION_READY = 1, INPUT_ACTIVE = 2, OUTPUT_ACTIVE = 4 };
 typedef struct {
     SRWLOCK lock;
     unsigned head, count;
@@ -13,6 +14,7 @@ typedef struct {
 } midi_queue;
 
 static midi_queue rx = { .lock = SRWLOCK_INIT }, tx = { .lock = SRWLOCK_INIT };
+static SRWLOCK lifecycle = SRWLOCK_INIT;
 static HANDLE worker, ready, stop;
 static int input_id, output_id;
 static volatile LONG running, input_dropped, output_dropped, output_sent, errors;
@@ -45,7 +47,8 @@ static bool valid(const uint8_t *bytes, size_t length) {
 
 static bool push(midi_queue *queue, const win_midi_message *message) {
     if (!TryAcquireSRWLockExclusive(&queue->lock)) return false;
-    bool accepted = read_counter(&running) && queue->count < QUEUE_SIZE;
+    LONG direction = queue == &rx ? INPUT_ACTIVE : OUTPUT_ACTIVE;
+    bool accepted = (read_counter(&running) & direction) && queue->count < QUEUE_SIZE;
     if (accepted) {
         queue->items[(queue->head + queue->count) % QUEUE_SIZE] = *message;
         ++queue->count;
@@ -56,7 +59,8 @@ static bool push(midi_queue *queue, const win_midi_message *message) {
 
 static bool pop(midi_queue *queue, win_midi_message *message) {
     if (!TryAcquireSRWLockExclusive(&queue->lock)) return false;
-    bool available = read_counter(&running) && queue->count != 0;
+    LONG direction = queue == &rx ? INPUT_ACTIVE : OUTPUT_ACTIVE;
+    bool available = (read_counter(&running) & direction) && queue->count != 0;
     if (available) {
         *message = queue->items[queue->head];
         queue->head = (queue->head + 1) % QUEUE_SIZE;
@@ -72,15 +76,28 @@ static void clear(midi_queue *queue) {
     ReleaseSRWLockExclusive(&queue->lock);
 }
 
+unsigned win_midi_device_count(bool input) {
+    return input ? midiInGetNumDevs() : midiOutGetNumDevs();
+}
+
+bool win_midi_device_name(bool input, unsigned index, char name[WIN_MIDI_DEVICE_NAME_BYTES]) {
+    if (!name || index >= win_midi_device_count(input)) return false;
+    if (input) {
+        MIDIINCAPSW info;
+        return midiInGetDevCapsW(index, &info, sizeof(info)) == MMSYSERR_NOERROR &&
+            WideCharToMultiByte(CP_UTF8, 0, info.szPname, -1, name, WIN_MIDI_DEVICE_NAME_BYTES, NULL, NULL) > 0;
+    }
+    MIDIOUTCAPSW info;
+    return midiOutGetDevCapsW(index, &info, sizeof(info)) == MMSYSERR_NOERROR &&
+        WideCharToMultiByte(CP_UTF8, 0, info.szPname, -1, name, WIN_MIDI_DEVICE_NAME_BYTES, NULL, NULL) > 0;
+}
+
 void win_midi_list(void) {
-    for (UINT i = 0; i < midiInGetNumDevs(); ++i) {
-        MIDIINCAPSA info;
-        if (!midiInGetDevCapsA(i, &info, sizeof(info))) printf("MIDI in %u: %s\n", i, info.szPname);
-    }
-    for (UINT i = 0; i < midiOutGetNumDevs(); ++i) {
-        MIDIOUTCAPSA info;
-        if (!midiOutGetDevCapsA(i, &info, sizeof(info))) printf("MIDI out %u: %s\n", i, info.szPname);
-    }
+    char name[WIN_MIDI_DEVICE_NAME_BYTES];
+    for (unsigned i = 0; i < win_midi_device_count(true); ++i)
+        if (win_midi_device_name(true, i, name)) printf("MIDI in %u: %s\n", i, name);
+    for (unsigned i = 0; i < win_midi_device_count(false); ++i)
+        if (win_midi_device_name(false, i, name)) printf("MIDI out %u: %s\n", i, name);
 }
 
 static bool checked(const char *operation, MMRESULT result) {
@@ -101,7 +118,8 @@ static DWORD WINAPI run_midi_worker(void *unused) {
         ok = checked("midiInOpen", midiInOpen(&input, input_id, GetCurrentThreadId(), 0, CALLBACK_THREAD));
         if (ok) ok = checked("midiInStart", midiInStart(input));
     }
-    InterlockedExchange(&running, ok);
+    InterlockedExchange(&running, ok ? SESSION_READY |
+        (input_id >= 0 ? INPUT_ACTIVE : 0) | (output_id >= 0 ? OUTPUT_ACTIVE : 0) : 0);
     SetEvent(ready);
 
     while (ok && WaitForSingleObject(stop, 0) == WAIT_TIMEOUT) {
@@ -123,7 +141,7 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             if (midiOutShortMsg(output, packed)) InterlockedIncrement(&errors);
             else InterlockedIncrement(&output_sent);
         }
-        MsgWaitForMultipleObjects(1, &stop, FALSE, 2, QS_ALLINPUT);
+        MsgWaitForMultipleObjectsEx(1, &stop, output ? 2 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
     if (input) {
         checked("midiInStop", midiInStop(input));
@@ -137,7 +155,9 @@ static DWORD WINAPI run_midi_worker(void *unused) {
     return 0;
 }
 
-bool win_midi_start(int input, int output) {
+static void stop_session(void);
+
+static bool start_session(int input, int output) {
     if (worker || input < -1 || output < -1) return false;
     if (input < 0 && output < 0) return true;
     input_id = input;
@@ -151,11 +171,11 @@ bool win_midi_start(int input, int output) {
     if (stop && ready) worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, NULL);
     if (worker && WaitForSingleObject(ready, INFINITE) == WAIT_OBJECT_0 && read_counter(&running))
         return true;
-    win_midi_stop();
+    stop_session();
     return false;
 }
 
-void win_midi_stop(void) {
+static void stop_session(void) {
     InterlockedExchange(&running, 0);
     if (worker) {
         SetEvent(stop);
@@ -170,8 +190,21 @@ void win_midi_stop(void) {
     clear(&tx);
 }
 
+bool win_midi_start(int input, int output) {
+    AcquireSRWLockExclusive(&lifecycle);
+    bool ok = start_session(input, output);
+    ReleaseSRWLockExclusive(&lifecycle);
+    return ok;
+}
+
+void win_midi_stop(void) {
+    AcquireSRWLockExclusive(&lifecycle);
+    stop_session();
+    ReleaseSRWLockExclusive(&lifecycle);
+}
+
 bool win_midi_send(const uint8_t *bytes, size_t length) {
-    if (!read_counter(&running) || output_id < 0 || !valid(bytes, length)) return false;
+    if (!(read_counter(&running) & OUTPUT_ACTIVE) || !valid(bytes, length)) return false;
     win_midi_message message = { .length = length };
     for (size_t i = 0; i < length; ++i) message.bytes[i] = bytes[i];
     if (push(&tx, &message)) return true;
