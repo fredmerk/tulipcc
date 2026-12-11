@@ -1,6 +1,6 @@
 # Third-party notices — working inventory
 
-The original LICENSE and component notices remain authoritative. This is not a complete redistribution notice. See [the license audit](docs/audit/LICENSE_AUDIT.md), [dependency inventory](docs/audit/DEPENDENCY_INVENTORY.csv) and [asset audit](docs/audit/ASSET_AUDIT.md). AMY and MicroPython use MIT with component-specific exceptions to review. LVGL bindings and ulab use MIT, with fonts reviewed separately. SDL2 uses Zlib. ESP-IDF uses Apache-2.0 and component-specific terms. Exact texts and binary obligations must be completed before distribution.
+The original LICENSE and component notices remain authoritative. This is not a complete redistribution notice. See [the license audit](docs/audit/LICENSE_AUDIT.md), [dependency inventory](docs/audit/DEPENDENCY_INVENTORY.csv) and [asset audit](docs/audit/ASSET_AUDIT.md). AMY and MicroPython use MIT with component-specific exceptions to review. LVGL bindings use MIT, with fonts reviewed separately. SDL2 uses Zlib. ESP-IDF uses Apache-2.0 and component-specific terms. Exact texts and binary obligations must be completed before distribution.
 
 Historical runtime compiler components were removed in M1-001. The
 [TinyCC COPYING text](LICENSES/TinyCC-COPYING.txt) is preserved from
@@ -18,3 +18,9 @@ The original files and example credits remain in the M1-001 Git tree
 credited @ITD, @drepetto, @diydsp, @nicoVR, @coolcoder613 and @dpwe and
 contained the notice “(c) 1987 dooglesoft”. Removal does not clear those
 assets for redistribution.
+
+M1-003 removes the vendored ULab component. The original
+[MIT license text](LICENSES/ULab-LICENSE.txt) and
+[per-file copyright inventory](docs/audit/archive/M1_003_ULAB_NOTICES.md)
+document its presence in the M1-002 baseline. The active Git dependency
+inventory lists pinned Git dependencies. ULab was vendored source.

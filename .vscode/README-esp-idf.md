@@ -79,7 +79,7 @@ du simulateur sont dans `build-standard/data/Documents/tulipcc/`.
 Le lancement actualise les exemples dans `sys/` et conserve `user/`.
 
 Validation : compilation native réussie, fenêtre **Tulip Desktop** ouverte
-et réactive. Imports `tulip`, `lvgl`, `amy` et `ulab.numpy` vérifiés ;
+et réactive. Imports `tulip`, `lvgl` et `amy` vérifiés ;
 `numpy.sum(numpy.array([1, 2, 3]))` renvoie `6.0`.
 Les essais lancés par l'agent dans son environnement isolé n'ont pas accès
 au périphérique audio ; le lancement Windows normal fonctionne.
@@ -117,6 +117,11 @@ sont utilisés ; le virtualenv n'inclut pas les paquets Python globaux.
 sur ce PC et ne sont pas transportés par un clone Git. Pour nettoyer une
 compilation, utiliser `idf.py clean` dans le terminal du workspace, sans
 supprimer `.idf/`.
+
+Avant la première compilation M1-003, renommer le répertoire
+`tulip/esp32s3/build/` issu d'un build antérieur, puis relancer le script de
+compilation. Les fichiers MicroPython générés auparavant peuvent encore
+déclarer le module ULab supprimé.
 
 ## Adaptations Windows
 

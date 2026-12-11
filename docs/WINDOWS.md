@@ -1,6 +1,6 @@
 # Native Windows foundation
 
-`ROADMAP.md` is the active plan. The Windows simulator currently retains MicroPython and ULab. Runtime C compilation was removed in M1-001. No WSL, Docker, global environment edits, release or flash
+`ROADMAP.md` is the active plan. The Windows simulator retains MicroPython. M1-001 removed runtime C compilation, and M1-003 removed embedded ULab. No WSL, Docker, global environment edits, release or flash
 is needed for this build. The executable retains its historical `tulip.exe` name.
 
 ## Prerequisites
@@ -65,6 +65,9 @@ Debug (`-O0 -g`) and Release (`-Os -DNDEBUG`, with symbols retained) have separa
 object trees under `tulip/windows/build-standard/debug` and `release`. To force
 a clean rebuild, rename the relevant configuration directory while no build is
 running. Runtime user data are outside those directories and should be preserved.
+When upgrading a build directory from before M1-003, rebuild both
+configurations from fresh object trees. Older generated MicroPython files
+can still register the removed ULab module.
 The last successful build is copied to `build-standard/tulip.exe`, together with
 SDL2.dll and `build_identity.json`. Do not redistribute this directory as a
 release without resolving the audit gates and obtaining approval.

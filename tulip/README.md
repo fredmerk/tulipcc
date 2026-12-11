@@ -13,7 +13,6 @@ server - code that handles server proxies for Tulip World
 shared - code shared between all AMYboard/Tulip ports (hardware & Desktop & web)
 shared/py - Python modules that get loaded into Tulip/AMYboard
 shared/desktop - code shared between Tulip Desktop ports (macOS, iOS, Linux, Web)
-shared/ulab - our fork of ulab, a numpy/scipy wrapper for micropython
 web - all Tulip Web specific files
 ```
 

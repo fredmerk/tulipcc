@@ -9,7 +9,7 @@ or **Tulip: Run Desktop** to launch the existing build. All tasks use the valida
 
 See [README-esp-idf.md](README-esp-idf.md#simulateur-windows) for prerequisites,
 output paths, runtime data, and validation results. Native compilation and a Windows
-GUI launch were tested, including imports of Tulip, LVGL, AMY and ulab.numpy.
+GUI launch were tested, including imports of Tulip, LVGL and AMY.
 
 `Build-Desktop.ps1` retains `-Run`, `-ToolchainBin`, `-SdlRoot` and `-Python`,
 with the corresponding `TULIP_DESKTOP_TOOLCHAIN`, `TULIP_DESKTOP_SDL` and
