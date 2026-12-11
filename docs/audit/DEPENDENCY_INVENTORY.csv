@@ -28,7 +28,6 @@
 "micropython/lib/pico-sdk/lib/tinyusb","86c416d4c0fb38432460b3e11b08b9de76941bf5","https://github.com/hathach/tinyusb","UNKNOWN","pinned pico-sdk tree; upstream URL candidate not verified against nested .gitmodules","UNVERIFIED","PENDING"
 "amy","a3bd14b6c6594ac01ee075e30e07c511bb89c471","https://github.com/shorepine/amy","MIT","Pinned upstream root license and local status","UNVERIFIED","PENDING per-file and distribution review"
 "micropython","82e69df33e379bf491bea647e217d6d56c5b8090","https://github.com/micropython/micropython","MIT; exceptions","Pinned upstream root license and local status","UNVERIFIED","PENDING per-file and distribution review"
-"tinycc","97a6d8c75f40fd7eaf7646c131e65023fb3f01ec","https://github.com/TinyCC/tinycc","LGPL-2.1 text","Pinned upstream root license and local status","UNVERIFIED","PENDING per-file and distribution review"
 "micropython/lib/pico-sdk/lib/tinyusb/hw/mcu/allwinner","8e5e89e8e132c0fd90e72d5422e5d3d68232b756","UNKNOWN","UNKNOWN","User local git submodule status --recursive; 2026-12-06","UNVERIFIED","PENDING upstream URL and license"
 "micropython/lib/pico-sdk/lib/tinyusb/hw/mcu/bridgetek/ft9xx/ft90x-sdk","91060164afe239fcb394122e8bf9eb24d3194eb1","UNKNOWN","UNKNOWN","User local git submodule status --recursive; 2026-12-06","UNVERIFIED","PENDING upstream URL and license"
 "micropython/lib/pico-sdk/lib/tinyusb/hw/mcu/broadcom","08370086080759ed54ac1136d62d2ad24c6fa267","UNKNOWN","UNKNOWN","User local git submodule status --recursive; 2026-12-06","UNVERIFIED","PENDING upstream URL and license"

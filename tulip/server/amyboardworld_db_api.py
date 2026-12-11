@@ -1904,9 +1904,6 @@ _REFERENCE_ROOTS: dict[str, tuple[tuple[Path, ...], tuple[str, ...]]] = {
     "amyboard_docs": (
         (
             _REPO_ROOT / "docs" / "amyboard",
-            # The runtime C DSP guide (install_c_process / install_c_osc) lives in
-            # the shared Tulip docs, not docs/amyboard/.
-            _REPO_ROOT / "docs" / "user_c_dsp.md",
         ),
         (".md",),
     ),
@@ -1932,8 +1929,7 @@ patch you're unsure about.
 - read_reference(path) — read a reference file in full.
 Categories: sketches (complete example sketch.py files), amy_docs (the AMY engine
 docs incl. synth.md API + ctrl/coefficients and api.md), amyboard_docs (AMYboard
-hardware/usage docs; also docs/user_c_dsp.md, the guide to runtime C DSP effects and
-oscillators via tulip.install_c_process — read it before writing any C DSP), py_libs
+hardware/usage docs), py_libs
 (importable MicroPython modules: music, sequencer, midi, drums, juno6, patches,
 synth, tulip, …). Keep lookups focused (a few targeted calls), then output ONLY the
 final sketch.py.

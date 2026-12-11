@@ -16,12 +16,6 @@ description: >-
 # mbedtls from IDF), which is the point: one list, every target, no per-workflow
 # variants to drift.
 #
-# `tinycc` is deliberately absent. It only powers tulip.install_c_process() on
-# macOS desktop, tulip/macos/build.sh inits and builds it itself, and
-# tulip/macos/Makefile compiles the feature out when libtcc.a is missing -- which
-# is already the case in CI, since the release job runs `make` directly rather
-# than build.sh. Cloning it here would change nothing but the clock.
-#
 # --depth 1 matches what actions/checkout already passes to its own recursive
 # submodule update, so this is not a new constraint.
 

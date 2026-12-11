@@ -1,3 +1,5 @@
+> Historical documentation from before M1-001. The runtime compiler and these APIs have been removed.
+
 # User C DSP plugins for AMYboard / Tulip — design & feasibility
 
 *Status: proposal, 2026-07-11. Core unknowns validated by experiment (see §3).

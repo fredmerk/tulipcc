@@ -60,6 +60,14 @@ class WindowsSmoke(unittest.TestCase):
             "sys.atexit(lambda: (amy.send(osc=0,vel=0), print('M0_ATEXIT_OK')))"))
         self.run_code("import sys; sys.atexit(lambda: 1/0)", 1)
 
+    def test_runtime_c_api_removed(self):
+        self.run_code(
+            "import tulip; "
+            "names=('install_c_process','install_c_osc','c_process','c_osc',"
+            "'c_process_calls','uninstall_c_process'); "
+            "assert not any(hasattr(tulip, name) for name in names), names"
+        )
+
     def test_screenshots(self):
         code = """
 import tulip

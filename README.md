@@ -2,7 +2,7 @@
 
 *An open-source ambient machine.*
 
-Independent musician-first fork of [Tulip Creative Computer](https://github.com/shorepine/tulipcc), created by Brian Whitman and contributors. Development status: pre-1.0; the existing Tulip runtime is transitional. The goal is a native C instrument with static modules, without embedded MicroPython or TinyCC.
+Independent musician-first fork of [Tulip Creative Computer](https://github.com/shorepine/tulipcc), created by Brian Whitman and contributors. Development status: pre-1.0; the existing Tulip runtime is transitional. M1 removes runtime C compilation. The goal is a native C instrument with static modules and no embedded MicroPython.
 
 - [Roadmap](ROADMAP.md)
 - [Windows Desktop](.vscode/README-desktop.md)

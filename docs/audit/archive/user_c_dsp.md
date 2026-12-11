@@ -1,3 +1,5 @@
+> Historical documentation from before M1-001. The runtime compiler and these APIs have been removed.
+
 # Writing audio effects and oscillators in C
 
 Tulip and AMYboard let you write **audio DSP in C, from Python, at runtime**.

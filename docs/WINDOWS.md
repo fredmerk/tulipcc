@@ -1,7 +1,6 @@
 # Native Windows foundation
 
-`ROADMAP.md` is the active plan. M0 retains MicroPython, TinyCC and existing
-dependency revisions. No WSL, Docker, global environment edits, release or flash
+`ROADMAP.md` is the active plan. The Windows simulator currently retains MicroPython and ULab. Runtime C compilation was removed in M1-001. No WSL, Docker, global environment edits, release or flash
 is needed for this build. The executable retains its historical `tulip.exe` name.
 
 ## Prerequisites
