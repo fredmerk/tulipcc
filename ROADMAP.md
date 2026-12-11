@@ -1,30 +1,38 @@
 # Modula roadmap
 
-One permanent branch: main. Short-lived task branches, reviewed merges. No parallel Tulip product. Retain the validated original baseline as an immutable Git tag.
+One product, one permanent branch (main), short-lived task branches and reviewed merges. Windows native first; ESP32-S3 is the hardware target. Small, testable changes. Preserve audit evidence and all license obligations.
 
 ## M0 — Windows foundation (accepted 2026-12-11)
-- Complete reproducible native Windows build and simulator integration.
-- Validate startup, audio, MIDI, UI and clean shutdown; record exact toolchain and dependency revisions.
-- Implement build revision identification: VERSION, Git SHA, dirty state, target and configuration.
-- Tag the validated Tulip reference as tulip-windows-baseline. No Modula release yet.
 
-M0 implementation and measured Windows results: [docs/M0_RESULTS.md](docs/M0_RESULTS.md).
-Contributor setup: [docs/WINDOWS.md](docs/WINDOWS.md). Engineering acceptance
-passed on the Windows simulator with KeyStep input and Discrete 4 playback.
-The ESP32-S3 build passed. The baseline tag remains pending explicit approval.
+Native Windows build, simulator, audio/MIDI/UI smoke tests and revision identification. [Results](docs/M0_RESULTS.md) and [contributor setup](docs/WINDOWS.md). Windows engineering acceptance passed with KeyStep input and Discrete 4 playback; ESP32-S3 build passed. Baseline tag `tulip-windows-baseline` remains pending explicit approval.
 
-## M1 — Native migration
-- Reuse audit evidence; prioritize retained AMY, LVGL, drivers, memory, audio, MIDI, concurrency and license obligations.
-- M1-001 removes runtime C compilation and its dedicated examples. See [the implementation record](docs/M1_001_RESULTS.md).
-- M1-002 trims the bundled environment to musical apps and system tools. See [the validation record](docs/M1_002_RESULTS.md).
-- M1-003 removes embedded ULab. See [the validation record](docs/M1_003_RESULTS.md).
-- Progressively remove unused Python applications and bindings, then the MicroPython runtime after native replacements work. Host Python build/test utilities may remain.
-- Keep each change small, reversible and validated. No requirement to preserve Tulip application compatibility.
+## M1 — Native migration (current)
 
-## M2 — Modula 1.0.0
-First functional native Windows prototype: responsive UI, audio, MIDI, playable initial instrument, basic presets and static modules. Reproducible build and revision identity; no unresolved critical defects or licensing blockers affecting distribution. Human approval before setting VERSION to 1.0.0 and tagging v1.0.0. Not a claim of hardware readiness.
+- Completed steps recorded: [M1-001 runtime C compilation removal](docs/M1_001_RESULTS.md), [M1-002 application trimming](docs/M1_002_RESULTS.md), [M1-003 ULab removal](docs/M1_003_RESULTS.md).
+- Replace Python boot, launcher and bindings progressively with native C; remove embedded MicroPython when replacements work. Host Python tools may remain.
+- Retain only necessary components. Keep Windows audio, MIDI, UI and ESP32 build working at each merge.
 
-## M3 — Ambient machine
-Validate ESP32-S3 hardware; develop subtractive synthesis, FM, string machine, sampler, granular, MIDI controller and local web interface. Common parameters, presets and evolving textures.
+## M2 — Simple architecture and robustness
 
-Existing audit and hardening documents are technical evidence, not competing plans. Preserve findings and candidate patches; validate before applying. No automatic upstream release or deployment.
+- Clear module ownership and one-way dependencies: applications -> services -> core/platform interfaces -> hardware implementations. No circular dependencies; keep only boundaries with a real purpose.
+- Consistent error reporting, propagation and recovery; explicit resource ownership and cleanup. No blocking, allocation or logging in time-critical audio paths unless measured and justified.
+- Define and measure audio deadlines, sustained throughput, MIDI queues, display responsiveness and memory budgets under representative and stress workloads. Record underruns, overruns, queue losses and worst observed times. Guarantee required throughput within a defined operating envelope; do not claim guarantees from averages alone.
+- Reuse and re-triage existing audit findings for retained code. Fix relevant defects; avoid unrelated rewrites.
+
+## M3 — Measured optimization (after M1 and M2)
+
+- MATH-001: profile retained audio and graphics code; identify expensive repeated operations, mathematical simplifications and block/SIMD candidates. Assess ESP-DSP and ESP32-S3 PIE/FPU and existing AMY/LVGL routines.
+- Only implement portable primitives and target-specific variants where measured gains justify them. Preserve numeric format, precision, saturation and audio quality; validate against reference C and measure worst observed execution time. Check licenses before introducing dependencies.
+- Keep this task deferred until native migration and error handling are complete. Optional accelerations do not block 1.0.0 if throughput requirements are met. Hardware-specific work requires hardware measurements.
+
+## M4 — Modula 1.0.0 (Windows prototype)
+
+Minimal static module API, first playable subtractive instrument, responsive UI, audio/MIDI and basic presets. Reproducible build and revision identity; no unresolved critical defects or licensing blockers affecting distribution. Human approval before setting VERSION to 1.0.0 and tagging v1.0.0. Not a claim of hardware readiness.
+
+## M5 — Ambient machine
+
+Validate ESP32-S3 hardware. Add FM, string machine, sampler, granular, MIDI controller and local web interface progressively. Common parameters and presets, slow modulation and effects; extend the module API only when required.
+
+## Working rules
+
+One task, one clear objective, a small change and evidence of validation. Prefer simple C and existing interfaces. No premature abstractions or optimizations. Audit and hardening documents are evidence, not competing plans. Preserve attribution, notices and dependency provenance. No automatic upstream release or deployment.
