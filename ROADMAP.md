@@ -18,6 +18,7 @@ The ESP32-S3 build passed. The baseline tag remains pending explicit approval.
 - M1-001 removes runtime C compilation and its dedicated examples. See [the implementation record](docs/M1_001_RESULTS.md).
 - M1-002 trims the bundled environment to musical apps and system tools. See [the validation record](docs/M1_002_RESULTS.md).
 - M1-003 removes embedded ULab. See [the validation record](docs/M1_003_RESULTS.md).
+- M1-004A evidence is available in the [retained architecture audit](docs/audit/M1_004A_ARCHITECTURE.md).
 - M1-004A — Dependency audit: map actual include, compile, link, manifest and runtime dependencies of retained AMY, LVGL, platform services, Python bindings and applications on Windows and ESP32-S3. Record cycles, callbacks, shared state, ownership, initialization/teardown and execution contexts; distinguish verified evidence from hypotheses and host tools from runtime. Produce concise Markdown and a reproducible edge table or graph. No refactoring or pin changes in A; review evidence before B.
 - M1-004B — Architecture and interfaces: agree on the smallest useful C boundaries, reuse existing APIs, and define ownership, real-time constraints and error conventions with M1-004D. Avoid speculative abstractions. Review design before C.
 - M1-004C — Incremental decoupling: implement only justified changes, with small reversible steps and regression tests on both main targets. Lightweight dependency checks initially report warnings; document justified exceptions. Do not remove MicroPython yet.
