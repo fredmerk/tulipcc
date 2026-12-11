@@ -16,7 +16,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "tulip/windows/build-standard"
 EXE = OUTPUT / "tulip.exe"
-HOME = OUTPUT / "m0-test-home"
+HOME = OUTPUT / "m1-002-test-home"
 ENV = dict(os.environ, HOME=HOME.as_posix())
 DEVICE_ARGS = ["-d", os.environ.get("M0_PLAYBACK_DEVICE", "0"),
                "-C", os.environ.get("M0_CAPTURE_DEVICE", "0")]
@@ -50,8 +50,8 @@ class WindowsSmoke(unittest.TestCase):
 
     def test_imports_and_exit_status(self):
         self.assertIn("M0_IMPORTS_OK", self.run_code(
-            "import tulip, lvgl, amy, buttons; from ulab import numpy as np; "
-            "assert callable(buttons.run); "
+            "import tulip, lvgl, amy, juno6; from ulab import numpy as np; "
+            "assert callable(juno6.run); "
             "assert np.sum(np.array([1,2,3])) == 6; print('M0_IMPORTS_OK')"))
         self.run_code("raise ValueError('M0 expected failure')", 1)
         self.run_code("raise SystemExit(7)", 7)
@@ -67,6 +67,22 @@ class WindowsSmoke(unittest.TestCase):
             "'c_process_calls','uninstall_c_process'); "
             "assert not any(hasattr(tulip, name) for name in names), names"
         )
+
+    def test_musical_launcher(self):
+        self.assertIn("M1_MUSIC_UI_OK", self.run_code("""
+import os, tulip, ui
+assert sorted(os.listdir(tulip.root_dir() + 'sys/ex')) == ['calibrate.py', 'rgb332.py']
+ui.launcher()
+labels = [
+    ui.lv_launcher.get_child(i).get_child(1).get_text()
+    for i in range(ui.lv_launcher.get_child_count())
+]
+assert labels == ['Close', 'Voices', 'Juno-6', 'Drums', 'Editor', 'Keyboard', 'Wi-Fi'], labels
+ui.launcher()
+tulip.run('juno6')
+assert ui.current_app_string == 'juno6'
+print('M1_MUSIC_UI_OK')
+"""))
 
     def test_screenshots(self):
         code = """

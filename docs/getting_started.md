@@ -101,12 +101,9 @@ You should **upgrade the firmware on Tulip** whenever you receive it. You should
  - Tap the red "quit" icon to quit the drum machine.
  - You can `edit('boot.py')` to add anything you want to run on Tulip startup, like wifi, or calibration, or setting up a synth. You can save in the editor with `control-X` and quit with `control-Q`. 
  - You can switch TFB/REPL font sizes with `tulip.tfb_font(x)`: `0` is the default 8x12 font, `1` is a small 6x8 font, and `2` is a big 12x16 font.
- - After joining Wi-Fi, try out Tulip World with `run('worldui')` or `world.ls()` to see files and messages posted by others! 
+ - After joining Wi-Fi, use the World file service through the REPL if needed.
  - Other things to try:
-   - Some games/animations: `run('bunny_bounce')` or `run('planet_boing')` or `run('parallax')` (use control-C to quit), 
    - Music apps: `run('voices')`, `run('juno6')`, `run('drums')`
-   - Music demo: `run('xanadu')`
-   - Other utlities: `run('wordpad')`, `run('buttons')`. 
  - The code for all of these are available, for you to modify or learn from. We ship a copy of `drums`, `voices` and `juno6` as `my_drums`, `my_voices`, `my_juno6` in `/sys/ex` if you want to edit those. The official versions are read-only and you can't mess them up! 
  - If you've got MIDI plugged in, try playing a note! Tulip boots with Juno-6 patch #0 on MIDI Channel 1. You can use the `voices` app to change that assignment. If you want your MIDI knobs / sliders to control things like the Juno-6 parameters in `run('juno6')`, run a script to learn the sliders and update the midi mapping: `import learn_midi_codes`. Note you'll need to "learn" at least 13 buttons, 8 knobs and 9 sliders for full control of Juno. 
  - Try `world.download('mc_dance')`, `world.download('tracks')`, or `world.download('periodic2')` for some neat things by the Tulip community. 

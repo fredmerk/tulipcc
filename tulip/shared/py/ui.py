@@ -364,14 +364,10 @@ def launcher_cb(e):
             tulip.run('drums')
         if(text=='Voices'):
             tulip.run('voices')
-        if(text=='Tulip World'):
-            tulip.run('worldui')
         if(text=='Editor'):
             tulip.edit()
         if(text=="Keyboard"):
             keyboard()
-        if(text=="Wordpad"):
-            tulip.run("wordpad")
         if(text=="Wi-Fi"):
             try:
                 wifi()
@@ -396,8 +392,6 @@ def launcher(ignore=True):
     lv_launcher.set_style_text_font(lv.font_montserrat_12,0)
     b_close = lv_launcher.add_button(lv.SYMBOL.CLOSE, "Close")
     b_close.add_event_cb(launcher_cb, lv.EVENT.CLICKED, None)
-    b_pattern = lv_launcher.add_button(lv.SYMBOL.HOME, "Tulip World")
-    b_pattern.add_event_cb(launcher_cb, lv.EVENT.CLICKED, None)
     b_voices = lv_launcher.add_button(lv.SYMBOL.AUDIO, "Voices")
     b_voices.add_event_cb(launcher_cb, lv.EVENT.CLICKED, None)
     b_juno = lv_launcher.add_button(lv.SYMBOL.AUDIO, "Juno-6")
@@ -408,12 +402,11 @@ def launcher(ignore=True):
     b_editor.add_event_cb(launcher_cb, lv.EVENT.CLICKED, None)
     b_keyboard = lv_launcher.add_button(lv.SYMBOL.KEYBOARD, "Keyboard")
     b_keyboard.add_event_cb(launcher_cb, lv.EVENT.CLICKED, None)
-    b_wordpad = lv_launcher.add_button(lv.SYMBOL.FILE, "Wordpad")
-    b_wordpad.add_event_cb(launcher_cb, lv.EVENT.CLICKED, None)
     b_wifi = lv_launcher.add_button(lv.SYMBOL.WIFI, "Wi-Fi")
     b_wifi.add_event_cb(launcher_cb, lv.EVENT.CLICKED, None)
-    b_power = lv_launcher.add_button(lv.SYMBOL.POWER,"Reset")
-    b_power.add_event_cb(launcher_cb, lv.EVENT.CLICKED, None)
+    if tulip.board() != "DESKTOP":
+        b_power = lv_launcher.add_button(lv.SYMBOL.POWER, "Reset")
+        b_power.add_event_cb(launcher_cb, lv.EVENT.CLICKED, None)
 
 # A tab view (that you can add other things to)
 class TabView:

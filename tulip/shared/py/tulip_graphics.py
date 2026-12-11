@@ -246,7 +246,6 @@ def color(r,g,b):
 # (3) run('screen_module') # cds into, imports and then calls run(screen) on screen_module.py in your cwd
 # (4) run('m5joy') # imports m5joy.py from frozen python module
 # (5) run('drums') # imports drums.py and run(screen)s it
-# (6) run('bunny_bounce') # finds this in /sys/app/bunny_bounce
 # (7) run("calibrate") # finds this in /sys/ex/calibrate.py
 
 # how about

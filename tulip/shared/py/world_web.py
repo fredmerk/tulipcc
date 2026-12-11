@@ -31,7 +31,7 @@ def world_api_url(path_and_query=""):
     return WORLD_API_BASE + path_and_query
 
 
-# Compatibility shim for existing worldui.py callers.
+# Compatibility shim for older Tulip World callers.
 # Old methods:
 # - messages
 # - urlget

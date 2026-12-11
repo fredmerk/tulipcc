@@ -9,3 +9,12 @@ Historical runtime compiler components were removed in M1-001. The
 Original per-file notices and distribution history remain in the M0 tree
 and the pinned TinyCC revision. These records do not grant clearance to
 redistribute older binaries.
+
+M1-002 retires the bundled game, graphics and demo assets. Their original
+inventory records, including unresolved provenance, are preserved in
+[the removed-assets inventory](docs/audit/archive/M1_002_REMOVED_ASSETS.csv).
+The original files and example credits remain in the M1-001 Git tree
+`4f46d082961f2a37c25b5acd8ca9d0fd0f507a39`. The retired web example gallery
+credited @ITD, @drepetto, @diydsp, @nicoVR, @coolcoder613 and @dpwe and
+contained the notice “(c) 1987 dooglesoft”. Removal does not clear those
+assets for redistribution.

@@ -383,7 +383,7 @@ If you want several LFOs you'll need to build the voice from scratch with enough
 
 The easy way now: load any **DX7 preset** into a channel in the [web editor](online.md) and you get a full **FM editing surface** -- a tab per operator with live envelope plots, plus algorithm, feedback, and LFO controls, all MIDI-CC mappable. (We dare you to wire "algorithm" to a CC and play it live.) All the shipped DX7 presets are 6-operator, but you can build patches with fewer (see `woodpiano`).
 
-In code: AMY does **Yamaha-style phase modulation**, which only works with **SINE** operators (Prophet-style "analog FM" is on the roadmap -- AMY issue [#474](https://github.com/shorepine/amy/issues/474)). A 2-operator voice needs **3 oscs** -- the `ALGO` osc must be separate from the operator oscs. For a working example, see `fm_note_patch` in [xanadu.py](https://github.com/shorepine/tulipcc/blob/main/tulip/fs/tulip/ex/xanadu.py).
+In code: AMY does **Yamaha-style phase modulation**, which only works with **SINE** operators (Prophet-style "analog FM" is on the roadmap -- AMY issue [#474](https://github.com/shorepine/amy/issues/474)). A 2-operator voice needs **3 oscs** -- the `ALGO` osc must be separate from the operator oscs.
 
 ### Can I pass external audio through AMYboard / use it as an effect?
 
