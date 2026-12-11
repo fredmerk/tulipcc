@@ -146,6 +146,8 @@ SRC_C += \
 	main.c \
 	../shared/desktop/unix_display.c \
 	win_mphal.c \
+	win_midi.c \
+	win_midi_bridge.c \
 	win_http.c \
 	../../amy/src/libminiaudio-audio.c \
 	$(MICROPY_PORT_DIR)/gccollect.c \

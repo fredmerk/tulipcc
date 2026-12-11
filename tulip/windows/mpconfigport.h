@@ -77,6 +77,8 @@ extern void tulip_win_atomic_end(unsigned int state);
 #define MICROPY_EVENT_POLL_HOOK \
     do { \
         extern void mp_handle_pending(bool); \
+        extern void tulip_win_midi_poll(void); \
+        tulip_win_midi_poll(); \
         mp_handle_pending(true); \
         usleep(500); \
     } while (0);

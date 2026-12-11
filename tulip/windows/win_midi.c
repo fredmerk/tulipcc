@@ -1,0 +1,189 @@
+/* SPDX-License-Identifier: MIT */
+#include "win_midi.h"
+
+#include <windows.h>
+#include <mmsystem.h>
+#include <stdio.h>
+
+enum { QUEUE_SIZE = 256, BATCH_SIZE = 32 };
+typedef struct {
+    SRWLOCK lock;
+    unsigned head, count;
+    win_midi_message items[QUEUE_SIZE];
+} midi_queue;
+
+static midi_queue rx = { .lock = SRWLOCK_INIT }, tx = { .lock = SRWLOCK_INIT };
+static HANDLE worker, ready, stop;
+static int input_id, output_id;
+static volatile LONG running, input_dropped, output_dropped, output_sent, errors;
+
+static LONG read_counter(volatile LONG *counter) {
+    return InterlockedCompareExchange(counter, 0, 0);
+}
+
+static unsigned short_length(uint8_t status) {
+    if (status < 0x80) return 0;
+    if (status < 0xc0) return 3;
+    if (status < 0xe0) return 2;
+    if (status < 0xf0) return 3;
+    switch (status) {
+        case 0xf1: case 0xf3: return 2;
+        case 0xf2: return 3;
+        case 0xf6: case 0xf8: case 0xfa: case 0xfb:
+        case 0xfc: case 0xfe: case 0xff: return 1;
+        default: return 0;
+    }
+}
+
+static bool valid(const uint8_t *bytes, size_t length) {
+    if (!bytes || length == 0 || length != short_length(bytes[0])) return false;
+    for (size_t i = 1; i < length; ++i) {
+        if (bytes[i] >= 0x80) return false;
+    }
+    return true;
+}
+
+static bool push(midi_queue *queue, const win_midi_message *message) {
+    if (!TryAcquireSRWLockExclusive(&queue->lock)) return false;
+    bool accepted = read_counter(&running) && queue->count < QUEUE_SIZE;
+    if (accepted) {
+        queue->items[(queue->head + queue->count) % QUEUE_SIZE] = *message;
+        ++queue->count;
+    }
+    ReleaseSRWLockExclusive(&queue->lock);
+    return accepted;
+}
+
+static bool pop(midi_queue *queue, win_midi_message *message) {
+    if (!TryAcquireSRWLockExclusive(&queue->lock)) return false;
+    bool available = read_counter(&running) && queue->count != 0;
+    if (available) {
+        *message = queue->items[queue->head];
+        queue->head = (queue->head + 1) % QUEUE_SIZE;
+        --queue->count;
+    }
+    ReleaseSRWLockExclusive(&queue->lock);
+    return available;
+}
+
+static void clear(midi_queue *queue) {
+    AcquireSRWLockExclusive(&queue->lock);
+    queue->head = queue->count = 0;
+    ReleaseSRWLockExclusive(&queue->lock);
+}
+
+void win_midi_list(void) {
+    for (UINT i = 0; i < midiInGetNumDevs(); ++i) {
+        MIDIINCAPSA info;
+        if (!midiInGetDevCapsA(i, &info, sizeof(info))) printf("MIDI in %u: %s\n", i, info.szPname);
+    }
+    for (UINT i = 0; i < midiOutGetNumDevs(); ++i) {
+        MIDIOUTCAPSA info;
+        if (!midiOutGetDevCapsA(i, &info, sizeof(info))) printf("MIDI out %u: %s\n", i, info.szPname);
+    }
+}
+
+static bool checked(const char *operation, MMRESULT result) {
+    if (!result) return true;
+    InterlockedIncrement(&errors);
+    fprintf(stderr, "%s failed (WinMM %u)\n", operation, result);
+    return false;
+}
+
+static DWORD WINAPI run_midi_worker(void *unused) {
+    (void)unused;
+    HMIDIIN input = NULL;
+    HMIDIOUT output = NULL;
+    MSG event;
+    PeekMessage(&event, NULL, 0, 0, PM_NOREMOVE); /* create thread message queue */
+    bool ok = output_id < 0 || checked("midiOutOpen", midiOutOpen(&output, output_id, 0, 0, CALLBACK_NULL));
+    if (ok && input_id >= 0) {
+        ok = checked("midiInOpen", midiInOpen(&input, input_id, GetCurrentThreadId(), 0, CALLBACK_THREAD));
+        if (ok) ok = checked("midiInStart", midiInStart(input));
+    }
+    InterlockedExchange(&running, ok);
+    SetEvent(ready);
+
+    while (ok && WaitForSingleObject(stop, 0) == WAIT_TIMEOUT) {
+        for (unsigned i = 0; i < BATCH_SIZE && PeekMessage(&event, NULL, 0, 0, PM_REMOVE); ++i) {
+            if (event.message == MM_MIM_ERROR) InterlockedIncrement(&errors);
+            if (event.message != MM_MIM_DATA) continue;
+            DWORD packed = (DWORD)event.lParam;
+            win_midi_message message = {
+                .timestamp_ms = event.time,
+                .bytes = { packed & 255, (packed >> 8) & 255, (packed >> 16) & 255 },
+                .length = short_length(packed & 255)
+            };
+            if (valid(message.bytes, message.length) && !push(&rx, &message))
+                InterlockedIncrement(&input_dropped);
+        }
+        win_midi_message message;
+        for (unsigned i = 0; i < BATCH_SIZE && output && pop(&tx, &message); ++i) {
+            DWORD packed = message.bytes[0] | ((DWORD)message.bytes[1] << 8) | ((DWORD)message.bytes[2] << 16);
+            if (midiOutShortMsg(output, packed)) InterlockedIncrement(&errors);
+            else InterlockedIncrement(&output_sent);
+        }
+        MsgWaitForMultipleObjects(1, &stop, FALSE, 2, QS_ALLINPUT);
+    }
+    if (input) {
+        checked("midiInStop", midiInStop(input));
+        checked("midiInReset", midiInReset(input));
+        checked("midiInClose", midiInClose(input));
+    }
+    if (output) {
+        checked("midiOutReset", midiOutReset(output));
+        checked("midiOutClose", midiOutClose(output));
+    }
+    return 0;
+}
+
+bool win_midi_start(int input, int output) {
+    if (worker || input < -1 || output < -1) return false;
+    if (input < 0 && output < 0) return true;
+    input_id = input;
+    output_id = output;
+    InterlockedExchange(&input_dropped, 0);
+    InterlockedExchange(&output_dropped, 0);
+    InterlockedExchange(&output_sent, 0);
+    InterlockedExchange(&errors, 0);
+    stop = CreateEvent(NULL, TRUE, FALSE, NULL);
+    ready = CreateEvent(NULL, TRUE, FALSE, NULL);
+    if (stop && ready) worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, NULL);
+    if (worker && WaitForSingleObject(ready, INFINITE) == WAIT_OBJECT_0 && read_counter(&running))
+        return true;
+    win_midi_stop();
+    return false;
+}
+
+void win_midi_stop(void) {
+    InterlockedExchange(&running, 0);
+    if (worker) {
+        SetEvent(stop);
+        WaitForSingleObject(worker, INFINITE);
+        CloseHandle(worker);
+        worker = NULL;
+    }
+    if (stop) CloseHandle(stop);
+    if (ready) CloseHandle(ready);
+    stop = ready = NULL;
+    clear(&rx);
+    clear(&tx);
+}
+
+bool win_midi_send(const uint8_t *bytes, size_t length) {
+    if (!read_counter(&running) || output_id < 0 || !valid(bytes, length)) return false;
+    win_midi_message message = { .length = length };
+    for (size_t i = 0; i < length; ++i) message.bytes[i] = bytes[i];
+    if (push(&tx, &message)) return true;
+    InterlockedIncrement(&output_dropped);
+    return false;
+}
+
+bool win_midi_receive(win_midi_message *message) {
+    return message && pop(&rx, message);
+}
+
+win_midi_stats win_midi_get_stats(void) {
+    return (win_midi_stats){ read_counter(&input_dropped), read_counter(&output_dropped),
+                             read_counter(&output_sent), read_counter(&errors) };
+}

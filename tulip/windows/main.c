@@ -24,6 +24,7 @@
 #include <unistd.h>
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <pthread.h>
 #include <windows.h>
@@ -47,6 +48,7 @@
 #include "genhdr/build_identity.h"
 #include "input.h"
 #include "display.h"
+#include "win_midi.h"
 #include "shared/runtime/pyexec.h"
 
 // Command line options, with their defaults
@@ -58,6 +60,8 @@ static const char *win_exec_cmd = NULL;
 static int win_exit_code = 0;
 static int capture_device_id = -1;
 static int playback_device_id = -1;
+static int midi_input_id = -1;
+static int midi_output_id = -1;
 static volatile LONG vm_done = 0;
 static volatile LONG vm_ready = 0;
 static volatile LONG rendering_stopped = 0;
@@ -300,6 +304,12 @@ MP_NOINLINE void *main_(void *vargs) {
             (handle_uncaught_exception(run_nlr.ret_val) & 255);
         goto soft_reset_exit;
     }
+    if (!win_midi_start(midi_input_id, midi_output_id)) {
+        fprintf(stderr, "Could not start requested MIDI ports\n");
+        win_exit_code = 1;
+        nlr_pop();
+        goto soft_reset_exit;
+    }
     pyexec_frozen_module("_boot.py", false);
     pyexec_file_if_exists("boot.py");
 
@@ -340,6 +350,13 @@ soft_reset_exit:
 
     // Quiesce audio/sequencer producers before destroying the Python heap.
     amy_stop();
+    win_midi_stop();
+    if (midi_input_id >= 0 || midi_output_id >= 0) {
+        win_midi_stats stats = win_midi_get_stats();
+        fprintf(stderr, "MIDI: input_dropped=%u output_dropped=%u sent=%u driver_errors=%u\n",
+                stats.input_dropped, stats.output_dropped, stats.output_sent, stats.driver_errors);
+        if (stats.driver_errors && !win_exit_code) win_exit_code = 1;
+    }
 
     mp_deinit();
 
@@ -392,8 +409,19 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[a], "-C") == 0 && a + 1 < argc) {
             capture_device_id = atoi(argv[a + 1]);
             a++;
+        } else if (strcmp(argv[a], "--midi-list") == 0) {
+            win_midi_list();
+            return 0;
+        } else if (strcmp(argv[a], "--midi-in") == 0 || strcmp(argv[a], "--midi-out") == 0) {
+            int *id = strcmp(argv[a], "--midi-in") == 0 ? &midi_input_id : &midi_output_id;
+            char *end;
+            if (++a == argc) return 2;
+            errno = 0;
+            long value = strtol(argv[a], &end, 10);
+            if (end == argv[a] || *end || errno || value < 0 || value > INT_MAX) return 2;
+            *id = value;
         } else if (strcmp(argv[a], "-h") == 0) {
-            fprintf(stderr, "usage: tulip [-c \"code\"] [-d playback_id] [-C capture_id] [-l] [-h]\n");
+            fprintf(stderr, "usage: tulip [-c \"code\"] [-d playback_id] [-C capture_id] [-l] [--midi-list] [--midi-in id] [--midi-out id]\n");
             return 0;
         }
     }

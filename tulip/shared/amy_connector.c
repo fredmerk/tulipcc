@@ -208,6 +208,7 @@ extern void midi_msg_handler(uint8_t * bytes, uint16_t len, uint8_t is_sysex, ui
 // In tulip i just fill up the last_midi queue so that MIDI input is accessible to Python
 // I also process sysex if given, and dispatch CC mappings via midi_msg_handler
 void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
+    if (!is_sysex && (len == 0 || len > MAX_MIDI_BYTES_PER_MESSAGE)) return;
     // Process ic (MIDI CC mapping) commands before queuing to Python
     #ifndef __EMSCRIPTEN__
     uint32_t time;
@@ -568,6 +569,10 @@ void amyboard_set_midi_out(uint8_t midi_out_pin) {
 void run_amy(uint8_t capture_device_id, uint8_t playback_device_id) {
     amy_config_t amy_config = amy_default_config();
     amy_config.amy_external_midi_input_hook = tulip_midi_input_hook;
+    #ifdef TULIP_WINDOWS_PORT
+    extern void tulip_win_midi_output(uint8_t *, uint16_t);
+    amy_config.amy_external_midi_output_hook = tulip_win_midi_output;
+    #endif
     amy_config.amy_external_overload_hook = tulip_amy_overload_hook;
     extern void tulip_amy_sequencer_hook(uint32_t tick_count);
     amy_config.amy_external_sequencer_hook = tulip_amy_sequencer_hook;
