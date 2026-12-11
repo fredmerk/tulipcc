@@ -1,6 +1,8 @@
 # M0 Windows foundation — 2026-12-11
 
-M0 is **in progress**, not complete. `ROADMAP.md` remains the sole active plan.
+M0 Windows foundation **passed engineering acceptance** on 2026-12-11.
+The baseline tag remains pending explicit approval. `ROADMAP.md` is the
+sole active plan.
 Work is on `modula/m0-windows-stability`; no merge, release, tag, deployment or
 hardware flash was performed.
 
@@ -73,7 +75,7 @@ and script exit tests. The remaining close failure was a real code defect,
 reproduced and corrected separately. Do not classify sandbox audio failures as
 successful audio validation or suppress them in the test suite.
 
-## Remaining acceptance work
+## Remaining acceptance work after the initial pass
 
 - Verify physical MIDI input and output end to end. The follow-up covers
   Windows queue bounds/ownership. CODE-001 concurrency on other targets remains
@@ -227,3 +229,90 @@ after a dropped Note Off, and output latency under load remain unverified
 or unsupported. Audio clock progress does not measure callback deadlines.
 The WinMM driver can delay its own close, so shutdown joins the worker and
 relies on the driver returning. No production worker is forcibly terminated.
+
+## Final acceptance
+
+The acceptance pass started at `eef1e8dfcabd00fd30de307fb261562619d3a692` on
+`modula/m0-windows-stability`. The first incremental Debug build reproduced
+a stale executable identity. The generated JSON had the current Git SHA,
+while `--build-info` still returned `7675e096`. Moving generation to the header
+target's recipe lets Make observe the changed header and relink. A subsequent
+incremental build advanced the embedded revision across commit `3f618066` in
+one invocation and matched the JSON sidecar.
+
+The Windows launcher now installs the Tulip asset subtree directly under
+`sys`. The packaged `buttons` example had previously landed under
+`sys/tulip/ex`, outside the simulator's `sys/ex` lookup. The isolated smoke
+fixture now mirrors the launcher's asset layout and imports the example.
+
+The C review covered the modified screenshot and allocation paths, shared
+display and VM lifecycle, console input, the MIDI bridge and the WinMM
+backend. Checks included crop and encoded-size bounds, cleanup on VFS
+exceptions, queue ownership and overflow, and worker/VM join ordering.
+No further M0-blocking C failure was reproduced in the exercised paths.
+This review does not establish absence of races. Windows rendering still
+reads some VM-owned framebuffer and input state concurrently, including
+the shared text buffer used by screenshots. Exhaustive allocation-failure
+coverage, render deadline instrumentation, and shutdown for arbitrary
+user code blocked in an extension remain deferred. Existing cross-target
+audit findings and redistribution clearance remain open.
+
+| Acceptance check | Evidence |
+| --- | --- |
+| Windows Debug | Five of five simulator tests passed in 22.176 s, including KeyStep output submission, repeated window close, bundled example import and screenshots. |
+| Windows Release | Same five tests passed in 21.529 s. |
+| Audio regression | Both configurations used Discrete 4 playback/capture index 0 and both KeyStep ports. Both collected 40 samples over 10,000 ms VM time, with 10,002 ms AMY time and zero stalled intervals. This is separate from physical MIDI-to-audio listening. |
+| Physical MIDI receive | The live Debug simulator opened Arturia KeyStep 32 input 0. Its existing MIDI dispatch callback logged six channel-1 Note On messages and six matching Note Off messages. For example, `903b61` was followed by `803b40`. The probe observed the messages without replacing the default AMY synth path. |
+| Physical MIDI to audio | A second live session logged the KeyStep events and captured Discrete 4 playback 1/2 through WASAPI loopback. For a 7.44-second group of held notes, the pre-note peak was zero, the median of 724 interior 10 ms peaks was 0.02411 full scale, and the post-release median was zero with a maximum of 0.0000288. The simulator and recorder both exited 0. This verifies the default instrument's output and release at the endpoint. It does not measure tuning, listener perception, or hardware underruns. |
+| Manual UI, mouse and keyboard | In the bundled Buttons example, the live session logged both button labels, slider changes, checkbox callbacks and typed text. The simulator exited 0. Automated regression separately covered resize and repeated window close. |
+| ESP32-S3 | The documented ESP-IDF 5.4.1 build passed for `TULIP4_R11` at final implementation commit `88a334717340c70e28d7688ab6a37017f94f8076`, with existing local MicroPython edits. The 3,348,400-byte image left 387,152 bytes free. SHA-256 `aa341fb37e0404815020459e35990fc3811992e5dc8f519f5bde68db68341d89`. Build log: `.idf/m0/accept-source-tip-esp32.log`. |
+| Dependencies and licenses | All 85 recursive status entries matched the original local pin report. The license checker passed for 439 assets, 85 dependencies and three direct gitlinks. The pre-existing MicroPython modifications remained present, and no pin changed. |
+
+The Windows regression artifacts embedded Modula `0.0.0-dev`, target
+`windows-x86_64`, base `3f618066e36fc37b2300f211b43f3c99c117151c` and
+`dirty=true`. The Windows example-path correction was present in the
+working tree and was then committed as `88a33471` together with its smoke
+fixture. Logs and artifact identities are under `.idf/m0/accept-final-*`.
+Incremental builds of both configurations at `88a33471` again matched their
+sidecars and Git HEAD in one invocation. Identity logs: `.idf/m0/accept-tip-*`.
+
+The live sessions ran before the final receive-queue correction. The second
+session reported one input drop. An input enqueue previously used a try-lock
+and could discard a message during a concurrent VM copy. The WinMM worker
+now waits for that short copy and counts a drop only when the active input
+queue is full. The audio-side transmit path still performs a bounded
+try-lock enqueue. The native regression holds the receive lock across a
+posted MIDI message, verifies delivery after release, then exercises queue
+saturation and shutdown with input still arriving.
+
+The physical and hands-on logs are under `.idf/m0/accept-live/`. A synthetic
+Win32 mouse click attempt did not trigger a widget callback. Real mouse input
+later exercised those controls in the same example. One unmatched-note
+warning was logged during the first timed close, with zero WinMM driver errors.
+The measured release in the second session returned to near-silence.
+
+Deferred improvements include SysEx, live MIDI device switching, far-end
+MIDI output loopback, recovery after genuine queue saturation, audio deadline
+measurement, framebuffer ownership cleanup, and further historical audit
+findings. Transmit tests verify WinMM driver acceptance. ESP32 evidence is a
+build and partition check. Flashing and hardware runtime acceptance are separate.
+Publishing still requires redistribution clearance and explicit approval.
+
+The final implementation revision tested after the receive correction was
+`dec6f55960fd87b63c550803d834de3d09d11aae`. Both Windows executables and their
+JSON sidecars identified that revision, `windows-x86_64`, `0.0.0-dev` and
+`dirty=true` due to the local files. Debug and Release each passed five of
+five smoke tests (21.169 s and 21.727 s respectively).
+Each audio check took 40 samples over 10,000 ms with both MIDI ports open.
+AMY advanced 9,979 ms in Debug and 10,002 ms in Release. Neither run had a
+stalled interval. The final source review and acceptance runs found no
+remaining blocker within M0's Windows foundation scope.
+
+| Final artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Windows Debug | 34,863,496 | `547ee19745202133fd2a2abaab4948bfbbe1c6459ea6d540c34681cbbcc30f5c` |
+| Windows Release | 29,852,976 | `c9929d824dc347c28b5cab554b882eda06fee7577dd3a057c7a90f8147f81eee` |
+| ESP32-S3 TULIP4_R11 | 3,348,400 | `40e8f3cb3735c9617a6315c0e7d77329bd2cbab93a74bc586e808de41ff76966` |
+
+The final ESP-IDF 5.4.1 build passed; 387,152 bytes remain in the smallest app
+partition. Raw logs and artifact identities are under `.idf/m0/accepted-*`.

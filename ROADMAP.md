@@ -2,16 +2,16 @@
 
 One permanent branch: main. Short-lived task branches, reviewed merges. No parallel Tulip product. Retain the validated original baseline as an immutable Git tag.
 
-## M0 — Windows foundation (current priority)
+## M0 — Windows foundation (accepted 2026-12-11)
 - Complete reproducible native Windows build and simulator integration.
 - Validate startup, audio, MIDI, UI and clean shutdown; record exact toolchain and dependency revisions.
 - Implement build revision identification: VERSION, Git SHA, dirty state, target and configuration.
 - Tag the validated Tulip reference as tulip-windows-baseline. No Modula release yet.
 
 M0 implementation and measured Windows results: [docs/M0_RESULTS.md](docs/M0_RESULTS.md).
-Contributor setup: [docs/WINDOWS.md](docs/WINDOWS.md). M0 remains in progress;
-Windows has a WinMM backend. Physical MIDI end-to-end validation and the
-remaining acceptance checks are tracked in the M0 results.
+Contributor setup: [docs/WINDOWS.md](docs/WINDOWS.md). Engineering acceptance
+passed on the Windows simulator with KeyStep input and Discrete 4 playback.
+The ESP32-S3 build passed. The baseline tag remains pending explicit approval.
 
 ## M1 — Native migration
 - Reuse audit evidence; prioritize retained AMY, LVGL, drivers, memory, audio, MIDI, concurrency and license obligations.
