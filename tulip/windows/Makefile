@@ -201,10 +201,11 @@ include $(TOP)/py/mkrules.mk
 
 # Always inspect Git, but only recompile main when identity actually changes.
 # Shared by native.mk and the historical cross-build entry point.
-.PHONY: modula_identity
-modula_identity:
+.PHONY: modula_identity_force
+modula_identity_force:
+
+$(HEADER_BUILD)/build_identity.h: modula_identity_force
 	$(Q)$(PYTHON) ../../tools/build_identity.py --output $(HEADER_BUILD) --configuration $(if $(filter 1,$(DEBUG)),Debug,Release)
 
-$(HEADER_BUILD)/build_identity.h: modula_identity
 $(BUILD)/main.o: $(HEADER_BUILD)/build_identity.h
 $(HEADER_BUILD)/qstr.i.last: | $(HEADER_BUILD)/build_identity.h
