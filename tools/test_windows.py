@@ -20,6 +20,10 @@ HOME = OUTPUT / "m0-test-home"
 ENV = dict(os.environ, HOME=HOME.as_posix())
 DEVICE_ARGS = ["-d", os.environ.get("M0_PLAYBACK_DEVICE", "0"),
                "-C", os.environ.get("M0_CAPTURE_DEVICE", "0")]
+MIDI_ARGS = []
+for option, variable in (("--midi-in", "M0_MIDI_IN"), ("--midi-out", "M0_MIDI_OUT")):
+    if variable in os.environ:
+        MIDI_ARGS.extend((option, os.environ[variable]))
 
 
 class WindowsSmoke(unittest.TestCase):
@@ -80,6 +84,17 @@ print('M0_PNG_OK')
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", png[16:24]), (64, 48))
 
+    @unittest.skipUnless("--midi-out" in MIDI_ARGS, "set M0_MIDI_OUT for the hardware smoke test")
+    def test_midi_output(self):
+        result = subprocess.run(
+            [str(EXE), *DEVICE_ARGS, *MIDI_ARGS, "-c",
+             "import tulip,time; tulip.midi_out(bytes((159,113,42))); "
+             "time.sleep_ms(100); tulip.midi_out(bytes((143,113,0))); time.sleep_ms(200)"],
+            cwd=OUTPUT, env=ENV, capture_output=True, timeout=40,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"output_dropped=0 sent=2 driver_errors=0", result.stderr)
+
     def test_repeated_window_close(self):
         user32 = ctypes.windll.user32
         callback_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -87,7 +102,7 @@ print('M0_PNG_OK')
         user32.MoveWindow.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
                                      ctypes.c_int, ctypes.c_int, ctypes.c_bool]
         for attempt in range(3):
-            process = subprocess.Popen([str(EXE), *DEVICE_ARGS], cwd=OUTPUT, env=ENV,
+            process = subprocess.Popen([str(EXE), *DEVICE_ARGS, *MIDI_ARGS], cwd=OUTPUT, env=ENV,
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE)
             try:

@@ -48,5 +48,24 @@ int main(void) {
     InterlockedExchange(&running, 1);
     assert(!win_midi_receive(&message)); /* new session has no stale input */
     win_midi_stop();
-    puts("PASS: validation, copy, wraparound, concurrent saturation, drop counts and shutdown");
+
+    /* Use the actual worker message loop without opening a physical driver. */
+    input_id = output_id = -1;
+    stop = CreateEvent(NULL, TRUE, FALSE, NULL);
+    ready = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(stop && ready);
+    DWORD thread_id;
+    worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, &thread_id);
+    assert(worker && WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0);
+    assert(PostThreadMessage(thread_id, MM_MIM_DATA, 0, 0x00403c90));
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    while (!win_midi_receive(&message)) {
+        assert(GetTickCount64() < deadline);
+        Sleep(1);
+    }
+    assert(message.length == 3 && message.bytes[0] == 0x90 &&
+           message.bytes[1] == 60 && message.bytes[2] == 64);
+    win_midi_stop();
+    assert(!win_midi_receive(&message));
+    puts("PASS: validation, copy, wraparound, concurrent saturation, messages and joined shutdown");
 }
