@@ -102,7 +102,29 @@ also sends a keyboard command directly to its own SDL window and checks output.
 Manual acceptance still requires keyboard editing/paste, mouse/touch controls,
 instrument playback, device switching, sustained audio without dropouts, and
 closing during active playback. Record device names and exact build identity.
-The pinned AMY Windows `run_midi` / `stop_midi` are stubs: physical MIDI input is
-currently unsupported. Do not report successful imports as MIDI validation.
+The simulator uses WinMM for short MIDI messages. Pass `--midi-list` to list
+ports and select one input and/or output with `--midi-in N` and
+`--midi-out N`. Ports are opt-in, and WinMM indices can change when devices
+are connected. `tulip.midi_in()` reads messages and `tulip.midi_out(bytes(...))`
+sends a complete short message. SysEx and device hotplug are outside this
+backend. Shutdown prints queue drops, calls accepted by the output driver,
+and WinMM errors when a port is selected.
+
+For the optional hardware smoke test, set `M0_MIDI_IN` and `M0_MIDI_OUT` to
+the desired indices before running `python tools/test_windows.py`. The
+suite keeps those ports open during the repeated window-close check and
+sends a note-on and note-off on channel 16 to the selected output. Driver
+counters verify submission. To verify delivery, observe those messages with
+a receiving device or route them through a physical loopback to MIDI input.
+
+For sustained render measurements use
+`python tools/test_windows_audio.py --seconds 180 --playback 0 --capture 0`.
+This plays eight quiet oscillators and records AMY clock progress. The pinned
+Windows audio path does not collect AMY render-load or overload telemetry.
+Endpoint indices come from `tulip.exe -l`.
+To make an independent clean build, use a separate Git checkout at the desired
+revision with all pinned submodules initialized and the same portable tool
+versions. Pass `-ToolchainBin`, `-SdlRoot` and `-Python` to reuse approved tool
+installations. The checkout generates its own host compiler and AMY data.
 
 Results and remaining limitations are recorded in [M0 results](M0_RESULTS.md).

@@ -10,7 +10,8 @@ One permanent branch: main. Short-lived task branches, reviewed merges. No paral
 
 M0 implementation and measured Windows results: [docs/M0_RESULTS.md](docs/M0_RESULTS.md).
 Contributor setup: [docs/WINDOWS.md](docs/WINDOWS.md). M0 remains in progress;
-physical Windows MIDI and the remaining acceptance checks are not yet complete.
+Windows has a WinMM backend. Physical MIDI end-to-end validation and the
+remaining acceptance checks are tracked in the M0 results.
 
 ## M1 — Native migration
 - Reuse audit evidence; prioritize retained AMY, LVGL, drivers, memory, audio, MIDI, concurrency and license obligations.
