@@ -16,7 +16,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "tulip/windows/build-standard"
 EXE = OUTPUT / "tulip.exe"
-HOME = OUTPUT / "m1-002-test-home"
+HOME = OUTPUT / "m1-003-test-home"
 ENV = dict(os.environ, HOME=HOME.as_posix())
 DEVICE_ARGS = ["-d", os.environ.get("M0_PLAYBACK_DEVICE", "0"),
                "-C", os.environ.get("M0_CAPTURE_DEVICE", "0")]
@@ -50,9 +50,7 @@ class WindowsSmoke(unittest.TestCase):
 
     def test_imports_and_exit_status(self):
         self.assertIn("M0_IMPORTS_OK", self.run_code(
-            "import tulip, lvgl, amy, juno6; from ulab import numpy as np; "
-            "assert callable(juno6.run); "
-            "assert np.sum(np.array([1,2,3])) == 6; print('M0_IMPORTS_OK')"))
+            "import tulip, lvgl, amy; print('M0_IMPORTS_OK')"))
         self.run_code("raise ValueError('M0 expected failure')", 1)
         self.run_code("raise SystemExit(7)", 7)
         self.assertIn("M0_ATEXIT_OK", self.run_code(
@@ -79,10 +77,25 @@ labels = [
 ]
 assert labels == ['Close', 'Voices', 'Juno-6', 'Drums', 'Editor', 'Keyboard', 'Wi-Fi'], labels
 ui.launcher()
-tulip.run('juno6')
-assert ui.current_app_string == 'juno6'
+for module in ('juno6', 'voices', 'drums'):
+    tulip.run(module)
+    assert ui.current_app_string == module, module
+    assert module in ui.running_apps, module
 print('M1_MUSIC_UI_OK')
 """))
+
+    def test_ulab_removed(self):
+        self.run_code("""
+import sys
+assert 'ulab' not in sys.modules
+assert 'ulab' not in sys.builtin_module_names
+try:
+    import ulab
+except ImportError:
+    pass
+else:
+    raise AssertionError('ULab is still importable')
+""")
 
     def test_screenshots(self):
         code = """

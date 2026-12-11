@@ -1,18 +1,20 @@
 # Self-test routines for amyboard.
 
 import amy, amyboard, tulip, midi
-import struct, time
-from ulab import numpy as np
+import math, struct, time
 
 def input_rms(blocks=10):
   """Read some of the current input and return its RMS."""
-  rmss = []
+  total_rms = 0.0
+  measured_blocks = 0
   for _ in range(blocks):
-    waveform = np.array(
-      struct.unpack('<' + (512 * 'h'), tulip.amy_get_input_buffer())
-    )
-    rmss.append(np.sqrt(np.mean(waveform * waveform)))
-  return float(np.mean(rmss))
+    block = amy.get_input_buffer()
+    if not block:
+      continue
+    samples = struct.unpack('<%dh' % (len(block) // 2), block)
+    total_rms += math.sqrt(sum(sample * sample for sample in samples) / len(samples))
+    measured_blocks += 1
+  return total_rms / measured_blocks if measured_blocks else 0.0
 
 def self_test(have_loopbacks=False):
   """Run a series of hardware self-tests."""

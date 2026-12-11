@@ -1,6 +1,6 @@
 # Tulip Desktop — Windows (MinGW) Makefile.
 #
-# Builds a standalone tulip.exe: MicroPython + AMY + the Tulip display/LVGL/ulab
+# Builds a standalone tulip.exe: MicroPython + AMY + the Tulip display/LVGL
 # modules, cross-compiled with x86_64-w64-mingw32-gcc. Modeled on
 # tulip/linux/Makefile (Tulip Desktop) with the proven Windows-MicroPython
 # recipe from tulip/vcvrack/Makefile.mp layered in:
@@ -138,7 +138,7 @@ CFLAGS += -DMICROPY_USE_READLINE=1
 SHARED_SRC_C_EXTRA += readline/readline.c
 endif
 
-# --- Tulip module set (AMY + display/LVGL/ulab + drums_bin) ----------------
+# --- Tulip module set (AMY + display/LVGL + drums_bin) ----------------
 include ../shared/tulip.mk
 
 # --- source files ----------------------------------------------------------

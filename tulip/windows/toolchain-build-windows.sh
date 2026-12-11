@@ -1,7 +1,7 @@
 #!/bin/bash
 # Cross-build Tulip Desktop for Windows (tulip.exe) inside the
 # rack-plugin-toolchain image (has x86_64-w64-mingw32 gcc 15). Phase A of the
-# Windows port: get MicroPython + AMY + the Tulip display/LVGL/ulab modules to
+# Windows port: get MicroPython + AMY + the Tulip display/LVGL modules to
 # compile, link, and boot to a REPL. Run from the repo root ON THE HOST:
 #
 #   docker run --rm --user root \

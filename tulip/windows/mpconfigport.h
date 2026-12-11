@@ -1,7 +1,7 @@
 // Tulip Desktop — Windows (MinGW) build config: MicroPython's windows port
 // config with the Tulip Desktop deltas on top. Modeled on
 // tulip/vcvrack/win/mpconfigport.h (the proven Windows-MicroPython recipe),
-// but for the standalone tulip.exe (display + LVGL + ulab, board()=="DESKTOP").
+// but for the standalone tulip.exe (display + LVGL, board()=="DESKTOP").
 //
 // Threads stay OFF (the windows port has no mpthreadport): MicroPython runs on
 // a winpthread created by main.c, and the scheduler ring — filled from the

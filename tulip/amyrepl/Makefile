@@ -51,50 +51,11 @@ INC += -I$(TOP)
 INC += -I$(BUILD)
 INC += -I$(VARIANT_DIR)
 INC += -I../shared/
-INC += -I../shared/ulab/code/
 INC += -I../shared/desktop/
 
 
-ULAB_DIR = ../shared/ulab/code
-EXTMOD_SRC_C += $(addprefix $(ULAB_DIR)/, \
-	scipy/integrate/integrate.c \
-	scipy/linalg/linalg.c \
-	scipy/optimize/optimize.c \
-	scipy/signal/signal.c \
-	scipy/special/special.c \
-	ndarray_operators.c \
-	ulab_tools.c \
-	ndarray.c \
-	numpy/ndarray/ndarray_iter.c \
-	ndarray_properties.c \
-	numpy/approx.c \
-	numpy/bitwise.c \
-	numpy/compare.c \
-	numpy/carray/carray.c \
-	numpy/carray/carray_tools.c \
-	numpy/create.c \
-	numpy/fft/fft.c \
-	numpy/fft/fft_tools.c \
-	numpy/filter.c \
-	numpy/io/io.c \
-	numpy/linalg/linalg.c \
-	numpy/linalg/linalg_tools.c \
-	numpy/numerical.c \
-	numpy/poly.c \
-	numpy/random/random.c \
-	numpy/stats.c \
-	numpy/transform.c \
-	numpy/vector.c \
-	numpy/numpy.c \
-	scipy/scipy.c \
-	user/user.c \
-	utils/utils.c \
-	ulab.c \
-	)
-
-
 CFLAGS += -std=c99 -Wall -Werror -Wdouble-promotion -Wfloat-conversion
-CFLAGS += -Os -DNDEBUG  -DMODULE_ULAB_ENABLED=1 -DAMY_IS_EXTERNAL
+CFLAGS += -Os -DNDEBUG  -DAMY_IS_EXTERNAL
 CFLAGS += $(INC)
 
 EXPORTED_FUNCTIONS_EXTRA += ,\
