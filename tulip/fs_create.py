@@ -14,7 +14,7 @@ distro = sys.argv[1]
 # They are gitignored (tulip/fs/tulip/ex/my_*), so regenerate them per build.
 if(distro=='tulip'):
     import shutil
-    for app in ('drums', 'juno6', 'voices', 'worldui'):
+    for app in ('drums', 'juno6', 'voices'):
         shutil.copyfile('shared/py/%s.py' % (app), 'fs/tulip/ex/my_%s.py' % (app))
 
 if(distro=='tulip'):
@@ -79,6 +79,8 @@ lfs.mount(fs, cfg)
 for folder in folders:
     lfs.mkdir(fs,folder)
     for file in os.listdir(folder):
+        if distro == 'tulip' and folder == 'ex' and file == 'my_worldui.py':
+            continue  # A generated copy can remain from older builds.
         file_part, ext = os.path.splitext(file)
         if(ext.lower() in good_exts):
             copy_to_lfs(folder+'/'+file, folder+'/'+file)

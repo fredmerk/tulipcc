@@ -31,7 +31,7 @@ fi
 # micropython.data via the Makefile's --preload-file of ../fs/tulip). The
 # frozen originals are read-only; the docs point users at these copies.
 # Gitignored (tulip/fs/tulip/ex/my_*); fs_create.py does the same for ESP images.
-for app in drums juno6 voices worldui; do
+for app in drums juno6 voices; do
   cp ../shared/py/$app.py ../fs/tulip/ex/my_$app.py
 done
 

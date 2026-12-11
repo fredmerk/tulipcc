@@ -71,7 +71,6 @@ The tulip "sys" files will load into `/amyboard/sys`. `/amyboard/user` is there 
  - ~~test github hosting on tulip.computer/~~
  - ~~safari startup bleep sounds bad -- chrome is fine~~
  - ~~"sockets"/web requests - tulip world etc~~
- - ~~some solution for `time.sleep` / `sleep_ms` -- see `parallax`, `bunny_bounce`, `xanadu`~~
  - ~~resizeable/responsive SDL canvas~~ 
  - ~~maybe some simple intro HOWTO on the page~~ 
  - audio input opt-in checkbox 
