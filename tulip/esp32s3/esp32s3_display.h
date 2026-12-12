@@ -24,7 +24,7 @@
 #include "lvgl.h"
 
 
-void run_esp32s3_display();
+void run_esp32s3_display(void *startup_task);
 void display_brightness(uint8_t amount);
 void esp_display_set_clock(uint8_t mhz) ;
 void esp32s3_display_restart();

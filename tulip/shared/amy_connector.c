@@ -11,6 +11,7 @@
 #include "py/runtime.h"
 #include "py/builtin.h"
 #include "amy_connector.h"
+#include "vm_callbacks.h"
 #include <stdio.h>
 #include <string.h>
 #ifdef ESP_PLATFORM
@@ -63,6 +64,7 @@ int16_t midi_queue_tail = 0;
 // (it has already reset the synth and played its bleep). Hand off to Python
 // with the load as a percent -- a small int, so no cross-task heap allocation.
 void tulip_amy_overload_hook(float load) {
+    if (!tulip_vm_callbacks_ready()) return;
     if (MP_STATE_PORT(amy_overload_callback) != NULL)
         mp_sched_schedule(MP_STATE_PORT(amy_overload_callback), MP_OBJ_NEW_SMALL_INT((mp_int_t)(load * 100.0f)));
 }
@@ -205,6 +207,7 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
     AMY_UNSET(time);
     midi_msg_handler(data, len, is_sysex, time);
     #endif
+    if (!tulip_vm_callbacks_ready()) return;
     if(is_sysex) {
         // Copy into Tulip's own buffer for tulip.sysex_in(). On hardware, `data`
         // IS AMY's sysex_buffer (amy_midi.c assembles sysex there), so copying
@@ -327,6 +330,7 @@ static const char *vcv_relocate_wire_path(const char *filename, char *buf, size_
 #endif
 
 uint32_t mp_fopen_hook(char * filename, const char * mode) {
+    if (!tulip_vm_callbacks_ready()) return HANDLE_INVALID;
 #ifdef AMYBOARD_VCV
     char vcv_path[512];
     filename = (char *)vcv_relocate_wire_path(filename, vcv_path, sizeof(vcv_path));
@@ -344,6 +348,7 @@ uint32_t mp_fopen_hook(char * filename, const char * mode) {
 }
 
 uint32_t mp_fwrite_hook(uint32_t fptr, uint8_t * bytes, uint32_t len) {
+    if (!tulip_vm_callbacks_ready()) return 0;
 
     mp_obj_t f = lookup_handle(fptr);
     if (!f) {
@@ -354,6 +359,7 @@ uint32_t mp_fwrite_hook(uint32_t fptr, uint8_t * bytes, uint32_t len) {
 }
 #define MAX_MP_FREAD_SIZE 64
 uint32_t mp_fread_hook(uint32_t fptr, uint8_t * bytes, uint32_t len) {
+    if (!tulip_vm_callbacks_ready()) return 0;
     mp_obj_t f = lookup_handle(fptr);
     if (!f) {
         return 0;
@@ -373,6 +379,7 @@ uint32_t mp_fread_hook(uint32_t fptr, uint8_t * bytes, uint32_t len) {
     return total;
 }
 void mp_fseek_hook(uint32_t fptr, uint32_t pos) {
+    if (!tulip_vm_callbacks_ready()) return;
     mp_obj_t f = lookup_handle(fptr);
     if (!f) {
         return;
@@ -381,6 +388,7 @@ void mp_fseek_hook(uint32_t fptr, uint32_t pos) {
 }
 
 void mp_fclose_hook(uint32_t fptr) {
+    if (!tulip_vm_callbacks_ready()) return;
     mp_obj_t f = lookup_handle(fptr);
     if (f) {
         tulip_fclose(f);
@@ -476,7 +484,7 @@ static void mount_gamma9001_drums(void) {
 
 #if (defined AMYBOARD) || (defined TULIP)
 
-void run_amy(uint8_t midi_out_pin) {
+int run_amy(uint8_t midi_out_pin) {
     amy_config_t amy_config = amy_default_config();
     amy_config.amy_external_midi_input_hook = tulip_midi_input_hook;
     amy_config.amy_external_render_hook = external_cv_render;
@@ -511,6 +519,11 @@ void run_amy(uint8_t midi_out_pin) {
     amy_config.i2s_mclk = CONFIG_I2S_MCLK;
     amy_config.midi_out = midi_out_pin;
     amy_config.midi_in = MIDI_IN_PIN;
+    uint8_t *map = malloc_caps(amy_config.max_oscs, MALLOC_CAP_INTERNAL);
+    if (!map) return -1;
+    memset(map, 0, amy_config.max_oscs);
+    external_map = map;
+    memset(cv_synth_map, 0, sizeof(cv_synth_map));
 #ifndef AMYBOARD
     amy_config.features.startup_bleep = 1;
 #endif
@@ -518,9 +531,7 @@ void run_amy(uint8_t midi_out_pin) {
     mount_gamma9001_drums();
 #endif
     amy_start(amy_config);
-    external_map = malloc_caps(amy_config.max_oscs, MALLOC_CAP_INTERNAL);
-    for(uint16_t i=0;i<amy_config.max_oscs;i++) external_map[i] = 0;
-    for(uint8_t i=0;i<MAX_CV_SYNTHS;i++) cv_synth_map[i] = 0;
+    return 0;
 }
 
 #ifdef AMYBOARD

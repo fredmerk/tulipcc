@@ -1,5 +1,6 @@
 // keyscan.c
 #include "keyscan.h"
+#include "vm_callbacks.h"
 
 #ifndef ESP_PLATFORM
 #include <SDL.h>
@@ -428,6 +429,7 @@ uint16_t scan_ascii(uint8_t code, uint32_t modifier) {
 extern int16_t lvgl_is_repl;
 
 void send_key_to_micropython(uint16_t c) {
+    if (!tulip_vm_callbacks_ready()) return;
     // handle the global system hotkeys before anything else. we have two, ctrl-tab and ctrl-q 
     if(c==17) {
         if(MP_STATE_PORT(ui_quit_callback) != NULL) 

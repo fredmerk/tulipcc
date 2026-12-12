@@ -76,7 +76,8 @@ void display_tfb_str(unsigned char*str, uint16_t len, uint8_t format, uint8_t fg
 
 void display_tfb_new_row();
 void display_run();
-void display_init();
+bool display_init(void);
+void setup_lvgl(void);
 void display_brightness(uint8_t amount);
 
 void unpack_rgb_332_repeat(uint8_t px0, uint8_t *r, uint8_t *g, uint8_t *b);

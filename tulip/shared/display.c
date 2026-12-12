@@ -1185,7 +1185,7 @@ void setup_lvgl() {
 
 
 
-void display_init(void) {
+bool display_init(void) {
     // 12 divides into 600, 480, 240
     // Create the background FB
     // 1536000 bytes
@@ -1221,6 +1221,13 @@ void display_init(void) {
 
     bg_lines = (uint32_t**)malloc_caps(V_RES*sizeof(uint32_t*), MALLOC_CAP_INTERNAL);
 
+    if (!bg || !lv_buf || !bg_tfb || !sprite_ids || !sprite_ram || !sprite_x_px ||
+        !sprite_y_px || !sprite_w_px || !sprite_h_px || !sprite_vis || !sprite_mem ||
+        !collision_bitfield || !TFB_pxlen || !TFB || !TFBf || !TFBfg || !TFBbg ||
+        !x_offsets || !y_offsets || !x_speeds || !y_speeds || !bg_lines) {
+        display_teardown();
+        return false;
+    }
 
     // Init the BG, TFB and sprite and UI layers
     display_reset_bg();
@@ -1232,6 +1239,5 @@ void display_init(void) {
     reported_fps = TARGET_DESKTOP_FPS;
     reported_gpu_usage = 0;
     touch_held = 0;
-
-
+    return true;
 }

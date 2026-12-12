@@ -22,7 +22,7 @@ void esp32s3_display_restart() {
 // This gets called at vsync / frame done
 static bool display_frame_done(esp_lcd_panel_handle_t panel_io, const esp_lcd_rgb_panel_event_data_t *edata, void *user_ctx)   {
     TaskHandle_t task_to_notify = (TaskHandle_t)user_ctx;
-    BaseType_t high_task_wakeup;
+    BaseType_t high_task_wakeup = pdFALSE;
     display_frame_done_generic();
     vTaskNotifyGiveFromISR(task_to_notify, &high_task_wakeup);
     return high_task_wakeup;
@@ -99,10 +99,7 @@ extern int64_t bounce_time;
 extern uint32_t bounce_count ;
 
 // Task runner for the display, inits and then spins in a loop processing frame done ISRs
-void run_esp32s3_display(void) {
-    // First set up the memory
-    display_init();
-    
+void run_esp32s3_display(void *startup_task) {
     panel_handle = NULL;
     panel_config.data_width = BYTES_PER_PIXEL*8; 
     panel_config.psram_trans_align = 64;
@@ -187,6 +184,7 @@ void run_esp32s3_display(void) {
     #ifdef TULIP_DIY
     gpio_set_level(PIN_NUM_BK_LIGHT, BK_LIGHT_ON_LEVEL);
     #endif
+    xTaskNotifyGive((TaskHandle_t)startup_task);
     
     // Time the frame sync and stay running forever 
     int64_t free_time = 0;

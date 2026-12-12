@@ -482,13 +482,7 @@ void unix_display_init() {
 
     compute_viewport(H_RES,V_RES,0);
    
-    #ifdef TULIP_WINDOWS_PORT
-    static bool display_initialized = false;
-    if (!display_initialized) {
-        display_init();
-        display_initialized = true;
-    }
-    #else
+    #ifndef TULIP_WINDOWS_PORT
     display_init();
     #endif
 
@@ -504,6 +498,13 @@ void unix_display_init() {
     SDL_StartTextInput();
 
     frame_bb = (uint8_t *) malloc_caps(FONT_HEIGHT*H_RES*BYTES_PER_PIXEL,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    #ifdef TULIP_WINDOWS_PORT
+    if (!frame_bb) {
+        fprintf(stderr, "Cannot allocate the SDL display buffer\n");
+        destroy_window();
+        return;
+    }
+    #endif
     SDL_StartTextInput();
 
 

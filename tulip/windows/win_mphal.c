@@ -29,6 +29,7 @@
 #include <bcrypt.h>
 
 #include "display.h"
+#include "vm_callbacks.h"
 
 // ---------------------------------------------------------------------------
 // Cross-thread-safe scheduler atomic section (mpconfigport.h hooks).
@@ -152,6 +153,7 @@ void mp_hal_stdio_mode_orig(void) {
 // Handler installed by SetConsoleCtrlHandler (from init.c) to handle Ctrl-C.
 BOOL WINAPI console_sighandler(DWORD evt) {
     if (evt == CTRL_C_EVENT) {
+        if (!tulip_vm_callbacks_ready()) return TRUE;
         if (MP_STATE_MAIN_THREAD(mp_pending_exception) == MP_OBJ_FROM_PTR(&MP_STATE_VM(mp_kbd_exception))) {
             exit(1);
         }

@@ -15,9 +15,7 @@
 #include "display.h"
 #include "amy_midi.h"  // from extmod/tulip/
 
-extern uint8_t tulip_ready;
-
 void usbh_setup();
-void run_usb();
+void run_usb(void *unused);
 
 #endif

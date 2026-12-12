@@ -63,6 +63,7 @@
 #endif
 
 #include "tsequencer.h"
+#include "vm_callbacks.h"
 
 
 #if MICROPY_BLUETOOTH_NIMBLE
@@ -97,7 +98,9 @@
 
 #ifdef TULIP_DIY
 #include "ft5x06_touchscreen.h"
-#elif defined MAKERFABS
+void ft5x06_init(void);
+void run_ft5x06(void *param);
+#elif defined(MAKERFABS) || defined(TDECK)
 #include "gt911_touchscreen.h"
 #endif
 #ifdef TDECK
@@ -211,16 +214,27 @@ int vprintf_null(const char *format, va_list ap) {
     return 0;
 }
 
-extern void setup_lvgl();
-uint8_t lvgl_setup = 0;
+static _Noreturn void restart_system(void) {
+    tulip_vm_callbacks_enable(false);
+    // Restart stops both cores and peripherals. Keep VM and driver state alive
+    // through reset because producers can still be completing a callback.
+    esp_restart();
+}
 
-void mp_task(void *pvParameter) {
-    volatile uint32_t sp = (uint32_t)esp_cpu_get_sp();
-    //volatile uint32_t sp = (uint32_t)get_sp();
+static void mp_task(void *heap) {
+    void *sp = esp_cpu_get_sp();
     #if MICROPY_PY_THREAD
     mp_thread_init(pxTaskGetStackStart(NULL), TULIP_MP_TASK_STACK_SIZE / sizeof(uintptr_t));
     #endif
-    
+
+    machine_init();
+    mp_stack_set_top(sp);
+    mp_stack_set_limit(TULIP_MP_TASK_STACK_SIZE - MP_TASK_STACK_LIMIT_MARGIN);
+
+    gc_init(heap, (uint8_t *)heap + MP_TASK_HEAP_SIZE);
+    mp_init();
+
+    // Console receive interrupts can schedule a VM keyboard interrupt.
     #if CONFIG_USB_ENABLED
     usb_init();
     #elif CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
@@ -234,36 +248,12 @@ void mp_task(void *pvParameter) {
     fprintf(stderr, "init uart repl\n");
     uart_stdout_init();
     #endif
-    
-    machine_init();
-
-    esp_err_t err = esp_event_loop_create_default();
-    if (err != ESP_OK) {
-        ESP_LOGE("esp_init", "can't create event loop: 0x%x\n", err);
-    }
-
-    heap_caps_register_failed_alloc_callback(esp_alloc_failed);
-    uint32_t caps = MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM;
-    size_t mp_task_heap_size = MP_TASK_HEAP_SIZE; 
-    void *mp_task_heap = heap_caps_malloc(mp_task_heap_size, caps);
-
-soft_reset:
-
-    // initialise the stack pointer for the main thread
-    mp_stack_set_top((void *)sp);
-    mp_stack_set_limit(TULIP_MP_TASK_STACK_SIZE - MP_TASK_STACK_LIMIT_MARGIN);
-
-    gc_init(mp_task_heap, mp_task_heap + mp_task_heap_size);
-    mp_init();
-
     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR__slash_lib));
 
     readline_init0();
 
-    if(!lvgl_setup) {
-        setup_lvgl();
-        lvgl_setup = 1;
-    }
+    setup_lvgl(); // LVGL allocates from the MicroPython heap.
+    tsequencer_init();
     
     MP_STATE_PORT(native_code_pointers) = MP_OBJ_NULL;
     
@@ -275,7 +265,8 @@ soft_reset:
     
     // run boot-up scripts
     pyexec_frozen_module("_boot.py", false);
-    
+    tulip_vm_callbacks_enable(true);
+
     pyexec_file_if_exists("boot.py");
     
     if (pyexec_mode_kind == PYEXEC_MODE_FRIENDLY_REPL) {
@@ -300,165 +291,107 @@ soft_reset:
     }
 
 soft_reset_exit:
-
-    #if MICROPY_BLUETOOTH_NIMBLE
-    mp_bluetooth_deinit();
-    #endif
-
-    #if MICROPY_ESPNOW
-    espnow_deinit(mp_const_none);
-    MP_STATE_PORT(espnow_singleton) = NULL;
-    #endif
-
-    machine_timer_deinit_all();
-
-    #if MICROPY_PY_THREAD
-    mp_thread_deinit();
-    #endif
-
-    // Free any native code pointers that point to iRAM.
-    if (MP_STATE_PORT(native_code_pointers) != MP_OBJ_NULL) {
-        size_t len;
-        mp_obj_t *items;
-        mp_obj_list_get(MP_STATE_PORT(native_code_pointers), &len, &items);
-        for (size_t i = 0; i < len; ++i) {
-            heap_caps_free(MP_OBJ_TO_PTR(items[i]));
-        }
-    }
-
-    gc_sweep_all();
-
     mp_hal_stdout_tx_str("MPY: soft reboot\r\n");
-    esp_restart();
-    // deinitialise peripherals
-    machine_pwm_deinit_all();
-    // TODO: machine_rmt_deinit_all();
-    machine_pins_deinit();
-    machine_deinit();
-    #if MICROPY_PY_USOCKET_EVENTS
-    usocket_events_deinit();
-    #endif
-
-    mp_deinit();
     fflush(stdout);
-    goto soft_reset;
+    restart_system();
+}
+
+static esp_err_t init_nvs(void) {
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        err = nvs_flash_erase();
+        if (err == ESP_OK) err = nvs_flash_init();
+    }
+    return err;
 }
 
 void boardctrl_startup(void) {
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        nvs_flash_erase();
-        nvs_flash_init();
-    }
+    ESP_ERROR_CHECK(init_nvs());
 }
 
-#ifdef TULIP_DIY
-extern void ft5x06_init();
-extern void run_ft5x06();
-#elif defined MAKERFABS
-extern void run_gt911();
-#endif
-
-extern void run_midi();
-
-
-#ifdef TDECK
-extern void run_tdeck_keyboard();
-extern void run_gt911();
-#endif
-
-uint8_t * xStack;
-StaticTask_t static_mp_handle;
-
-TaskHandle_t amy_handle;
-
-
-extern void run_amy(uint8_t);
-uint8_t tulip_ready = 0;
-
-
-void app_main(void) {
-    // Hook for a board to run code at start up.
-    // This defaults to initialising NVS.
+static void start_native_services(void) {
     MICROPY_BOARD_STARTUP();
-    for(uint8_t i=0;i<MAX_TASKS;i++) last_task_counters[i] = 0;
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
 
-    // Grab the idle tasks
     idle_0_handle = xTaskGetIdleTaskHandleForCPU(0);
     idle_1_handle = xTaskGetIdleTaskHandleForCPU(1);
 
-
     #ifdef TDECK
-    // turn on TDeck peripheral 
+    // Allow the powered peripherals to settle.
     gpio_config_t peri_gpio_config = {
         .mode = GPIO_MODE_OUTPUT,
         .pin_bit_mask = 1ULL << TDECK_PERI_GPIO
     };
-    gpio_config(&peri_gpio_config);
-    gpio_set_level(TDECK_PERI_GPIO, 1);
+    ESP_ERROR_CHECK(gpio_config(&peri_gpio_config));
+    ESP_ERROR_CHECK(gpio_set_level(TDECK_PERI_GPIO, 1));
     delay_ms(500);
     #endif
-    
-    #ifndef TULIP4_R10_V0 // v0 doesn't do usb
-    #ifndef TDECK // TDECK doesn't send power to USB
-    fprintf(stderr,"Starting USB host on core %d\n", USB_TASK_COREID);
-    xTaskCreatePinnedToCore(run_usb, USB_TASK_NAME, (USB_TASK_STACK_SIZE) / sizeof(StackType_t), NULL, USB_TASK_PRIORITY, &usb_handle, USB_TASK_COREID);
-    fflush(stderr);
-    delay_ms(100);
-    #endif
-    #endif
 
-    fprintf(stderr,"Starting display on core %d\n", DISPLAY_TASK_COREID);
+    TaskHandle_t startup_task = xTaskGetCurrentTaskHandle();
     #ifdef TDECK
-    delay_ms(100);
-    xTaskCreatePinnedToCore(run_tdeck_display, DISPLAY_TASK_NAME, (DISPLAY_TASK_STACK_SIZE) / sizeof(StackType_t), NULL, DISPLAY_TASK_PRIORITY, &display_handle, DISPLAY_TASK_COREID);
+    TaskFunction_t display_task = run_tdeck_display;
     #else
-    xTaskCreatePinnedToCore(run_esp32s3_display, DISPLAY_TASK_NAME, (DISPLAY_TASK_STACK_SIZE) / sizeof(StackType_t), NULL, DISPLAY_TASK_PRIORITY, &display_handle, DISPLAY_TASK_COREID);
+    TaskFunction_t display_task = run_esp32s3_display;
     #endif
-    fflush(stderr);
-    delay_ms(100);
+    ESP_ERROR_CHECK(xTaskCreatePinnedToCore(display_task, DISPLAY_TASK_NAME, DISPLAY_TASK_STACK_SIZE,
+        startup_task, DISPLAY_TASK_PRIORITY, &display_handle, DISPLAY_TASK_COREID) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-    fprintf(stderr,"Starting touchscreen on core %d \n", TOUCHSCREEN_TASK_COREID);
+    extern int run_amy(uint8_t midi_out_pin);
+    ESP_ERROR_CHECK(run_amy(MIDI_OUT_PIN) == 0 ? ESP_OK : ESP_ERR_NO_MEM);
+
+    // USB can now deliver MIDI to AMY and input to the initialized display.
+    #if !defined(TULIP4_R10_V0) && !defined(TDECK)
+    if (xTaskCreatePinnedToCore(run_usb, USB_TASK_NAME, USB_TASK_STACK_SIZE,
+            NULL, USB_TASK_PRIORITY, &usb_handle, USB_TASK_COREID) != pdPASS) {
+        ESP_LOGE("tulip", "Unable to start USB host task");
+    }
+    #endif
+
+    #if defined(TULIP_DIY) || defined(MAKERFABS) || defined(TDECK)
     #ifdef TULIP_DIY
     ft5x06_init();
-    xTaskCreatePinnedToCore(run_ft5x06, TOUCHSCREEN_TASK_NAME, (TOUCHSCREEN_TASK_STACK_SIZE) / sizeof(StackType_t), NULL, TOUCHSCREEN_TASK_PRIORITY, &touchscreen_handle, TOUCHSCREEN_TASK_COREID);
-    #elif defined MAKERFABS
-    xTaskCreatePinnedToCore(run_gt911, TOUCHSCREEN_TASK_NAME, (TOUCHSCREEN_TASK_STACK_SIZE) / sizeof(StackType_t), NULL, TOUCHSCREEN_TASK_PRIORITY, &touchscreen_handle, TOUCHSCREEN_TASK_COREID);
-    #elif defined TDECK
-    delay_ms(500);
-    xTaskCreatePinnedToCore(run_gt911, TOUCHSCREEN_TASK_NAME, (TOUCHSCREEN_TASK_STACK_SIZE) / sizeof(StackType_t), NULL, TOUCHSCREEN_TASK_PRIORITY, &touchscreen_handle, TOUCHSCREEN_TASK_COREID);
+    TaskFunction_t touch_task = run_ft5x06;
+    #else
+    TaskFunction_t touch_task = run_gt911;
     #endif
-    fflush(stderr);
-    delay_ms(100);
+    if (xTaskCreatePinnedToCore(touch_task, TOUCHSCREEN_TASK_NAME, TOUCHSCREEN_TASK_STACK_SIZE,
+            NULL, TOUCHSCREEN_TASK_PRIORITY, &touchscreen_handle, TOUCHSCREEN_TASK_COREID) != pdPASS) {
+        ESP_LOGE("tulip", "Unable to start touchscreen task");
+    }
+    #endif
+}
 
-    fprintf(stderr,"Starting AMY\n");
-    run_amy(MIDI_OUT_PIN);
-    fflush(stderr);
-    delay_ms(500);
-    
-    fprintf(stderr,"Starting MicroPython on core %d\n", TULIP_MP_TASK_COREID);
-    xTaskCreatePinnedToCore(mp_task, TULIP_MP_TASK_NAME, (TULIP_MP_TASK_STACK_SIZE) / sizeof(StackType_t), NULL, TULIP_MP_TASK_PRIORITY, &tulip_mp_handle, TULIP_MP_TASK_COREID);
-    fflush(stderr);
-    delay_ms(100);
+void app_main(void) {
+    heap_caps_register_failed_alloc_callback(esp_alloc_failed);
+    void *heap = heap_caps_malloc(MP_TASK_HEAP_SIZE, MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+    if (!heap) {
+        ESP_LOGE("tulip", "Unable to allocate the MicroPython heap");
+        return;
+    }
+    if (!display_init()) {
+        heap_caps_free(heap);
+        ESP_LOGE("tulip", "Unable to allocate native display buffers");
+        return;
+    }
+
+    start_native_services();
+
+    ESP_ERROR_CHECK(xTaskCreatePinnedToCore(mp_task, TULIP_MP_TASK_NAME, TULIP_MP_TASK_STACK_SIZE,
+        heap, TULIP_MP_TASK_PRIORITY, &tulip_mp_handle, TULIP_MP_TASK_COREID) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
     #ifdef TDECK
-    delay_ms(3000); // wait for touchscreen
-    fprintf(stderr,"Starting T-Deck keyboard on core %d\n", USB_TASK_COREID);
-    xTaskCreatePinnedToCore(run_tdeck_keyboard, USB_TASK_NAME, (USB_TASK_STACK_SIZE) / sizeof(StackType_t), NULL, USB_TASK_PRIORITY, &usb_handle, USB_TASK_COREID);
-    fflush(stderr);
-    delay_ms(10);
+    delay_ms(3000); // Allow the touchscreen to initialize its I2C bus.
+    if (xTaskCreatePinnedToCore(run_tdeck_keyboard, USB_TASK_NAME, USB_TASK_STACK_SIZE,
+            NULL, USB_TASK_PRIORITY, &usb_handle, USB_TASK_COREID) != pdPASS) {
+        ESP_LOGE("tulip", "Unable to start T-Deck keyboard task");
+    }
     #endif
-
-    tsequencer_init();
-
-    tulip_ready = 1;
-
-
 }
 
 void nlr_jump_fail(void *val) {
     printf("NLR jump failed, val=%p\n", val);
-    esp_restart();
+    restart_system();
 }
 
 // modussl_mbedtls uses this function but it's not enabled in ESP IDF

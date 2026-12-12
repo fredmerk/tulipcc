@@ -58,6 +58,25 @@ class WindowsSmoke(unittest.TestCase):
             "sys.atexit(lambda: (amy.send(osc=0,vel=0), print('M0_ATEXIT_OK')))"))
         self.run_code("import sys; sys.atexit(lambda: 1/0)", 1)
 
+    def test_native_startup_failure_and_headless_shutdown(self):
+        env = dict(ENV, SDL_VIDEODRIVER="invalid-tulip-test-driver")
+        args = [str(EXE), *DEVICE_ARGS]
+        rejected = subprocess.run(
+            [*args, "--midi-in", "2147483647", "-c", "print('UNEXPECTED_VM_BOOT')"],
+            cwd=OUTPUT, env=env, capture_output=True, timeout=15,
+        )
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertIn(b"Could not start requested MIDI ports", rejected.stderr)
+        self.assertNotIn(b"UNEXPECTED_VM_BOOT", rejected.stdout)
+
+        headless = subprocess.run(
+            [*args, "-c", "import sys, amy; "
+             "sys.atexit(lambda: (amy.send(osc=0,vel=0), print('HEADLESS_EXIT_OK')))"],
+            cwd=OUTPUT, env=env, capture_output=True, timeout=15,
+        )
+        self.assertEqual(headless.returncode, 0, headless.stdout + headless.stderr)
+        self.assertIn(b"HEADLESS_EXIT_OK", headless.stdout)
+
     def test_runtime_c_api_removed(self):
         self.run_code(
             "import tulip; "

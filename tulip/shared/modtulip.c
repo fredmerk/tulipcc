@@ -17,6 +17,7 @@
 #endif
 #include "amy_connector.h"
 #include "tsequencer.h"
+#include "vm_callbacks.h"
 #if !defined(AMYBOARD) && !defined(AMYBOARD_WEB) && !defined(AMYBOARD_VCV)
 #include "ui.h"
 #include "keyscan.h"
@@ -24,6 +25,10 @@
 #include "bresenham.h"
 #endif
 #include "genhdr/mpversion.h"
+
+#if defined(TULIP_WINDOWS_PORT) || (defined(ESP_PLATFORM) && defined(TULIP))
+atomic_uint tulip_vm_callbacks_enabled;
+#endif
 
 #ifdef ESP_PLATFORM
 #include "tasks.h"
@@ -641,11 +646,13 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_vcv_cv_out_obj, 2, 2, tulip_vcv
 // Just AMYBOARD c code
 #ifdef AMYBOARD
 
-extern void run_amy(uint8_t);
+extern int run_amy(uint8_t);
 
 STATIC mp_obj_t tulip_amyboard_start(size_t n_args, const mp_obj_t *args) {
     uint8_t midi_out_pin = mp_obj_get_int(args[0]);
-    run_amy(midi_out_pin);
+    if (run_amy(midi_out_pin) != 0) {
+        mp_raise_OSError(MP_ENOMEM);
+    }
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_amyboard_start_obj, 1, 1, tulip_amyboard_start);
@@ -1127,10 +1134,8 @@ MP_REGISTER_ROOT_POINTER(mp_obj_t ui_switch_callback);
 // including touch down/up events -- was silently dropped. So each of these keeps at
 // most one request in the queue at a time; a pending one already covers the next.
 //
-// Each "pending" is the get_ticks_ms() it was queued at (0 = none). A queued request can
-// be thrown away without running -- the display starts before MicroPython, and mp_init()
-// (boot, soft reset) empties the scheduler queue -- so one that's been pending too long
-// is assumed lost and queued again, rather than blocking that callback forever.
+// Each "pending" is the get_ticks_ms() it was queued at (0 = none). A request
+// pending too long is assumed lost and queued again.
 #define SCHED_PENDING_STALE_MS 500
 volatile uint32_t lv_sched_pending = 0;
 volatile uint32_t frame_sched_pending = 0;
@@ -1174,11 +1179,13 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mp_touch_hold_trampoline_obj, mp_touch_hold_tra
 
 void mp_schedule_lv() {
     // schedule lvgl task
+    if (!tulip_vm_callbacks_ready()) return;
     if(!sched_claim(&lv_sched_pending)) return;
     if(!mp_sched_schedule((mp_obj_t)&mp_lv_task_handler_obj, mp_const_none)) lv_sched_pending = 0;
 }
 
 void tulip_frame_isr() {
+    if (!tulip_vm_callbacks_ready()) return;
     mp_schedule_lv();
     if(MP_STATE_PORT(frame_callback) != NULL && sched_claim(&frame_sched_pending)) {
         // Schedule the python callback given to run asap
@@ -1188,6 +1195,7 @@ void tulip_frame_isr() {
 
 // Finger down (up=0) or up (up=1): always queued, these must never be dropped
 void tulip_touch_isr(uint8_t up) {
+    if (!tulip_vm_callbacks_ready()) return;
     if(MP_STATE_PORT(touch_callback) != NULL) {
         mp_sched_schedule(MP_STATE_PORT(touch_callback), MP_OBJ_NEW_SMALL_INT(up));
     }
@@ -1195,6 +1203,7 @@ void tulip_touch_isr(uint8_t up) {
 
 // Finger still down (calls the callback with 0, like a down): only one in the queue at a time
 void tulip_touch_hold_isr() {
+    if (!tulip_vm_callbacks_ready()) return;
     if(MP_STATE_PORT(touch_callback) != NULL && sched_claim(&touch_hold_sched_pending)) {
         if(!mp_sched_schedule((mp_obj_t)&mp_touch_hold_trampoline_obj, mp_const_none)) touch_hold_sched_pending = 0;
     }

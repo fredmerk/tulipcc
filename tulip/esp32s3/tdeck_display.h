@@ -33,7 +33,7 @@
 
 
 
-void run_tdeck_display();
+void run_tdeck_display(void *startup_task);
 void display_brightness(uint8_t amount);
 
 void tdeck_display_stop();

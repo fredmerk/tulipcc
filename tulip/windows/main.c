@@ -48,6 +48,9 @@
 #include "genhdr/build_identity.h"
 #include "input.h"
 #include "display.h"
+#include "amy.h"
+#include "tsequencer.h"
+#include "vm_callbacks.h"
 #include "win_midi.h"
 #include "shared/runtime/pyexec.h"
 
@@ -62,16 +65,18 @@ static int capture_device_id = -1;
 static int playback_device_id = -1;
 static int midi_input_id = -1;
 static int midi_output_id = -1;
-static volatile LONG vm_done = 0;
+static volatile LONG vm_exiting = 0;
 static volatile LONG vm_ready = 0;
 static volatile LONG rendering_stopped = 0;
+static volatile LONG vm_quiesced = 0;
+static volatile LONG audio_ready = 0;
+static HANDLE audio_stop_event;
+static volatile LONG native_stopped = 0;
 static volatile LONG shutdown_requested = 0;
 int tulip_win_shutdown_requested(void) {
     return InterlockedCompareExchange(&shutdown_requested, 0, 0) != 0;
 }
 extern void run_amy(uint8_t capture_device_id, uint8_t playback_device_id);
-extern void amy_stop(void);
-extern void tsequencer_init(void);
 
 #if MICROPY_ENABLE_GC
 long heap_size = 4 * 1024 * 1024 * (sizeof(mp_uint_t) / 4);
@@ -79,8 +84,19 @@ long heap_size = 4 * 1024 * 1024 * (sizeof(mp_uint_t) / 4);
 
 extern int unix_display_draw(void);
 extern void unix_display_init(void);
+extern void destroy_window(void);
 extern int8_t unix_display_flag;
 extern SDL_Window *window; // global in unix_display.c; NULL when headless
+
+static void *run_native_audio(void *unused) {
+    (void)unused;
+    // WASAPI opens in a separate COM apartment from the SDL window.
+    run_amy(capture_device_id, playback_device_id);
+    InterlockedExchange(&audio_ready, 1);
+    WaitForSingleObject(audio_stop_event, INFINITE);
+    amy_stop();
+    return NULL;
+}
 
 static void stderr_print_strn(void *env, const char *str, size_t len) {
     (void)env;
@@ -238,9 +254,7 @@ static int do_str(const char *str) {
     return execute_from_lexer(LEX_SRC_STR, str, MP_PARSE_FILE_INPUT, false);
 }
 
-extern void setup_lvgl(void);
-
-MP_NOINLINE void *main_(void *vargs) {
+static MP_NOINLINE void *run_vm(void *vargs) {
     (void)vargs;
 
     mp_uint_t stack_size = 40000 * (sizeof(void *) / 4);
@@ -253,8 +267,10 @@ MP_NOINLINE void *main_(void *vargs) {
     #if MICROPY_ENABLE_GC
     char *heap = malloc(heap_size);
     if (heap == NULL) {
+        fprintf(stderr, "Unable to allocate the MicroPython heap\n");
         win_exit_code = 1;
-        InterlockedExchange(&vm_done, 1);
+        InterlockedExchange(&vm_exiting, 1);
+        InterlockedExchange(&vm_quiesced, 1);
         return NULL;
     }
     gc_init(heap, heap + heap_size);
@@ -268,9 +284,14 @@ MP_NOINLINE void *main_(void *vargs) {
     #endif
 
     mp_init();
-    // Audio callbacks can schedule Python work: initialize the VM first.
     tsequencer_init();
-    run_amy(capture_device_id, playback_device_id);
+
+    nlr_buf_t run_nlr;
+    if (nlr_push(&run_nlr) != 0) {
+        win_exit_code = tulip_win_shutdown_requested() ? 0 :
+            (handle_uncaught_exception(run_nlr.ret_val) & 255);
+        goto vm_exit;
+    }
 
     #if MICROPY_EMIT_NATIVE
     MP_STATE_VM(default_emit_opt) = emit_opt;
@@ -279,7 +300,6 @@ MP_NOINLINE void *main_(void *vargs) {
     #endif
 
     setup_lvgl();
-    InterlockedExchange(&vm_ready, 1);
 
     #if MICROPY_VFS_POSIX
     {
@@ -298,19 +318,9 @@ MP_NOINLINE void *main_(void *vargs) {
     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR_));
     mp_obj_list_init(MP_OBJ_TO_PTR(mp_sys_argv), 0);
 
-    nlr_buf_t run_nlr;
-    if (nlr_push(&run_nlr) != 0) {
-        win_exit_code = tulip_win_shutdown_requested() ? 0 :
-            (handle_uncaught_exception(run_nlr.ret_val) & 255);
-        goto soft_reset_exit;
-    }
-    if (!win_midi_start(midi_input_id, midi_output_id)) {
-        fprintf(stderr, "Could not start requested MIDI ports\n");
-        win_exit_code = 1;
-        nlr_pop();
-        goto soft_reset_exit;
-    }
     pyexec_frozen_module("_boot.py", false);
+    tulip_vm_callbacks_enable(true);
+    InterlockedExchange(&vm_ready, 1);
     pyexec_file_if_exists("boot.py");
 
     if (win_exec_cmd != NULL) {
@@ -322,7 +332,7 @@ MP_NOINLINE void *main_(void *vargs) {
             if (r & PYEXEC_FORCED_EXIT) {
                 win_exit_code = r & 255;
                 nlr_pop();
-                goto soft_reset_exit;
+                goto vm_exit;
             }
         }
         prompt_read_history();
@@ -331,8 +341,8 @@ MP_NOINLINE void *main_(void *vargs) {
     }
     nlr_pop();
 
-soft_reset_exit:
-    InterlockedExchange(&vm_done, 1);
+vm_exit:
+    InterlockedExchange(&vm_exiting, 1);
     while (!InterlockedCompareExchange(&rendering_stopped, 0, 0)) Sleep(1);
     #if MICROPY_PY_SYS_ATEXIT
     if (mp_obj_is_callable(MP_STATE_VM(sys_exitfunc))) {
@@ -348,28 +358,18 @@ soft_reset_exit:
     }
     #endif
 
-    // Quiesce audio/sequencer producers before destroying the Python heap.
-    amy_stop();
-    win_midi_stop();
-    if (midi_input_id >= 0 || midi_output_id >= 0) {
-        win_midi_stats stats = win_midi_get_stats();
-        fprintf(stderr, "MIDI: input_dropped=%u output_dropped=%u sent=%u driver_errors=%u\n",
-                stats.input_dropped, stats.output_dropped, stats.output_sent, stats.driver_errors);
-        if (stats.driver_errors && !win_exit_code) win_exit_code = 1;
-    }
+    tulip_vm_callbacks_enable(false);
+    InterlockedExchange(&vm_quiesced, 1);
+    // Retain the VM heap until the main thread has joined native producers.
+    while (!InterlockedCompareExchange(&native_stopped, 0, 0)) Sleep(1);
 
     mp_deinit();
 
     #if MICROPY_ENABLE_GC
     free(heap);
     #endif
-    InterlockedExchange(&vm_done, 1);
     return NULL;
 }
-
-#include "lvgl.h"
-#include "tsequencer.h"
-extern void run_amy(uint8_t capture_device_id, uint8_t playback_device_id);
 
 // Built as a GUI-subsystem app (-mwindows): no console window opens on a
 // normal double-click launch — the REPL lives on the Tulip screen, same as
@@ -429,50 +429,75 @@ int main(int argc, char **argv) {
     // Tulip owns main(), so tell SDL not to expect its own entry point.
     SDL_SetMainReady();
 
-    unix_display_init(); // over a headless session this leaves `window` == NULL
-
-    pthread_t mp_thread_id;
-    if (pthread_create(&mp_thread_id, NULL, main_, NULL) != 0) {
-        fprintf(stderr, "Unable to create VM thread\n");
+    if (!display_init()) {
+        fprintf(stderr, "Unable to allocate native display buffers\n");
         return 1;
     }
+    unix_display_init(); // over a headless session this leaves `window` == NULL
 
-    if (window == NULL) {
-        // Headless: no display. Let MicroPython run (REPL / -c) to the end.
-        InterlockedExchange(&rendering_stopped, 1);
-        pthread_join(mp_thread_id, NULL);
-        extern void destroy_window(void);
-        destroy_window();
-        display_teardown();
-        return win_exit_code;
+    if (!win_midi_start(midi_input_id, midi_output_id)) {
+        fprintf(stderr, "Could not start requested MIDI ports\n");
+        win_exit_code = 1;
+        goto display_exit;
+    }
+    audio_stop_event = CreateEvent(NULL, TRUE, FALSE, NULL);
+    pthread_t audio_thread;
+    if (!audio_stop_event || pthread_create(&audio_thread, NULL, run_native_audio, NULL) != 0) {
+        fprintf(stderr, "Unable to create native audio thread\n");
+        win_exit_code = 1;
+        if (audio_stop_event) CloseHandle(audio_stop_event);
+        win_midi_stop();
+        goto display_exit;
+    }
+    while (!InterlockedCompareExchange(&audio_ready, 0, 0)) Sleep(1);
+
+    pthread_t mp_thread_id;
+    bool vm_started = pthread_create(&mp_thread_id, NULL, run_vm, NULL) == 0;
+    if (!vm_started) {
+        fprintf(stderr, "Unable to create VM thread\n");
+        win_exit_code = 1;
     }
 
-    while (!InterlockedCompareExchange(&vm_ready, 0, 0)
-           && !InterlockedCompareExchange(&vm_done, 0, 0)) Sleep(1);
+    if (vm_started) {
+        if (window != NULL) {
+            while (!InterlockedCompareExchange(&vm_ready, 0, 0)
+                   && !InterlockedCompareExchange(&vm_exiting, 0, 0)) Sleep(1);
 
-display_jump:
-    while (unix_display_flag >= 0 && !InterlockedCompareExchange(&vm_done, 0, 0)) {
-        int ticks = unix_display_draw();
-        int sleep_ms_for_frame = (int)((1000.0 / TARGET_DESKTOP_FPS) - ticks);
-        if (sleep_ms_for_frame > 0) {
-            usleep(1000 * sleep_ms_for_frame);
+            while (window != NULL && unix_display_flag != -1
+                   && !InterlockedCompareExchange(&vm_exiting, 0, 0)) {
+                int ticks = unix_display_draw();
+                int sleep_ms_for_frame = (int)((1000.0 / TARGET_DESKTOP_FPS) - ticks);
+                if (sleep_ms_for_frame > 0) {
+                    usleep(1000 * sleep_ms_for_frame);
+                }
+            }
+            if (!InterlockedCompareExchange(&vm_exiting, 0, 0)) {
+                InterlockedExchange(&shutdown_requested, 1);
+                mp_sched_keyboard_interrupt();
+            }
         }
-    }
-    if (unix_display_flag == -2) {
-        fprintf(stderr, "restarting display\n");
-        unix_display_init();
-        unix_display_flag = 0;
-        goto display_jump;
+        // No more rendering or SDL callbacks can enter the VM.
+        InterlockedExchange(&rendering_stopped, 1);
+        while (!InterlockedCompareExchange(&vm_quiesced, 0, 0)) Sleep(1);
     }
 
-    if (!InterlockedCompareExchange(&vm_done, 0, 0)) {
-        InterlockedExchange(&shutdown_requested, 1);
-        mp_sched_keyboard_interrupt();
+    SetEvent(audio_stop_event);
+    pthread_join(audio_thread, NULL);
+    CloseHandle(audio_stop_event);
+    win_midi_stop();
+    InterlockedExchange(&native_stopped, 1);
+    if (vm_started) {
+        pthread_join(mp_thread_id, NULL);
     }
-    // Keep the VM alive until the last cross-thread scheduler access is done.
-    InterlockedExchange(&rendering_stopped, 1);
-    pthread_join(mp_thread_id, NULL);
-    extern void destroy_window(void);
+
+    if (midi_input_id >= 0 || midi_output_id >= 0) {
+        win_midi_stats stats = win_midi_get_stats();
+        fprintf(stderr, "MIDI: input_dropped=%u output_dropped=%u sent=%u driver_errors=%u\n",
+                stats.input_dropped, stats.output_dropped, stats.output_sent, stats.driver_errors);
+        if (stats.driver_errors && !win_exit_code) win_exit_code = 1;
+    }
+
+display_exit:
     destroy_window();
     display_teardown();
     return win_exit_code;

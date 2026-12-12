@@ -63,7 +63,7 @@ void display_brightness(uint8_t amount) {
 static bool tdeck_trans_done(esp_lcd_panel_io_handle_t panel_io,
                             esp_lcd_panel_io_event_data_t* edata,
                             void* user_ctx) {
-    BaseType_t high_task_wakeup;
+    BaseType_t high_task_wakeup = pdFALSE;
     vTaskNotifyGiveFromISR(display_handle, &high_task_wakeup);
     return high_task_wakeup;
 }
@@ -71,12 +71,7 @@ extern esp_err_t touch_init(uint8_t alternate);
 extern void check_touchscreen();
 
 // Task runner for the display, inits and then spins in a loop processing 
-void run_tdeck_display(void) {
-    // Only one res for the TDeck
-
-    // First set up the memory
-    display_init();
-
+void run_tdeck_display(void *startup_task) {
     // Make an ESP_LCD object
     esp_lcd_panel_io_handle_t io_handle = NULL;
     esp_lcd_panel_handle_t panel_handle = NULL;
@@ -140,6 +135,7 @@ void run_tdeck_display(void) {
     uint16_t loop_count =0;
     uint8_t *frame_bb =(uint8_t*) malloc_caps(H_RES*FONT_HEIGHT, MALLOC_CAP_DMA);
     uint16_t *bb565 = (uint16_t*) malloc_caps(H_RES*FONT_HEIGHT*2, MALLOC_CAP_DMA);
+    xTaskNotifyGive((TaskHandle_t)startup_task);
     while(1)  { 
         if(loop_count++ >= 100) {
             float reported_fps = 1000000.0 / ((esp_timer_get_time() - tic0) / loop_count);
