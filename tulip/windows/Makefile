@@ -19,7 +19,7 @@ DEBUG ?= 1
 VARIANT ?= standard
 MAKEFLAGS += --jobs=4
 
-BUILD ?= build-$(VARIANT)/tulip/obj
+BUILD ?= build-$(VARIANT)/$(if $(filter 1,$(MODULA_NATIVE_LVGL)),native/)tulip/obj
 
 TOP = ../../micropython
 
@@ -53,7 +53,9 @@ MICROPY_VFS_FAT := 0
 MICROPY_VFS_LFS1 := 0
 MICROPY_VFS_LFS2 := 0
 
+ifneq ($(MODULA_NATIVE_LVGL),1)
 FROZEN_MANIFEST ?= variants/manifest.py
+endif
 
 PROG = tulip
 
@@ -78,7 +80,13 @@ ALL_LVGL_SRC = $(call rwildcard,$(LVGL_DIR)/,*)
 LVGL_PP = $(BUILD)/lvgl/lvgl.pp.c
 LVGL_MPY = $(BUILD)/lvgl/lv_mpy.c
 LVGL_MPY_METADATA = $(BUILD)/lvgl/lv_mpy.json
+ifeq ($(MODULA_NATIVE_LVGL),1)
+CFLAGS += -DMODULA_NATIVE_LVGL
+SRC_C += native_lvgl.c
+else
 QSTR_GLOBAL_DEPENDENCIES += $(LVGL_MPY)
+SRC_C += $(LVGL_MPY)
+endif
 CFLAGS_MOD += $(LV_CFLAGS)
 SRC_C += $(call rwildcard,$(LVGL_DIR)/src/,*.c)
 CFLAGS += -DLV_CONF_INCLUDE_SIMPLE
@@ -156,8 +164,6 @@ SRC_C += \
 	$(WINDOWS_PORT_DIR)/init.c \
 	$(WINDOWS_PORT_DIR)/fmode.c \
 	$(wildcard $(VARIANT_DIR)/*.c)
-
-SRC_C += $(LVGL_MPY)
 
 SHARED_SRC_C += $(addprefix $(TOP)/shared/,\
 	runtime/gchelper_generic.c \

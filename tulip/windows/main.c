@@ -55,9 +55,6 @@
 #include "shared/runtime/pyexec.h"
 
 // Command line options, with their defaults
-static bool compile_only = false;
-static uint emit_opt = MP_EMIT_OPT_NONE;
-
 // If a `-c "<code>"` was passed, run it after _boot and then exit.
 static const char *win_exec_cmd = NULL;
 static int win_exit_code = 0;
@@ -65,14 +62,22 @@ static int capture_device_id = -1;
 static int playback_device_id = -1;
 static int midi_input_id = -1;
 static int midi_output_id = -1;
-static enum { RUN_VM, RUN_NATIVE_MIDI, RUN_NATIVE_TEST } run_mode;
+enum run_mode { RUN_VM, RUN_NATIVE_MIDI, RUN_NATIVE_TEST };
+#ifdef MODULA_NATIVE_LVGL
+static enum run_mode run_mode = RUN_NATIVE_MIDI;
+bool native_lvgl_init(bool report_volume);
+#else
+static enum run_mode run_mode = RUN_VM;
+static bool compile_only = false;
+static uint emit_opt = MP_EMIT_OPT_NONE;
 static volatile LONG vm_exiting = 0;
 static volatile LONG vm_ready = 0;
 static volatile LONG rendering_stopped = 0;
 static volatile LONG vm_quiesced = 0;
+static volatile LONG native_stopped = 0;
+#endif
 static volatile LONG audio_ready = 0;
 static HANDLE audio_stop_event;
-static volatile LONG native_stopped = 0;
 static volatile LONG shutdown_requested = 0;
 int tulip_win_shutdown_requested(void) {
     return InterlockedCompareExchange(&shutdown_requested, 0, 0) != 0;
@@ -120,6 +125,8 @@ static void *run_native_audio(void *unused) {
     if (run_mode == RUN_NATIVE_TEST) {
         play_test_notes();
         InterlockedExchange(&shutdown_requested, 1);
+        // Keep AMY alive until the main thread stops delivering UI events.
+        WaitForSingleObject(audio_stop_event, INFINITE);
     } else {
         DWORD wait_ms = midi_input_id >= 0 ? MIDI_POLL_MS : INFINITE;
         while (WaitForSingleObject(audio_stop_event, wait_ms) == WAIT_TIMEOUT) {
@@ -143,6 +150,7 @@ static void stderr_print_strn(void *env, const char *str, size_t len) {
 
 const mp_print_t mp_stderr_print = {NULL, stderr_print_strn};
 
+#ifndef MODULA_NATIVE_LVGL
 #define FORCED_EXIT (0x100)
 static int handle_uncaught_exception(mp_obj_base_t *exc) {
     if (mp_obj_is_subclass_fast(MP_OBJ_FROM_PTR(exc->type), MP_OBJ_FROM_PTR(&mp_type_SystemExit))) {
@@ -402,6 +410,7 @@ vm_exit:
     #endif
     return NULL;
 }
+#endif
 
 // Built as a GUI-subsystem app (-mwindows): no console window opens on a
 // normal double-click launch — the REPL lives on the Tulip screen, same as
@@ -471,14 +480,18 @@ int main(int argc, char **argv) {
             if (end == argv[a] || *end || errno || value < 0 || value > INT_MAX) return 2;
             *id = value;
         } else if (strcmp(argv[a], "-h") == 0) {
-            fprintf(stderr, "usage: tulip [-c \"code\" | --native-midi | --native-midi-test] "
+            fprintf(stderr, "usage: tulip ["
+#ifndef MODULA_NATIVE_LVGL
+                    "-c \"code\" | "
+#endif
+                    "--native-midi | --native-midi-test] "
                     "[-d playback_id] [-C capture_id] [-l] [--midi-list] [--midi-in id] [--midi-out id]\n");
             return 0;
         }
     }
     if ((run_mode != RUN_VM && win_exec_cmd != NULL) ||
             (run_mode == RUN_NATIVE_TEST && midi_input_id >= 0)) {
-        fprintf(stderr, "Incompatible native MIDI options\n");
+        fprintf(stderr, "Incompatible native execution options\n");
         return 2;
     }
     if (run_mode != RUN_VM && !SetConsoleCtrlHandler(stop_native_on_console_event, TRUE)) {
@@ -496,6 +509,14 @@ int main(int argc, char **argv) {
     }
     unix_display_init(); // over a headless session this leaves `window` == NULL
 
+#ifdef MODULA_NATIVE_LVGL
+    if (!window || !native_lvgl_init(run_mode == RUN_NATIVE_TEST)) {
+        fprintf(stderr, "Unable to initialize native LVGL display\n");
+        win_exit_code = 1;
+        goto display_exit;
+    }
+#endif
+
     if (!win_midi_start(midi_input_id, midi_output_id)) {
         fprintf(stderr, "Could not start requested MIDI ports\n");
         win_exit_code = 1;
@@ -512,8 +533,10 @@ int main(int argc, char **argv) {
     }
     while (!InterlockedCompareExchange(&audio_ready, 0, 0)) Sleep(1);
 
+#ifndef MODULA_NATIVE_LVGL
     pthread_t mp_thread_id;
     bool vm_started = run_mode == RUN_VM && pthread_create(&mp_thread_id, NULL, run_vm, NULL) == 0;
+#endif
     if (run_mode != RUN_VM) {
         // Pump SDL on the main thread. The callback gate stays closed.
         puts("Native MIDI ready (VM disabled)");
@@ -522,7 +545,9 @@ int main(int argc, char **argv) {
             if (window) draw_frame();
             else Sleep(10);
         }
-    } else if (!vm_started) {
+    }
+#ifndef MODULA_NATIVE_LVGL
+    else if (!vm_started) {
         fprintf(stderr, "Unable to create VM thread\n");
         win_exit_code = 1;
     }
@@ -545,15 +570,18 @@ int main(int argc, char **argv) {
         InterlockedExchange(&rendering_stopped, 1);
         while (!InterlockedCompareExchange(&vm_quiesced, 0, 0)) Sleep(1);
     }
+#endif
 
     SetEvent(audio_stop_event);
     pthread_join(audio_thread, NULL);
     CloseHandle(audio_stop_event);
     win_midi_stop();
+#ifndef MODULA_NATIVE_LVGL
     InterlockedExchange(&native_stopped, 1);
     if (vm_started) {
         pthread_join(mp_thread_id, NULL);
     }
+#endif
 
     if (midi_input_id >= 0 || midi_output_id >= 0) {
         win_midi_stats stats = win_midi_get_stats();
@@ -563,6 +591,12 @@ int main(int argc, char **argv) {
     }
 
 display_exit:
+#ifdef MODULA_NATIVE_LVGL
+    if (lv_is_initialized()) {
+        lv_deinit();
+        if (run_mode == RUN_NATIVE_TEST) puts("Native LVGL stopped");
+    }
+#endif
     destroy_window();
     display_teardown();
     if (run_mode != RUN_VM) SetConsoleCtrlHandler(stop_native_on_console_event, FALSE);

@@ -7,15 +7,18 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import queue
 import shutil
 import struct
 import subprocess
+import threading
 import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "tulip/windows/build-standard"
 EXE = OUTPUT / "tulip.exe"
+NATIVE_EXE = OUTPUT / "native/tulip.exe"
 HOME = OUTPUT / "m1-003-test-home"
 ENV = dict(os.environ, HOME=HOME.as_posix())
 DEVICE_ARGS = ["-d", os.environ.get("M0_PLAYBACK_DEVICE", "0"),
@@ -223,6 +226,114 @@ print('M0_PNG_OK')
                 if process.poll() is None:
                     process.kill()
                 process.communicate(timeout=5)
+
+
+class NativeLvglSmoke(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not NATIVE_EXE.is_file():
+            raise unittest.SkipTest("build the -NativeLvgl simulator")
+
+    def test_native_mode_requires_video_and_rejects_python(self):
+        for args, env, status, message in (
+            (["-c", "raise RuntimeError"], ENV, 2, b"Incompatible native execution options"),
+            ([], dict(ENV, SDL_VIDEODRIVER="invalid-tulip-test-driver"), 1,
+             b"Unable to initialize native LVGL display"),
+        ):
+            result = subprocess.run([str(NATIVE_EXE), *DEVICE_ARGS, *args],
+                                    cwd=NATIVE_EXE.parent, env=env,
+                                    capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+            self.assertIn(message, result.stderr)
+
+    def test_midi_with_native_lvgl(self):
+        result = subprocess.run([str(NATIVE_EXE), *DEVICE_ARGS, "--native-midi-test"],
+                                cwd=NATIVE_EXE.parent, env=ENV,
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for marker in (b"Native MIDI ready (VM disabled)", b"Native MIDI Note On",
+                       b"Native MIDI Note Off", b"Native MIDI release recovery",
+                       b"Native LVGL stopped"):
+            self.assertIn(marker, result.stdout)
+
+    def test_mouse_controls_and_close_during_note(self):
+        from ctypes.wintypes import RECT
+
+        user32 = ctypes.windll.user32
+        callback_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+        user32.GetClientRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(RECT)]
+        user32.MoveWindow.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int, ctypes.c_bool]
+        process = subprocess.Popen([str(NATIVE_EXE), *DEVICE_ARGS, "--native-midi-test"],
+                                   cwd=NATIVE_EXE.parent, env=ENV,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        lines = queue.Queue()
+        output = []
+
+        def read_output():
+            for line in process.stdout:
+                output.append(line)
+                lines.put(line)
+
+        def wait_for(marker):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    if marker in lines.get(timeout=max(0, deadline - time.monotonic())):
+                        return
+                except queue.Empty:
+                    break
+            self.fail(f"Missing {marker!r} from {output!r}")
+
+        reader = threading.Thread(target=read_output)
+        reader.start()
+        try:
+            wait_for(b"Native MIDI ready (VM disabled)")
+            windows = []
+
+            @callback_type
+            def find_window(hwnd, _):
+                pid = ctypes.c_ulong()
+                user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+                if pid.value == process.pid and user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+                    windows.append(hwnd)
+                return True
+
+            user32.EnumWindows(find_window, 0)
+            self.assertTrue(windows, "No native LVGL window")
+            hwnd = windows[0]
+            self.assertTrue(user32.MoveWindow(hwnd, 50, 50, 800, 500, True))
+            rect = RECT()
+            self.assertTrue(user32.GetClientRect(hwnd, ctypes.byref(rect)))
+            scale = min(rect.right / 1024, rect.bottom / 600)
+
+            def click(x, y):
+                x = round(x * scale + (rect.right - 1024 * scale) / 2)
+                y = round(y * scale + (rect.bottom - 600 * scale) / 2)
+                position = x | (y << 16)
+                # SDL's Win32 button handler uses the last mouse motion position.
+                self.assertTrue(user32.PostMessageW(hwnd, 0x200, 0, position))  # WM_MOUSEMOVE
+                self.assertTrue(user32.PostMessageW(hwnd, 0x201, 1, position))  # WM_LBUTTONDOWN
+                self.assertTrue(user32.PostMessageW(hwnd, 0x202, 0, position))  # WM_LBUTTONUP
+
+            wait_for(b"Native MIDI Note On")
+            click(41, 92)  # Slider minimum, allowing for SDL coordinate rounding.
+            wait_for(b"Native LVGL volume 0%")
+            click(100, 140)  # Restore button.
+            wait_for(b"Native LVGL volume 100%")
+            self.assertTrue(user32.PostMessageW(hwnd, 0x10, 0, 0))  # WM_CLOSE
+            self.assertEqual(process.wait(timeout=10), 0)
+            reader.join(timeout=3)
+            self.assertIn(b"Native LVGL stopped", b"".join(output))
+            self.assertNotIn(b"Native MIDI Note Off", b"".join(output))
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=5)
+            reader.join(timeout=3)
+            process.stdout.close()
+            process.stderr.close()
 
 
 if __name__ == "__main__":

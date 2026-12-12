@@ -77,7 +77,12 @@ void display_tfb_str(unsigned char*str, uint16_t len, uint8_t format, uint8_t fg
 void display_tfb_new_row();
 void display_run();
 bool display_init(void);
+#ifdef MODULA_NATIVE_LVGL
+lv_display_t *display_create_lvgl(void);
+bool unix_display_create_lvgl_pointer(void);
+#else
 void setup_lvgl(void);
+#endif
 void display_brightness(uint8_t amount);
 
 void unpack_rgb_332_repeat(uint8_t px0, uint8_t *r, uint8_t *g, uint8_t *b);

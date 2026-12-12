@@ -197,7 +197,9 @@ bool display_frame_done_generic() {
     }
     #endif
     #endif
+    #ifndef MODULA_NATIVE_LVGL
     tulip_frame_isr();
+    #endif
     vsync_count++; 
     return true;
 }
@@ -1132,19 +1134,26 @@ lv_indev_t * indev;
 lv_indev_t * indev_kb;
 lv_display_t * lv_display;
 
-void setup_lvgl() {
-    // Setup LVGL for UI etc
-    lv_init();
-
-    //lv_log_register_print_cb(my_log_cb);
-    lv_display = lv_display_create(H_RES+OFFSCREEN_X_PX, V_RES+OFFSCREEN_Y_PX);
+// LVGL borrows lv_buf until the display is deleted.
+#ifndef MODULA_NATIVE_LVGL
+static
+#endif
+lv_display_t *display_create_lvgl(void) {
+    lv_display_t *lv_display = lv_display_create(H_RES+OFFSCREEN_X_PX, V_RES+OFFSCREEN_Y_PX);
+    if (!lv_display) return NULL;
     lv_display_set_physical_resolution(lv_display, H_RES, V_RES); // for touchpad
     lv_display_set_offset(lv_display,0,0);
     lv_display_set_antialiasing(lv_display, 0);
     lv_display_set_color_format(lv_display, LV_COLOR_FORMAT_RGB332);
     lv_display_set_flush_cb(lv_display, lv_flush_cb_8b);
     lv_display_set_buffers(lv_display, lv_buf, NULL, LV_BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
-    
+    return lv_display;
+}
+
+#ifndef MODULA_NATIVE_LVGL
+void setup_lvgl() {
+    lv_init();
+    lv_display = display_create_lvgl();
     lv_tick_set_cb(u32_ticks_ms);
 
     // Create a input device (uses tulip.touch())
@@ -1181,6 +1190,7 @@ void setup_lvgl() {
     get_lvgl_font_from_tulip(18, &lv_font_tulip_18);
     
 }
+#endif
 
 
 

@@ -189,11 +189,12 @@ int8_t compute_viewport(uint16_t tw, uint16_t th, int8_t resize_tulip) {
 
 int unix_display_draw() {
     check_key();
-
     frame_ticks = get_ticks_ms();
 
-
-    
+#ifdef MODULA_NATIVE_LVGL
+    if (unix_display_flag == -1) return 0;
+    lv_timer_handler();
+#endif
 
     uint8_t *pixels;
     int pitch;
@@ -357,13 +358,62 @@ void destroy_window() {
 
 uint8_t store_mod = 0;
 
+#ifdef MODULA_NATIVE_LVGL
+// The SDL thread owns pointer state and delivers each transition to LVGL.
+static lv_indev_t *mouse_indev;
+static lv_point_t mouse_point;
+static lv_indev_state_t mouse_state = LV_INDEV_STATE_RELEASED;
+
+static void read_lvgl_mouse(lv_indev_t *indev, lv_indev_data_t *data) {
+    data->point = mouse_point;
+    data->state = mouse_state;
+}
+
+bool unix_display_create_lvgl_pointer(void) {
+    mouse_indev = lv_indev_create();
+    if (!mouse_indev) return false;
+    lv_indev_set_type(mouse_indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(mouse_indev, read_lvgl_mouse);
+    lv_indev_set_mode(mouse_indev, LV_INDEV_MODE_EVENT);
+    return true;
+}
+
+static void handle_lvgl_mouse(const SDL_Event *event) {
+    // SDL's logical renderer size maps mouse events into framebuffer coordinates.
+    if (event->type == SDL_MOUSEMOTION) {
+        mouse_point.x = event->motion.x;
+        mouse_point.y = event->motion.y;
+    } else if ((event->type == SDL_MOUSEBUTTONDOWN || event->type == SDL_MOUSEBUTTONUP)
+            && event->button.button == SDL_BUTTON_LEFT) {
+        mouse_point.x = event->button.x;
+        mouse_point.y = event->button.y;
+        mouse_state = event->type == SDL_MOUSEBUTTONDOWN ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    } else if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        if (mouse_state == LV_INDEV_STATE_PRESSED) {
+            lv_indev_reset(mouse_indev, NULL);
+            mouse_state = LV_INDEV_STATE_RELEASED;
+        }
+    } else {
+        return;
+    }
+    lv_indev_read(mouse_indev);
+}
+#endif
+
 void check_key() {
 #ifndef MONITOR_APPLE
     SDL_Event e;
+#ifndef MODULA_NATIVE_LVGL
     uint8_t was_touch = 0;
+#endif
     while (SDL_PollEvent(&e) != 0) {
         if (e.type == SDL_QUIT) {
             unix_display_flag = -1; // tell main to quit
+#ifdef MODULA_NATIVE_LVGL
+            return;
+        }
+        handle_lvgl_mouse(&e);
+#else
         } else if(e.type == SDL_TEXTINPUT) {
             // lvgl stuff
            const size_t len = strlen(lvgl_kb_buf) + strlen(e.text.text);
@@ -458,10 +508,13 @@ void check_key() {
             last_touch_y[0] = (int16_t)y-(int16_t)(viewport.y/viewport_scale);
             was_touch = 2;
         }
+#endif
     }
+#ifndef MODULA_NATIVE_LVGL
     if(was_touch) {
         send_touch_to_micropython(last_touch_x[0], last_touch_y[0], was_touch-1);
     }
+#endif
 #endif
 }
 

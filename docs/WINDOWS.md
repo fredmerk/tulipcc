@@ -76,6 +76,26 @@ Runtime data are isolated at `build-standard/data/Documents/tulipcc`; startup
 refreshes `sys` from the repository and preserves `user`. HOME is set only in
 the launched child's environment. `--console` opens an optional debug console.
 
+### Native LVGL
+
+Build and launch the Windows simulator with native LVGL from the repository root.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Desktop.ps1 -NativeLvgl
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Desktop.ps1 -NativeLvgl -Run
+```
+
+Add `-Configuration Release` to build Release. This configuration uses
+`tulip/windows/build-standard/native/tulip.exe` and has its own build identity.
+It starts the LVGL screen by default and accepts the M1-005 audio and MIDI
+options. Use `--midi-in N` to play from a WinMM input device. The slider controls
+AMY's master bus volume, and the button restores it to 100%. Close the SDL window
+or press Ctrl-C in an attached console to exit.
+
+The standard build provides the Python launcher and bindings. Build both
+configurations before running `python tools/test_windows.py` to exercise the
+Python and native LVGL paths in the same run.
+
 ## Identification and validation
 
 ```powershell

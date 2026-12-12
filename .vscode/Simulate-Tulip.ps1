@@ -1,5 +1,5 @@
 param(
-    [switch]$BuildOnly, [switch]$SkipBuild,
+    [switch]$BuildOnly, [switch]$SkipBuild, [switch]$NativeLvgl,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
     [string]$ToolchainBin = $env:TULIP_DESKTOP_TOOLCHAIN,
     [string]$SdlRoot = $env:TULIP_DESKTOP_SDL,
@@ -20,7 +20,8 @@ if (-not $SdlRoot -and -not (Test-Path $tulipSdl)) {
     $tulipSdl = Join-Path $tulipWindows '_sdl/SDL2-2.30.9/x86_64-w64-mingw32'
 }
 $tulipSdl = [IO.Path]::GetFullPath($tulipSdl)
-$tulipOutput = Join-Path $tulipWindows 'build-standard'
+$tulipBuildRoot = if ($NativeLvgl) { 'build-standard/native' } else { 'build-standard' }
+$tulipOutput = Join-Path $tulipWindows $tulipBuildRoot
 $tulipExe = Join-Path $tulipOutput 'tulip.exe'
 $tulipSavedEnvironment = @{}
 foreach ($tulipEnvName in @('Path', 'MICROPY_MPYCROSS', 'MICROPY_MPYCROSS_DEPENDENCY')) {
@@ -60,12 +61,12 @@ if (-not $SkipBuild) {
     }
     $tulipSdlMake = $tulipSdl.Replace('\', '/')
     $tulipDebug = if ($Configuration -eq 'Debug') { '1' } else { '0' }
-    $tulipBuild = "build-standard/$($Configuration.ToLower())/tulip/obj"
+    $tulipBuild = "$tulipBuildRoot/$($Configuration.ToLower())/tulip/obj"
     Push-Location $tulipWindows
     try {
         $ErrorActionPreference = 'Continue'
         & "$tulipTools/make.exe" -f native.mk -j8 'SHELL=C:/PROGRA~1/Git/bin/sh.exe' `
-            "BUILD=$tulipBuild" "DEBUG=$tulipDebug" `
+            "BUILD=$tulipBuild" "DEBUG=$tulipDebug" "MODULA_NATIVE_LVGL=$([int]$NativeLvgl.IsPresent)" `
             "PYTHON=$tulipPython" `
             "SDL_INC=-I$tulipSdlMake/include/SDL2 -I$tulipSdlMake/include" `
             "SDL_LIB=-L$tulipSdlMake/lib -lmingw32 -lSDL2main -lSDL2"
@@ -79,16 +80,18 @@ if (-not $SkipBuild) {
 if (-not (Test-Path $tulipExe)) { throw "Executable manquant : $tulipExe" }
 Write-Host "Simulateur : $tulipExe"
 if (-not $BuildOnly) {
-    # Tulip uses HOME/Documents on Windows; scope HOME to the child process.
-    $tulipRuntimeHome = (Join-Path $tulipOutput 'data').Replace('\', '/')
-    $tulipData = Join-Path $tulipRuntimeHome 'Documents/tulipcc'
-    New-Item -ItemType Directory -Force "$tulipData/sys", "$tulipData/user" | Out-Null
-    Copy-Item "$tulipRoot/tulip/fs/tulip/*" "$tulipData/sys" -Recurse -Force
     $tulipStart = New-Object System.Diagnostics.ProcessStartInfo
     $tulipStart.FileName = $tulipExe
     $tulipStart.WorkingDirectory = $tulipOutput
     $tulipStart.UseShellExecute = $false
-    $tulipStart.EnvironmentVariables['HOME'] = $tulipRuntimeHome
+    if (-not $NativeLvgl) {
+        # Tulip uses HOME/Documents on Windows; scope HOME to the child process.
+        $tulipRuntimeHome = (Join-Path $tulipOutput 'data').Replace('\', '/')
+        $tulipData = Join-Path $tulipRuntimeHome 'Documents/tulipcc'
+        New-Item -ItemType Directory -Force "$tulipData/sys", "$tulipData/user" | Out-Null
+        Copy-Item "$tulipRoot/tulip/fs/tulip/*" "$tulipData/sys" -Recurse -Force
+        $tulipStart.EnvironmentVariables['HOME'] = $tulipRuntimeHome
+    }
     [System.Diagnostics.Process]::Start($tulipStart) | Out-Null
 }
 } finally {
