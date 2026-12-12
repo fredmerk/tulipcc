@@ -9,13 +9,12 @@ if ($Port -and $Port -notmatch '^COM[1-9][0-9]*$') {
 }
 . (Join-Path $PSScriptRoot 'Enter-TulipIdf.ps1')
 
-if (-not (Test-Path (Join-Path $tulipRoot '.submodules_ok'))) {
-    Push-Location (Join-Path $tulipRoot 'tulip\shared')
-    try {
-        & 'C:\Program Files\Git\bin\bash.exe' ./grab_submodules.sh
-        if ($LASTEXITCODE -ne 0) { throw 'Tulip submodule setup failed.' }
-    } finally { Pop-Location }
-}
+# The bootstrap skips submodule setup when the marker exists and still patches mpy-cross.
+Push-Location (Join-Path $tulipRoot 'tulip\shared')
+try {
+    & 'C:\Program Files\Git\bin\bash.exe' ./grab_submodules.sh
+    if ($LASTEXITCODE -ne 0) { throw 'Tulip submodule setup failed.' }
+} finally { Pop-Location }
 
 $tulipMake = Join-Path $tulipLocal 'host\w64devkit\bin\make.exe'
 if (-not (Test-Path -LiteralPath $tulipMake)) {
