@@ -54,7 +54,8 @@ class MidiConfig:
             raise ValueError('You cannot specify both synth and patch/num_voices')
             # .. because we can't reconfigure num_voices which you might be expecting.
         self.synth_per_channel[channel] = synth
-        synth.set_channel(channel)
+        if synth.synth != channel:
+            synth.set_channel(channel)
         if channel in self.arpeggiator_per_channel:
             self.arpeggiator_per_channel[channel].synth = synth
         if hasattr(synth, 'deferred_init'):
@@ -110,19 +111,21 @@ config = None
 
 arpeggiator = arpegg.ArpeggiatorSynth(synth=None)
 
-def add_default_synths():
+def add_default_synths(native_synths=False):
     """Add the default synths (Juno on Chan1, drums on 10) e.g. after config.reset()."""
-    # This now duplicates amy.c:amy_default_setup(), but it should be harmless.
     global config
     # utility sine wave bleeper on channel 0 - the "system bleep" synth
     # (which for the moment steals one of the drum machine oscs, I think).
-    config.add_synth(channel=0, synth=OscSynth(num_voices=1, wave=amy.SINE))
+    config.add_synth(channel=0, synth=OscSynth(
+        channel=0, num_voices=1, wave=amy.SINE, synth_already_initialized=native_synths))
     # drum machine always on channel 10
     # GeneralMidi Drums. Drum kits are single-voice (amy#913): the one voice
     # is a container holding one dedicated osc per drum sound.
-    config.add_synth(channel=10, synth=DrumSynth(num_voices=1))
+    config.add_synth(channel=10, synth=DrumSynth(
+        channel=10, num_voices=1, synth_already_initialized=native_synths))
     # Default Juno synth on Channel 1.
-    config.add_synth(channel=1, synth=PatchSynth(patch=0, num_voices=6))
+    config.add_synth(channel=1, synth=PatchSynth(
+        channel=1, patch=0, num_voices=6, synth_already_initialized=native_synths))
     config.insert_arpeggiator(channel=1, arpeggiator=arpeggiator)
 
 
@@ -278,7 +281,13 @@ def midi_event_cb(midi_message):
             bank = (synth.patch >> 7) if synth.patch else 0
             if bank == 2:
                 bank = 0  # 256-383 have no full PC bank; match amy_midi.c's fallback
-        synth.program_change(control + (bank << 7))
+        patch = control + (bank << 7)
+        if getattr(tulip, 'native_midi_defaults', False):
+            if patch != synth.patch:
+                synth.patch = patch
+                synth.patch_state = None
+        else:
+            synth.program_change(patch)
 
 
 MIDI_CALLBACKS = set()
@@ -326,12 +335,12 @@ def startup_bleep():
         synth.note_off(69, ticks=round(now + 300 * ticks_per_ms))
 
 
-def deferred_midi_config(t):
+def deferred_midi_config(t, native_synths=False):
     # Create the global midi config structure
     global config
     config = MidiConfig(show_warnings=True)
     # Instantiate default synths
-    add_default_synths()
+    add_default_synths(native_synths)
     # Wire up the midi control routing
     setup_midi_codes()
     setup_global_midi_cc_bindings()
@@ -342,6 +351,6 @@ def deferred_midi_config(t):
 
 
 
-def setup():
-    deferred_midi_config(None)
+def setup(native_synths=False):
+    deferred_midi_config(None, native_synths)
 

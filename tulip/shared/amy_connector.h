@@ -11,6 +11,11 @@
 #define MAX_SYSEX_BYTES (16384)
 extern uint8_t * sysex_buffer;
 
+#if defined(TULIP_WINDOWS_PORT) || (defined(ESP_PLATFORM) && defined(TULIP) && !defined(AMYBOARD))
+#define TULIP_NATIVE_MIDI_DEFAULTS 1
+#endif
+
+uint8_t tulip_midi_read_short(uint8_t bytes[MAX_MIDI_BYTES_PER_MESSAGE]);
 // amy.message() in C -- builds a wire string from kwargs, or returns None
 // to send the caller back to the Python original. Defined in amy_connector.c,
 // exported as tulip.amy_message by modtulip.c.

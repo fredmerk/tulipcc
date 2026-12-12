@@ -60,11 +60,25 @@ int main(void) {
         assert(message.length == 3 && message.bytes[0] == 0x90 && message.bytes[2] == 64);
     }
     assert(!pop(&tx, &message));
+
+    // A lost Note Off makes the queued history unsafe. The native consumer must
+    // see the loss before any stale Note On and be able to accept new input.
+    const win_midi_message note_on = { .bytes = {0x90, 60, 64}, .length = 3 };
+    const win_midi_message note_off = { .bytes = {0x80, 60, 0}, .length = 3 };
+    for (unsigned i = 0; i < QUEUE_SIZE; ++i) assert(push(&rx, &note_on));
+    assert(!push(&rx, &note_off));
+    assert(win_midi_get_stats().input_dropped == 1);
+    assert(win_midi_receive(&message) == WIN_MIDI_INPUT_LOST);
+    assert(win_midi_receive(&message) == WIN_MIDI_EMPTY);
+    assert(push(&rx, &note_on));
+    assert(win_midi_receive(&message) == WIN_MIDI_MESSAGE && message.bytes[0] == 0x90);
+
     assert(push(&rx, &message));
     win_midi_stop();
     assert(!win_midi_receive(&message));
     assert(!win_midi_send(message.bytes, message.length));
     InterlockedExchange(&running, SESSION_READY | INPUT_ACTIVE);
+    InterlockedExchange(&input_dropped, 0);
     assert(!win_midi_receive(&message)); /* new session has no stale input */
     win_midi_stop();
 
@@ -112,5 +126,5 @@ int main(void) {
     assert(WaitForSingleObject(flood, 5000) == WAIT_OBJECT_0);
     CloseHandle(flood);
     assert(!win_midi_receive(&message));
-    puts("PASS: channel messages, copy, wraparound, RX/TX overflow and shutdown under input");
+    puts("PASS: channel messages, copy, wraparound, overflow recovery and shutdown under input");
 }

@@ -12,6 +12,9 @@
 #include "py/builtin.h"
 #include "amy_connector.h"
 #include "vm_callbacks.h"
+#ifdef TULIP_WINDOWS_PORT
+#include "win_midi.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #ifdef ESP_PLATFORM
@@ -56,9 +59,37 @@ void midi_out(uint8_t * bytes, uint16_t len) {
 // A queue to store the AMY midi messages coming IN
 uint8_t last_midi[MIDI_QUEUE_DEPTH][MAX_MIDI_BYTES_PER_MESSAGE];
 uint8_t last_midi_len[MIDI_QUEUE_DEPTH];
+int16_t midi_queue_head;
+int16_t midi_queue_tail;
 
-int16_t midi_queue_head = 0;
-int16_t midi_queue_tail = 0;
+uint8_t tulip_midi_read_short(uint8_t bytes[MAX_MIDI_BYTES_PER_MESSAGE]) {
+    uint8_t len = 0;
+    #ifdef TULIP_WINDOWS_PORT
+    mp_uint_t atomic_state = MICROPY_BEGIN_ATOMIC_SECTION();
+    #endif
+    if (midi_queue_head != midi_queue_tail) {
+        len = last_midi_len[midi_queue_head];
+        memcpy(bytes, last_midi[midi_queue_head], len);
+        midi_queue_head = (midi_queue_head + 1) % MIDI_QUEUE_DEPTH;
+    }
+    #ifdef TULIP_WINDOWS_PORT
+    MICROPY_END_ATOMIC_SECTION(atomic_state);
+    #endif
+    return len;
+}
+
+#ifdef TULIP_WINDOWS_PORT
+static mp_sched_node_t midi_notify_node;
+
+// Only the VM reads the Python callback root. The native producer queues a C node.
+static void notify_midi_vm(mp_sched_node_t *node) {
+    (void)node;
+    mp_obj_t callback = MP_STATE_PORT(midi_callback);
+    if (callback != MP_OBJ_NULL && callback != mp_const_none) {
+        mp_sched_schedule(callback, mp_const_false);
+    }
+}
+#endif
 
 // AMY calls this from its render task when the CPU overload failsafe trips
 // (it has already reset the synth and played its bleep). Hand off to Python
@@ -203,9 +234,12 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
     if (!is_sysex && (len == 0 || len > MAX_MIDI_BYTES_PER_MESSAGE)) return;
     // Process ic (MIDI CC mapping) commands before queuing to Python
     #ifndef __EMSCRIPTEN__
-    uint32_t time;
-    AMY_UNSET(time);
-    midi_msg_handler(data, len, is_sysex, time);
+    #ifdef TULIP_NATIVE_MIDI_DEFAULTS
+    // AMY already dispatched mapped events for active instruments. Keep mappings
+    // for unused channels, without sending a second note to an active synth.
+    if (!is_sysex && !instrument_number_exists((data[0] & 0x0f) + 1, NULL))
+    #endif
+        midi_msg_handler(data, len, is_sysex, AMY_UNSET_VALUE((uint32_t)0));
     #endif
     if (!tulip_vm_callbacks_ready()) return;
     if(is_sysex) {
@@ -230,28 +264,36 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
         tulip_sysex_len = c;
         if(MP_STATE_PORT(midi_callback)!=NULL) mp_sched_schedule(MP_STATE_PORT(midi_callback), mp_const_true);
     } else {
-        for(uint32_t i = 0; i < (uint32_t)len; i++) {
-            if(i < MAX_MIDI_BYTES_PER_MESSAGE) {
-                //fprintf(stderr, "%02x ", data[i]);
-                last_midi[midi_queue_tail][i] = data[i];
-            }
-        }
-        last_midi_len[midi_queue_tail] = (uint16_t)len;
+        #ifdef TULIP_WINDOWS_PORT
+        mp_uint_t atomic_state = MICROPY_BEGIN_ATOMIC_SECTION();
+        #endif
+        memcpy(last_midi[midi_queue_tail], data, len);
+        last_midi_len[midi_queue_tail] = len;
         midi_queue_tail = (midi_queue_tail + 1) % MIDI_QUEUE_DEPTH;
         if (midi_queue_tail == midi_queue_head) {
-            // Queue wrap, drop oldest item.
+            // Loss here only affects Python observers, after native routing.
             midi_queue_head = (midi_queue_head + 1) % MIDI_QUEUE_DEPTH;
-            //fprintf(stderr, "dropped midi message\n");
         }
-
-        // We tell Python that a MIDI message has been received
-        if(MP_STATE_PORT(midi_callback)!=NULL) mp_sched_schedule(MP_STATE_PORT(midi_callback), mp_const_false);
+        #ifdef TULIP_WINDOWS_PORT
+        MICROPY_END_ATOMIC_SECTION(atomic_state);
+        mp_sched_schedule_node(&midi_notify_node, notify_midi_vm);
+        #else
+        if (MP_STATE_PORT(midi_callback) != MP_OBJ_NULL) {
+            mp_sched_schedule(MP_STATE_PORT(midi_callback), mp_const_false);
+        }
+        #endif
     }
 }
 
 void midi_local(uint8_t * bytes, uint16_t len) {
 #ifndef AMY_IS_EXTERNAL
+    #ifdef TULIP_WINDOWS_PORT
+    tulip_win_amy_control_lock();
+    #endif
     convert_midi_bytes_to_messages(bytes, len, 0);
+    #ifdef TULIP_WINDOWS_PORT
+    tulip_win_amy_control_unlock();
+    #endif
 #endif
 #ifdef __EMSCRIPTEN__
     for(uint16_t i=0;i<len;i++) {
@@ -482,6 +524,32 @@ static void mount_gamma9001_drums(void) {
 
 #endif  // hooks: AMYBOARD || TULIP || AMYBOARD_VCV
 
+#ifdef TULIP_NATIVE_MIDI_DEFAULTS
+static void start_midi_instruments(void) {
+    // Match the defaults exposed by midi.py. Channel 0 is the UI sine synth.
+    enum { UI_SYNTH = 0, JUNO_CHANNEL = 1, JUNO_VOICES = 6, JUNO_PRESET = 0, TR808_KIT = 384 };
+    amy_event event = amy_default_event();
+    event.synth = UI_SYNTH;
+    event.num_voices = 1;
+    event.oscs_per_voice = 1;
+    event.wave = SINE;
+    amy_add_event(&event);
+
+    event = amy_default_event();
+    event.synth = AMY_MIDI_CHANNEL_DRUMS;
+    event.num_voices = 1;
+    event.patch_number = TR808_KIT;
+    event.synth_flags = SYNTH_FLAGS_NOTES_VIA_MIDI | SYNTH_FLAGS_IGNORE_NOTE_OFFS;
+    amy_add_event(&event);
+
+    event = amy_default_event();
+    event.synth = JUNO_CHANNEL;
+    event.num_voices = JUNO_VOICES;
+    event.patch_number = JUNO_PRESET;
+    amy_add_event(&event);
+}
+#endif
+
 #if (defined AMYBOARD) || (defined TULIP)
 
 int run_amy(uint8_t midi_out_pin) {
@@ -511,7 +579,8 @@ int run_amy(uint8_t midi_out_pin) {
     amy_config.features.audio_in = 0;
     amy_config.midi = AMY_MIDI_IS_UART;
 #endif
-    amy_config.features.default_synths = 0; // midi.py does this for us
+    // Keep the Tulip hooks and channel layout instead of AMY's standalone setup.
+    amy_config.features.default_synths = 0;
     amy_config.i2s_lrc = CONFIG_I2S_LRCLK;
     amy_config.i2s_bclk = CONFIG_I2S_BCLK;
     amy_config.i2s_dout = CONFIG_I2S_DOUT;
@@ -531,6 +600,9 @@ int run_amy(uint8_t midi_out_pin) {
     mount_gamma9001_drums();
 #endif
     amy_start(amy_config);
+    #ifdef TULIP_NATIVE_MIDI_DEFAULTS
+    start_midi_instruments();
+    #endif
     return 0;
 }
 
@@ -569,7 +641,7 @@ void run_amy(uint8_t capture_device_id, uint8_t playback_device_id) {
     amy_config.amy_external_overload_hook = tulip_amy_overload_hook;
     extern void tulip_amy_sequencer_hook(uint32_t tick_count);
     amy_config.amy_external_sequencer_hook = tulip_amy_sequencer_hook;
-    amy_config.features.default_synths = 0; // midi.py does this for us
+    amy_config.features.default_synths = 0;
     amy_config.capture_device_id = capture_device_id;
     amy_config.playback_device_id = playback_device_id;
     amy_config.features.audio_in = 1;
@@ -584,6 +656,9 @@ void run_amy(uint8_t capture_device_id, uint8_t playback_device_id) {
     }
 #endif
     amy_start(amy_config);
+    #ifdef TULIP_NATIVE_MIDI_DEFAULTS
+    start_midi_instruments();
+    #endif
 }
 
 #elif defined AMYBOARD_VCV

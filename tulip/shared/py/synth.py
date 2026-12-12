@@ -161,10 +161,12 @@ class PatchSynth:
 class OscSynth(PatchSynth):
     """PatchSynth that uses one osc per note.  Osc parameters are specified at initialization."""
 
-    def __init__(self, num_voices=4, channel=None, synth_flags=0, **kwargs):
+    def __init__(self, num_voices=4, channel=None, synth_flags=0,
+                 synth_already_initialized=False, **kwargs):
         """Create a synth that plays a single osc configured with keyword args."""
         super().__init__(
-            oscs_per_voice=1, num_voices=num_voices, channel=channel, synth_flags=synth_flags
+            oscs_per_voice=1, num_voices=num_voices, channel=channel, synth_flags=synth_flags,
+            synth_already_initialized=synth_already_initialized
         )
         # Configure the synth's single osc per voice with the following args.
         #self.amy_send(**kwargs)
@@ -177,7 +179,7 @@ class DrumSynth(PatchSynth):
     Each MIDI note plays a separately-configured sound.
     """
 
-    def __init__(self, num_voices=1, channel=None, patch=384):
+    def __init__(self, num_voices=1, channel=None, patch=384, synth_already_initialized=False):
         # The GM note->sample mapping lives in the drum kit patches (384 TR-808,
         # 385 TR-909, 386 Linn 9000, 387 MR-12, 388 Tokyo Synthetics, 389 Power,
         # 390 Percussion); the patch also bakes in the PCM level scaling.
@@ -186,6 +188,7 @@ class DrumSynth(PatchSynth):
         # Drum kits are single-voice (amy#913): the one voice is a container
         # holding one dedicated osc per drum sound (~38 oscs), so num_voices
         # must stay 1 — more voices would exhaust AMY's osc pool.
-        super().__init__(num_voices=num_voices, channel=channel, patch=patch, synth_flags=3)
+        super().__init__(num_voices=num_voices, channel=channel, patch=patch, synth_flags=3,
+                         synth_already_initialized=synth_already_initialized)
 
 

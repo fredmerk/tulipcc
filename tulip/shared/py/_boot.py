@@ -159,4 +159,4 @@ if board() == "AMYBOARD" or board() == "AMYBOARD_WEB" or board() == "AMYBOARD_VC
     tulip.midi_callback(midi.c_fired_midi_event)
 
 if board() != "AMYBOARD" and board() != "AMYBOARD_WEB" and board() != "AMYBOARD_VCV":
-    midi.setup() # Just mirrors the setup mostly managed by AMY for Tulip-REPL systems.
+    midi.setup(native_synths=getattr(tulip, 'native_midi_defaults', False))

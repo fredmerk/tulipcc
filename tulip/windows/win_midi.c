@@ -10,6 +10,7 @@ enum { SESSION_READY = 1, INPUT_ACTIVE = 2, OUTPUT_ACTIVE = 4 };
 typedef struct {
     SRWLOCK lock;
     unsigned head, count;
+    bool input_lost;
     win_midi_message items[QUEUE_SIZE];
 } midi_queue;
 
@@ -60,28 +61,37 @@ static bool push(midi_queue *queue, const win_midi_message *message) {
         queue->items[(queue->head + queue->count) % QUEUE_SIZE] = *message;
         ++queue->count;
     } else if (receiving && active) {
+        queue->input_lost = true;
         InterlockedIncrement(&input_dropped);
     }
     ReleaseSRWLockExclusive(&queue->lock);
     return accepted;
 }
 
-static bool pop(midi_queue *queue, win_midi_message *message) {
-    if (!TryAcquireSRWLockExclusive(&queue->lock)) return false;
+static win_midi_input pop(midi_queue *queue, win_midi_message *message) {
+    if (!TryAcquireSRWLockExclusive(&queue->lock)) return WIN_MIDI_EMPTY;
     LONG direction = queue == &rx ? INPUT_ACTIVE : OUTPUT_ACTIVE;
-    bool available = (read_counter(&running) & direction) && queue->count != 0;
-    if (available) {
-        *message = queue->items[queue->head];
-        queue->head = (queue->head + 1) % QUEUE_SIZE;
-        --queue->count;
+    win_midi_input result = WIN_MIDI_EMPTY;
+    if (read_counter(&running) & direction) {
+        if (queue->input_lost) {
+            queue->head = queue->count = 0;
+            queue->input_lost = false;
+            result = WIN_MIDI_INPUT_LOST;
+        } else if (queue->count != 0) {
+            *message = queue->items[queue->head];
+            queue->head = (queue->head + 1) % QUEUE_SIZE;
+            --queue->count;
+            result = WIN_MIDI_MESSAGE;
+        }
     }
     ReleaseSRWLockExclusive(&queue->lock);
-    return available;
+    return result;
 }
 
 static void clear(midi_queue *queue) {
     AcquireSRWLockExclusive(&queue->lock);
     queue->head = queue->count = 0;
+    queue->input_lost = false;
     ReleaseSRWLockExclusive(&queue->lock);
 }
 
@@ -144,7 +154,7 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             if (valid(message.bytes, message.length)) push(&rx, &message);
         }
         win_midi_message message;
-        for (unsigned i = 0; i < BATCH_SIZE && output && pop(&tx, &message); ++i) {
+        for (unsigned i = 0; i < BATCH_SIZE && output && pop(&tx, &message) == WIN_MIDI_MESSAGE; ++i) {
             DWORD packed = message.bytes[0] | ((DWORD)message.bytes[1] << 8) | ((DWORD)message.bytes[2] << 16);
             if (midiOutShortMsg(output, packed)) InterlockedIncrement(&errors);
             else InterlockedIncrement(&output_sent);
@@ -220,8 +230,8 @@ bool win_midi_send(const uint8_t *bytes, size_t length) {
     return false;
 }
 
-bool win_midi_receive(win_midi_message *message) {
-    return message && pop(&rx, message);
+win_midi_input win_midi_receive(win_midi_message *message) {
+    return message ? pop(&rx, message) : WIN_MIDI_EMPTY;
 }
 
 win_midi_stats win_midi_get_stats(void) {

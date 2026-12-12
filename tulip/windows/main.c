@@ -65,6 +65,7 @@ static int capture_device_id = -1;
 static int playback_device_id = -1;
 static int midi_input_id = -1;
 static int midi_output_id = -1;
+static enum { RUN_VM, RUN_NATIVE_MIDI, RUN_NATIVE_TEST } run_mode;
 static volatile LONG vm_exiting = 0;
 static volatile LONG vm_ready = 0;
 static volatile LONG rendering_stopped = 0;
@@ -88,12 +89,43 @@ extern void destroy_window(void);
 extern int8_t unix_display_flag;
 extern SDL_Window *window; // global in unix_display.c; NULL when headless
 
+static void play_test_notes(void) {
+    enum { NOTE_ON = 0x90, NOTE_OFF = 0x80, MIDDLE_C = 60, VELOCITY = 90,
+           STARTUP_SETTLE_MS = 900, HELD_MS = 1100, RELEASE_MS = 850 };
+    uint8_t on[] = {NOTE_ON, MIDDLE_C, VELOCITY};
+    uint8_t off[] = {NOTE_OFF, MIDDLE_C, 0};
+    if (WaitForSingleObject(audio_stop_event, STARTUP_SETTLE_MS) != WAIT_TIMEOUT) return;
+    tulip_win_midi_route(on, sizeof(on));
+    puts("Native MIDI Note On");
+    fflush(stdout);
+    if (WaitForSingleObject(audio_stop_event, HELD_MS) != WAIT_TIMEOUT) return;
+    tulip_win_midi_route(off, sizeof(off));
+    puts("Native MIDI Note Off");
+    fflush(stdout);
+    if (WaitForSingleObject(audio_stop_event, RELEASE_MS) != WAIT_TIMEOUT) return;
+    tulip_win_midi_route(on, sizeof(on));
+    if (WaitForSingleObject(audio_stop_event, HELD_MS) != WAIT_TIMEOUT) return;
+    tulip_win_midi_release_notes();
+    puts("Native MIDI release recovery");
+    fflush(stdout);
+    WaitForSingleObject(audio_stop_event, RELEASE_MS);
+}
+
 static void *run_native_audio(void *unused) {
+    enum { MIDI_POLL_MS = 2 };
     (void)unused;
     // WASAPI opens in a separate COM apartment from the SDL window.
     run_amy(capture_device_id, playback_device_id);
     InterlockedExchange(&audio_ready, 1);
-    WaitForSingleObject(audio_stop_event, INFINITE);
+    if (run_mode == RUN_NATIVE_TEST) {
+        play_test_notes();
+        InterlockedExchange(&shutdown_requested, 1);
+    } else {
+        DWORD wait_ms = midi_input_id >= 0 ? MIDI_POLL_MS : INFINITE;
+        while (WaitForSingleObject(audio_stop_event, wait_ms) == WAIT_TIMEOUT) {
+            tulip_win_midi_poll();
+        }
+    }
     amy_stop();
     return NULL;
 }
@@ -387,6 +419,20 @@ static void win_console_setup(int argc, char **argv) {
     tulip_win_console_attach(want_console ? 1 : 0);
 }
 
+static BOOL WINAPI stop_native_on_console_event(DWORD event) {
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return FALSE;
+    InterlockedExchange(&shutdown_requested, 1);
+    return TRUE;
+}
+
+static void draw_frame(void) {
+    int ticks = unix_display_draw();
+    int sleep_ms_for_frame = (int)((1000.0 / TARGET_DESKTOP_FPS) - ticks);
+    if (sleep_ms_for_frame > 0) {
+        usleep(1000 * sleep_ms_for_frame);
+    }
+}
+
 int main(int argc, char **argv) {
     win_console_setup(argc, argv);
 
@@ -400,6 +446,10 @@ int main(int argc, char **argv) {
         if (strcmp(argv[a], "-c") == 0 && a + 1 < argc) {
             win_exec_cmd = argv[a + 1];
             a++;
+        } else if (strcmp(argv[a], "--native-midi") == 0) {
+            run_mode = RUN_NATIVE_MIDI;
+        } else if (strcmp(argv[a], "--native-midi-test") == 0) {
+            run_mode = RUN_NATIVE_TEST;
         } else if (strcmp(argv[a], "-l") == 0) {
             amy_print_devices();
             return 0;
@@ -421,9 +471,19 @@ int main(int argc, char **argv) {
             if (end == argv[a] || *end || errno || value < 0 || value > INT_MAX) return 2;
             *id = value;
         } else if (strcmp(argv[a], "-h") == 0) {
-            fprintf(stderr, "usage: tulip [-c \"code\"] [-d playback_id] [-C capture_id] [-l] [--midi-list] [--midi-in id] [--midi-out id]\n");
+            fprintf(stderr, "usage: tulip [-c \"code\" | --native-midi | --native-midi-test] "
+                    "[-d playback_id] [-C capture_id] [-l] [--midi-list] [--midi-in id] [--midi-out id]\n");
             return 0;
         }
+    }
+    if ((run_mode != RUN_VM && win_exec_cmd != NULL) ||
+            (run_mode == RUN_NATIVE_TEST && midi_input_id >= 0)) {
+        fprintf(stderr, "Incompatible native MIDI options\n");
+        return 2;
+    }
+    if (run_mode != RUN_VM && !SetConsoleCtrlHandler(stop_native_on_console_event, TRUE)) {
+        fprintf(stderr, "Unable to register native console shutdown\n");
+        return 1;
     }
 
     // Tulip owns main(), so tell SDL not to expect its own entry point.
@@ -431,7 +491,8 @@ int main(int argc, char **argv) {
 
     if (!display_init()) {
         fprintf(stderr, "Unable to allocate native display buffers\n");
-        return 1;
+        win_exit_code = 1;
+        goto display_exit;
     }
     unix_display_init(); // over a headless session this leaves `window` == NULL
 
@@ -452,8 +513,16 @@ int main(int argc, char **argv) {
     while (!InterlockedCompareExchange(&audio_ready, 0, 0)) Sleep(1);
 
     pthread_t mp_thread_id;
-    bool vm_started = pthread_create(&mp_thread_id, NULL, run_vm, NULL) == 0;
-    if (!vm_started) {
+    bool vm_started = run_mode == RUN_VM && pthread_create(&mp_thread_id, NULL, run_vm, NULL) == 0;
+    if (run_mode != RUN_VM) {
+        // Pump SDL on the main thread. The callback gate stays closed.
+        puts("Native MIDI ready (VM disabled)");
+        fflush(stdout);
+        while (!tulip_win_shutdown_requested() && unix_display_flag != -1) {
+            if (window) draw_frame();
+            else Sleep(10);
+        }
+    } else if (!vm_started) {
         fprintf(stderr, "Unable to create VM thread\n");
         win_exit_code = 1;
     }
@@ -465,11 +534,7 @@ int main(int argc, char **argv) {
 
             while (window != NULL && unix_display_flag != -1
                    && !InterlockedCompareExchange(&vm_exiting, 0, 0)) {
-                int ticks = unix_display_draw();
-                int sleep_ms_for_frame = (int)((1000.0 / TARGET_DESKTOP_FPS) - ticks);
-                if (sleep_ms_for_frame > 0) {
-                    usleep(1000 * sleep_ms_for_frame);
-                }
+                draw_frame();
             }
             if (!InterlockedCompareExchange(&vm_exiting, 0, 0)) {
                 InterlockedExchange(&shutdown_requested, 1);
@@ -500,6 +565,7 @@ int main(int argc, char **argv) {
 display_exit:
     destroy_window();
     display_teardown();
+    if (run_mode != RUN_VM) SetConsoleCtrlHandler(stop_native_on_console_event, FALSE);
     return win_exit_code;
 }
 

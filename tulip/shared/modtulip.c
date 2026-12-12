@@ -26,6 +26,44 @@
 #endif
 #include "genhdr/mpversion.h"
 
+#ifdef TULIP_WINDOWS_PORT
+#include "win_midi.h"
+
+// Keep argument conversion and Python allocation outside the control lock.
+static void win_amy_send(char *message, bool sysex) {
+    tulip_win_amy_control_lock();
+    if (sysex) amy_send_wire_from_sysex(message);
+    else amy_add_message(message);
+    tulip_win_amy_control_unlock();
+}
+
+static void win_amy_process_byte(uint8_t byte, uint8_t source) {
+    tulip_win_amy_control_lock();
+    amy_process_single_midi_byte(byte, source);
+    tulip_win_amy_control_unlock();
+}
+
+static void *win_amy_yield_synth(uint8_t synth, char *text, size_t len, bool fx, void *state) {
+    tulip_win_amy_control_lock();
+    void *next = yield_synth_commands(synth, text, len, fx, state);
+    tulip_win_amy_control_unlock();
+    return next;
+}
+
+static char *win_amy_dump_state(int *len) {
+    tulip_win_amy_control_lock();
+    char *state = amy_dump_state_to_string(len);
+    tulip_win_amy_control_unlock();
+    return state;
+}
+
+#define amy_add_message(message) win_amy_send(message, false)
+#define amy_send_wire_from_sysex(message) win_amy_send(message, true)
+#define amy_process_single_midi_byte win_amy_process_byte
+#define yield_synth_commands win_amy_yield_synth
+#define amy_dump_state_to_string win_amy_dump_state
+#endif
+
 #if defined(TULIP_WINDOWS_PORT) || (defined(ESP_PLATFORM) && defined(TULIP))
 atomic_uint tulip_vm_callbacks_enabled;
 #endif
@@ -43,6 +81,11 @@ atomic_uint tulip_vm_callbacks_enabled;
 // compiled out; the JS passthrough (amy/src/amy_c_api.generated.js) installs
 // the same names at runtime. Regenerate in amy/ with `make c-api`.
 #include "amy_c_api_mp.inc"
+#endif
+#ifdef TULIP_WINDOWS_PORT
+#undef amy_process_single_midi_byte
+#undef yield_synth_commands
+#undef amy_dump_state_to_string
 #endif
 
 STATIC mp_obj_t tulip_ticks_ms(size_t n_args, const mp_obj_t *args) {
@@ -271,22 +314,10 @@ STATIC mp_obj_t tulip_seq_ticks(size_t n_args, const mp_obj_t *args) {
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_seq_ticks_obj, 0, 0, tulip_seq_ticks);
 
-extern uint8_t last_midi[MIDI_QUEUE_DEPTH][MAX_MIDI_BYTES_PER_MESSAGE];
-extern uint8_t last_midi_len[MIDI_QUEUE_DEPTH];
-
-extern int16_t midi_queue_head;
-extern int16_t midi_queue_tail ;
-
 STATIC mp_obj_t tulip_midi_in(size_t n_args, const mp_obj_t *args) {
-
-    if(midi_queue_head != midi_queue_tail) {
-        int16_t prev_head = midi_queue_head;
-        // Step on the head, hope no-one notices before we pop it.
-        midi_queue_head = (midi_queue_head + 1) % MIDI_QUEUE_DEPTH;
-        return mp_obj_new_bytes(last_midi[prev_head],
-                                last_midi_len[prev_head]);
-    } 
-    return mp_const_none;
+    uint8_t bytes[MAX_MIDI_BYTES_PER_MESSAGE];
+    uint8_t len = tulip_midi_read_short(bytes);
+    return len ? mp_obj_new_bytes(bytes, len) : mp_const_none;
 }
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_midi_in_obj, 0, 0, tulip_midi_in);
@@ -1806,6 +1837,9 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_seq_remove_callback), MP_ROM_PTR(&tulip_seq_remove_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_seq_remove_callbacks), MP_ROM_PTR(&tulip_seq_remove_callbacks_obj) },
     { MP_ROM_QSTR(MP_QSTR_midi_callback), MP_ROM_PTR(&tulip_midi_callback_obj) },
+#ifdef TULIP_NATIVE_MIDI_DEFAULTS
+    { MP_ROM_QSTR(MP_QSTR_native_midi_defaults), MP_ROM_TRUE },
+#endif
     { MP_ROM_QSTR(MP_QSTR_amy_overload_callback), MP_ROM_PTR(&tulip_amy_overload_callback_obj) },
     // amy.message() in C (amy_connector.c). Pure wire-string building, no AMY
     // link needed, so it exists on every target including web.

@@ -27,6 +27,31 @@ for option, variable in (("--midi-in", "M0_MIDI_IN"), ("--midi-out", "M0_MIDI_OU
 
 
 class WindowsSmoke(unittest.TestCase):
+    def test_native_midi_without_vm(self):
+        result = subprocess.run(
+            [str(EXE), *DEVICE_ARGS, "--native-midi-test"],
+            cwd=OUTPUT, env=ENV, capture_output=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for marker in (b"Native MIDI ready (VM disabled)", b"Native MIDI Note On",
+                       b"Native MIDI Note Off", b"Native MIDI release recovery"):
+            self.assertIn(marker, result.stdout)
+
+    def test_native_defaults_and_python_midi_observer(self):
+        self.run_code("""
+import midi, time, tulip
+assert tulip.native_midi_defaults
+assert midi.config.channel_info(1) == (0, 6)
+assert midi.config.channel_info(10) == (384, 1)
+messages = []
+midi.add_callback(lambda data: messages.append(tuple(data)))
+tulip.midi_local(bytes((0x90, 60, 64)))
+time.sleep_ms(120)
+tulip.midi_local(bytes((0x80, 60, 0)))
+time.sleep_ms(120)
+assert messages == [(0x90, 60, 64), (0x80, 60, 0)], messages
+""")
+
     @classmethod
     def setUpClass(cls):
         data = HOME / "Documents/tulipcc"

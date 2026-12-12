@@ -10,6 +10,7 @@ Native Windows build, simulator, audio/MIDI/UI smoke tests and revision identifi
 
 - Completed steps recorded: [M1-001 runtime C compilation removal](docs/M1_001_RESULTS.md), [M1-002 application trimming](docs/M1_002_RESULTS.md), [M1-003 ULab removal](docs/M1_003_RESULTS.md).
 - [M1-004A dependency audit](docs/audit/M1_004A_ARCHITECTURE.md) records the Windows and ESP32-S3 lifecycle and dependency evidence.
+- [M1-005 native audio and MIDI results](docs/M1_005_RESULTS.md) records native instrument startup, MIDI delivery, and playback validation.
 - Replace Python boot, launcher and bindings progressively with native C; remove embedded MicroPython when replacements work. Host Python tools may remain.
 - Retain only necessary components. Keep Windows audio, MIDI, UI and ESP32 build working at each merge.
 

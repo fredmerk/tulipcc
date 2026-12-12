@@ -16,6 +16,10 @@ typedef struct {
     uint32_t input_dropped, output_dropped, output_sent, driver_errors;
 } win_midi_stats;
 
+typedef enum {
+    WIN_MIDI_EMPTY, WIN_MIDI_MESSAGE, WIN_MIDI_INPUT_LOST
+} win_midi_input;
+
 enum { WIN_MIDI_DEVICE_NAME_BYTES = 128 };
 unsigned win_midi_device_count(bool input);
 bool win_midi_device_name(bool input, unsigned index, char name[WIN_MIDI_DEVICE_NAME_BYTES]);
@@ -30,8 +34,20 @@ bool win_midi_device_name(bool input, unsigned index, char name[WIN_MIDI_DEVICE_
 void win_midi_list(void);
 bool win_midi_start(int input, int output);
 bool win_midi_send(const uint8_t *bytes, size_t length);
-bool win_midi_receive(win_midi_message *message);
+/* Loss discards the backlog under the queue lock. The consumer must release
+ * held notes before accepting further input from this session. */
+win_midi_input win_midi_receive(win_midi_message *message);
 void win_midi_stop(void);
 win_midi_stats win_midi_get_stats(void);
+
+/* Called by the native audio control thread, never the WASAPI render callback. */
+void tulip_win_midi_poll(void);
+void tulip_win_midi_route(uint8_t *bytes, uint8_t length);
+void tulip_win_midi_release_notes(void);
+
+/* Serialize AMY's mutable instrument and MIDI-mapping control state across
+ * native input and the VM bindings. The audio render callback never takes it. */
+void tulip_win_amy_control_lock(void);
+void tulip_win_amy_control_unlock(void);
 
 #endif
