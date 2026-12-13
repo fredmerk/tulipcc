@@ -2,7 +2,7 @@
 #ifndef AMYCONNECTOR_H
 #define AMYCONNECTOR_H
 
-#include "py/obj.h"
+#include <stdint.h>
 
 
 #define MAX_MIDI_BYTES_TO_PARSE 1024
@@ -17,11 +17,9 @@ enum { TULIP_JUNO_VOICES = 6 };
 void tulip_start_juno(uint8_t channel);
 #endif
 
+#ifndef MODULA_NATIVE_LVGL
 uint8_t tulip_midi_read_short(uint8_t bytes[MAX_MIDI_BYTES_PER_MESSAGE]);
-// amy.message() in C -- builds a wire string from kwargs, or returns None
-// to send the caller back to the Python original. Defined in amy_connector.c,
-// exported as tulip.amy_message by modtulip.c.
-MP_DECLARE_CONST_FUN_OBJ_KW(tulip_amy_message_obj);
+#endif
 #ifdef __EMSCRIPTEN__
 void midi_out(uint8_t * bytes, uint16_t len) ;
 

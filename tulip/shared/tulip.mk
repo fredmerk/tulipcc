@@ -49,7 +49,7 @@ EXTMOD_SRC_C += $(addprefix $(TULIP_EXTMOD_DIR)/, \
 	keyscan.c \
 	amy_connector.c \
 	lodepng.c \
-	tsequencer.c \
+	$(if $(filter 1,$(MODULA_NATIVE_LVGL)),,tsequencer.c) \
 	lvgl_u8g2.c \
 	)
 

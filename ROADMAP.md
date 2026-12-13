@@ -17,7 +17,8 @@ Native Windows build, simulator, audio/MIDI/UI smoke tests and revision identifi
 - [M1-008B single native instrument](docs/M1_008B_RESULTS.md) registers the existing Juno-6 and runs its lifecycle during Windows native startup and shutdown.
 - [M1-008C module architecture review and final validation](docs/M1_008C_RESULTS.md) covers M1-008D, including the Windows and ESP32-S3 regression matrix. The static registry can describe multiple instruments. The initial runtime uses one registered instrument and one active instance, with instrument selection and concurrent instances deferred.
 - [M1-009A residual MicroPython dependencies](docs/M1_009A_RESULTS.md) records the native Windows runtime, linker and build dependencies.
-- Isolate native Windows AMY and MIDI from the Python observer and formatter code. Then isolate the native entry point, console and display from Python HAL and UI glue.
+- [M1-009B native AMY and MIDI isolation](docs/M1_009B_RESULTS.md) separates the native connector and Juno from Python observers and formatting.
+- Isolate the native Windows entry point, console and display from Python HAL and UI glue. Verify storage, native LVGL and console shutdown behavior.
 - Build native Windows from C inputs without MicroPython objects, headers, QSTR or `mpy-cross`. Verify fresh Debug and Release builds and run the existing native smoke tests.
 - Replace Python boot, launcher and bindings progressively with native C; remove embedded MicroPython when replacements work. Host Python tools may remain.
 - Retain only necessary components. Keep Windows audio, MIDI, UI and ESP32 build working at each merge.

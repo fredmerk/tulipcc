@@ -6,12 +6,16 @@
 // like alles / wifi stuff?
 
 
+#ifdef MODULA_NATIVE_LVGL
+#include "amy.h"
+#else
 #include "polyfills.h"
 #include "py/mphal.h"
 #include "py/runtime.h"
 #include "py/builtin.h"
-#include "amy_connector.h"
 #include "vm_callbacks.h"
+#endif
+#include "amy_connector.h"
 #ifdef TULIP_WINDOWS_PORT
 #include "win_midi.h"
 #endif
@@ -31,6 +35,7 @@
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #endif
+#ifndef MODULA_NATIVE_LVGL
 uint8_t * external_map;
 
 // Tulip's copy of the last received sysex, read by tulip.sysex_in(). Kept
@@ -99,6 +104,7 @@ void tulip_amy_overload_hook(float load) {
     if (MP_STATE_PORT(amy_overload_callback) != NULL)
         mp_sched_schedule(MP_STATE_PORT(amy_overload_callback), MP_OBJ_NEW_SMALL_INT((mp_int_t)(load * 100.0f)));
 }
+#endif
 
 
 #ifdef ESP_PLATFORM
@@ -227,9 +233,7 @@ uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
 extern void midi_msg_handler(uint8_t * bytes, uint16_t len, uint8_t is_sysex, uint32_t time);
 #endif
 
-// I am called when AMY receives MIDI in, whether it has been processed (played in a instrument) or not
-// In tulip i just fill up the last_midi queue so that MIDI input is accessible to Python
-// I also process sysex if given, and dispatch CC mappings via midi_msg_handler
+// AMY calls this after its own MIDI dispatch. Also notify observers on VM builds.
 void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
     if (!is_sysex && (len == 0 || len > MAX_MIDI_BYTES_PER_MESSAGE)) return;
     // Process ic (MIDI CC mapping) commands before queuing to Python
@@ -241,6 +245,7 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
     #endif
         midi_msg_handler(data, len, is_sysex, AMY_UNSET_VALUE((uint32_t)0));
     #endif
+#ifndef MODULA_NATIVE_LVGL
     if (!tulip_vm_callbacks_ready()) return;
     if(is_sysex) {
         // Copy into Tulip's own buffer for tulip.sysex_in(). On hardware, `data`
@@ -283,8 +288,10 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
         }
         #endif
     }
+#endif
 }
 
+#ifndef MODULA_NATIVE_LVGL
 void midi_local(uint8_t * bytes, uint16_t len) {
 #ifndef AMY_IS_EXTERNAL
     #ifdef TULIP_WINDOWS_PORT
@@ -324,6 +331,7 @@ void tulip_send_midi_out(uint8_t* buf, uint16_t len) {
     amy_external_midi_output(buf, len);
 #endif
 }
+#endif
 
 #ifndef AMY_IS_EXTERNAL
 
@@ -735,6 +743,7 @@ void run_amy(void) {
 #endif
 
 
+#ifndef MODULA_NATIVE_LVGL
 /* ---------------------------------------------------------------- message
  * tulip.amy_message(**kwargs) -> the wire string, or None.
  *
@@ -1091,3 +1100,4 @@ mp_obj_t tulip_amy_message(size_t n_args, const mp_obj_t *pos, mp_map_t *kwargs)
     return mp_obj_new_str(buf, len);
 }
 MP_DEFINE_CONST_FUN_OBJ_KW(tulip_amy_message_obj, 0, tulip_amy_message);
+#endif

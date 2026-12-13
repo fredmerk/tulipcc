@@ -49,7 +49,9 @@
 #include "input.h"
 #include "display.h"
 #include "amy.h"
+#ifndef MODULA_NATIVE_LVGL
 #include "tsequencer.h"
+#endif
 #include "vm_callbacks.h"
 #include "win_midi.h"
 #include "shared/runtime/pyexec.h"

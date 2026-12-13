@@ -16,7 +16,9 @@
 #include "amy_midi.h"
 #endif
 #include "amy_connector.h"
+#ifndef MODULA_NATIVE_LVGL
 #include "tsequencer.h"
+#endif
 #include "vm_callbacks.h"
 #if !defined(AMYBOARD) && !defined(AMYBOARD_WEB) && !defined(AMYBOARD_VCV)
 #include "ui.h"
@@ -151,6 +153,8 @@ extern mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args);
 extern const mp_obj_fun_builtin_var_t tulip_win_http_fetch_obj;
 #endif
 
+#ifndef MODULA_NATIVE_LVGL
+MP_DECLARE_CONST_FUN_OBJ_KW(tulip_amy_message_obj);
 MP_REGISTER_ROOT_POINTER(mp_obj_t midi_callback);
 
 STATIC mp_obj_t tulip_midi_callback(size_t n_args, const mp_obj_t *args) {
@@ -168,6 +172,7 @@ STATIC mp_obj_t tulip_amy_overload_callback(size_t n_args, const mp_obj_t *args)
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_amy_overload_callback_obj, 1, 1, tulip_amy_overload_callback);
+#endif
 
 // tulip.external_midi_sync() is defined in tulip.py: it sends the AMY wire
 // command (external_midi_sync / zC) so it also works on the web builds, where
@@ -241,6 +246,7 @@ STATIC mp_obj_t tulip_set_cv_synth(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_set_cv_synth_obj, 2, 2, tulip_set_cv_synth);
 #endif
 
+#ifndef MODULA_NATIVE_LVGL
 STATIC mp_obj_t tulip_defer(size_t n_args, const mp_obj_t *args) {
     int8_t index = -1;
     for(uint8_t slot=0;slot<DEFER_SLOTS;slot++) {
@@ -381,6 +387,7 @@ STATIC mp_obj_t tulip_midi_local(size_t n_args, const mp_obj_t *args) {
 }
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_midi_local_obj, 1, 1, tulip_midi_local);
+#endif
 
 
 #ifndef __EMSCRIPTEN__
@@ -1832,18 +1839,20 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR__tulip) },
     { MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&tulip_ticks_ms_obj) },
     { MP_ROM_QSTR(MP_QSTR_stderr_write), MP_ROM_PTR(&tulip_stderr_write_obj) },
+#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_defer), MP_ROM_PTR(&tulip_defer_obj) },
     { MP_ROM_QSTR(MP_QSTR_seq_add_callback), MP_ROM_PTR(&tulip_seq_add_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_seq_remove_callback), MP_ROM_PTR(&tulip_seq_remove_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_seq_remove_callbacks), MP_ROM_PTR(&tulip_seq_remove_callbacks_obj) },
     { MP_ROM_QSTR(MP_QSTR_midi_callback), MP_ROM_PTR(&tulip_midi_callback_obj) },
+#endif
 #ifdef TULIP_NATIVE_MIDI_DEFAULTS
     { MP_ROM_QSTR(MP_QSTR_native_midi_defaults), MP_ROM_TRUE },
 #endif
+#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_amy_overload_callback), MP_ROM_PTR(&tulip_amy_overload_callback_obj) },
-    // amy.message() in C (amy_connector.c). Pure wire-string building, no AMY
-    // link needed, so it exists on every target including web.
     { MP_ROM_QSTR(MP_QSTR_amy_message), MP_ROM_PTR(&tulip_amy_message_obj) },
+#endif
 #ifndef __EMSCRIPTEN__
     // Generated table-driven AMY C API entries (amy_send, amy_ticks_ms,
     // amy_get_synth_commands, amy_dump_state, ...). Regenerate in amy/ with
@@ -1853,11 +1862,13 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_amy_pcm_buffer), MP_ROM_PTR(&tulip_amy_pcm_buffer_obj) },
     { MP_ROM_QSTR(MP_QSTR_sequencer_start), MP_ROM_PTR(&tulip_sequencer_start_obj) },
 #endif
+#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_sysex_in), MP_ROM_PTR(&tulip_sysex_in_obj) },
     { MP_ROM_QSTR(MP_QSTR_seq_ticks), MP_ROM_PTR(&tulip_seq_ticks_obj) },
     { MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&tulip_midi_in_obj) },
     { MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&tulip_midi_out_obj) },
     { MP_ROM_QSTR(MP_QSTR_midi_local), MP_ROM_PTR(&tulip_midi_local_obj) },
+#endif
     { MP_ROM_QSTR(MP_QSTR_cpu), MP_ROM_PTR(&tulip_cpu_obj) },
     { MP_ROM_QSTR(MP_QSTR_board), MP_ROM_PTR(&tulip_board_obj) },
     { MP_ROM_QSTR(MP_QSTR_build_strings), MP_ROM_PTR(&tulip_build_strings_obj) },
