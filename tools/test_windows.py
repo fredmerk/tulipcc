@@ -11,6 +11,7 @@ import queue
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -27,6 +28,47 @@ MIDI_ARGS = []
 for option, variable in (("--midi-in", "M0_MIDI_IN"), ("--midi-out", "M0_MIDI_OUT")):
     if variable in os.environ:
         MIDI_ARGS.extend((option, os.environ[variable]))
+
+
+class NativeStorageSmoke(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not NATIVE_EXE.is_file():
+            raise unittest.SkipTest("Build with Build-Desktop.ps1 -NativeLvgl first")
+
+    def setUp(self):
+        copy = tempfile.TemporaryDirectory(prefix="storage-\N{LATIN SMALL LETTER A WITH DIAERESIS}-", dir=OUTPUT)
+        self.addCleanup(copy.cleanup)
+        directory = Path(copy.name)
+        self.exe = directory / NATIVE_EXE.name
+        self.data = directory / "data"
+        shutil.copy2(NATIVE_EXE, self.exe)
+        shutil.copy2(NATIVE_EXE.with_name("SDL2.dll"), directory)
+
+    def run_native(self, *args):
+        return subprocess.run([str(self.exe), *args], cwd=OUTPUT,
+                              env=dict(ENV, SDL_VIDEODRIVER="invalid-tulip-test-driver"),
+                              capture_output=True, timeout=10)
+
+    def test_binary_round_trip_preserves_existing_files_and_cleans_up(self):
+        result = self.run_native("--native-storage-test")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(b"Native storage check passed", result.stdout)
+        self.assertEqual(list(self.data.iterdir()), [])
+        existing = self.data / "existing.bin"
+        existing.write_bytes(b"existing data")
+
+        result = self.run_native("--native-storage-test")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(list(self.data.iterdir()), [existing])
+        self.assertEqual(existing.read_bytes(), b"existing data")
+
+    def test_normal_startup_rejects_file_in_place_of_storage_directory(self):
+        self.data.write_bytes(b"existing data")
+        result = self.run_native()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(b"Unable to initialize native storage directory", result.stderr)
+        self.assertEqual(self.data.read_bytes(), b"existing data")
 
 
 class WindowsSmoke(unittest.TestCase):

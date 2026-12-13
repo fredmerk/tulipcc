@@ -64,7 +64,7 @@ static char *win_amy_dump_state(int *len) {
 #define amy_dump_state_to_string win_amy_dump_state
 #endif
 
-#if defined(TULIP_WINDOWS_PORT) || (defined(ESP_PLATFORM) && defined(TULIP))
+#if (defined(TULIP_WINDOWS_PORT) && !defined(MODULA_NATIVE_LVGL)) || (defined(ESP_PLATFORM) && defined(TULIP))
 atomic_uint tulip_vm_callbacks_enabled;
 #endif
 

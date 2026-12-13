@@ -53,6 +53,9 @@
 #include "vm_callbacks.h"
 #include "win_midi.h"
 #include "shared/runtime/pyexec.h"
+#ifdef MODULA_NATIVE_LVGL
+#include "native_storage.h"
+#endif
 
 // Command line options, with their defaults
 // If a `-c "<code>"` was passed, run it after _boot and then exit.
@@ -450,6 +453,9 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+#ifdef MODULA_NATIVE_LVGL
+    bool storage_test = false;
+#endif
     // Minimal arg handling (no getopt dependency).
     for (int a = 1; a < argc; a++) {
         if (strcmp(argv[a], "-c") == 0 && a + 1 < argc) {
@@ -459,6 +465,14 @@ int main(int argc, char **argv) {
             run_mode = RUN_NATIVE_MIDI;
         } else if (strcmp(argv[a], "--native-midi-test") == 0) {
             run_mode = RUN_NATIVE_TEST;
+#ifdef MODULA_NATIVE_LVGL
+        } else if (strcmp(argv[a], "--native-storage-test") == 0) {
+            if (argc != 2) {
+                fprintf(stderr, "Run --native-storage-test by itself\n");
+                return 2;
+            }
+            storage_test = true;
+#endif
         } else if (strcmp(argv[a], "-l") == 0) {
             amy_print_devices();
             return 0;
@@ -483,6 +497,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "usage: tulip ["
 #ifndef MODULA_NATIVE_LVGL
                     "-c \"code\" | "
+#else
+                    "--native-storage-test | "
 #endif
                     "--native-midi | --native-midi-test] "
                     "[-d playback_id] [-C capture_id] [-l] [--midi-list] [--midi-in id] [--midi-out id]\n");
@@ -494,6 +510,22 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Incompatible native execution options\n");
         return 2;
     }
+#ifdef MODULA_NATIVE_LVGL
+    wchar_t storage_directory[MAX_PATH];
+    if (!native_storage_init(storage_directory)) {
+        fprintf(stderr, "Unable to initialize native storage directory (Windows error %lu)\n",
+                (unsigned long)GetLastError());
+        return 1;
+    }
+    if (storage_test) {
+        if (!native_storage_test(storage_directory)) {
+            fprintf(stderr, "Native storage check failed\n");
+            return 1;
+        }
+        puts("Native storage check passed");
+        return 0;
+    }
+#endif
     if (run_mode != RUN_VM && !SetConsoleCtrlHandler(stop_native_on_console_event, TRUE)) {
         fprintf(stderr, "Unable to register native console shutdown\n");
         return 1;

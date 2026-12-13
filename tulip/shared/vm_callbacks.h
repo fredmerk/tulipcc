@@ -4,7 +4,11 @@
 
 #include <stdbool.h>
 
-#if defined(TULIP_WINDOWS_PORT) || (defined(ESP_PLATFORM) && defined(TULIP))
+#if defined(MODULA_NATIVE_LVGL)
+static inline bool tulip_vm_callbacks_ready(void) {
+    return false;
+}
+#elif defined(TULIP_WINDOWS_PORT) || (defined(ESP_PLATFORM) && defined(TULIP))
 #include <stdatomic.h>
 
 extern atomic_uint tulip_vm_callbacks_enabled;

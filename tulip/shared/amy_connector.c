@@ -638,9 +638,11 @@ void run_amy(uint8_t capture_device_id, uint8_t playback_device_id) {
     extern void tulip_win_midi_output(uint8_t *, uint16_t);
     amy_config.amy_external_midi_output_hook = tulip_win_midi_output;
     #endif
+    #ifndef MODULA_NATIVE_LVGL
     amy_config.amy_external_overload_hook = tulip_amy_overload_hook;
     extern void tulip_amy_sequencer_hook(uint32_t tick_count);
     amy_config.amy_external_sequencer_hook = tulip_amy_sequencer_hook;
+    #endif
     amy_config.features.default_synths = 0;
     amy_config.capture_device_id = capture_device_id;
     amy_config.playback_device_id = playback_device_id;
