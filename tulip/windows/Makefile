@@ -154,6 +154,7 @@ include ../shared/tulip.mk
 SRC_C += \
 	main.c \
 	../shared/desktop/unix_display.c \
+	win_console.c \
 	win_mphal.c \
 	win_midi.c \
 	win_midi_bridge.c \

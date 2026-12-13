@@ -14,12 +14,16 @@
  * It also provides the mutex-backed atomic section used by mpconfigport.h
  * (threads are OFF on the windows port, but the AMY audio + sequencer threads
  * post to the scheduler ring while the VM runs on its own winpthread).
+ *
+ * The stderr printer and NLR handler come from the Windows entry point
+ * (MIT, copyright (c) 2013-2017 the MicroPython authors).
  */
 
 #include "py/runtime.h"
 #include "py/mphal.h"
 #include "py/mpthread.h"
 #include "py/ringbuf.h"
+#include "extmod/misc.h"
 
 #include <sys/time.h>
 #include <windows.h>
@@ -30,6 +34,7 @@
 
 #include "display.h"
 #include "vm_callbacks.h"
+#include "win_console.h"
 
 // ---------------------------------------------------------------------------
 // Cross-thread-safe scheduler atomic section (mpconfigport.h hooks).
@@ -53,7 +58,6 @@ ringbuf_t stdin_ringbuf = {stdin_ringbuf_array, sizeof(stdin_ringbuf_array), 0, 
 
 // ---------------------------------------------------------------------------
 static HANDLE std_in = NULL;
-static HANDLE con_out = NULL;
 static DWORD orig_mode = 0;
 static int stdin_is_console = -1; // -1 = unknown, 0 = pipe/file, 1 = console
 
@@ -69,65 +73,15 @@ static void assure_stdin_handle(void) {
     }
 }
 
-static void assure_conout_handle(void) {
-    if (!con_out) {
-        con_out = CreateFile("CONOUT$", GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            NULL, OPEN_EXISTING, 0, 0);
-    }
-}
-
-// Attach (or create) a console and rebind CRT stdio to it. The GUI-subsystem
-// build has no console by default; main.c calls this at startup (attach to a
-// parent terminal, or AllocConsole for --console) and tulip.win_console()
-// calls it at runtime. Std handles that are already live pipes/files (ssh,
-// shell redirection) are snapshotted BEFORE attaching — AllocConsole/
-// AttachConsole overwrite the std handles — and left alone, or -c output
-// would vanish into the (invisible) console.
-static int std_handle_is_live(DWORD which) {
-    HANDLE h = GetStdHandle(which);
-    return h != NULL && h != INVALID_HANDLE_VALUE;
-}
-
-int tulip_win_console_attach(int alloc_new) {
-    int in_live = std_handle_is_live(STD_INPUT_HANDLE);
-    int out_live = std_handle_is_live(STD_OUTPUT_HANDLE);
-    int err_live = std_handle_is_live(STD_ERROR_HANDLE);
-    BOOL ok = alloc_new ? AllocConsole() : AttachConsole(ATTACH_PARENT_PROCESS);
-    if (!ok && GetConsoleWindow() == NULL) {
-        return 0;
-    }
-    if (!in_live) {
-        freopen("CONIN$", "r", stdin);
-        SetStdHandle(STD_INPUT_HANDLE, CreateFile("CONIN$", GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, 0));
+// Python-facing console allocation can replace the input handle cached by the REPL.
+int tulip_win_console_open(void) {
+    int attached = tulip_win_console_attach(1);
+    if (attached) {
         std_in = NULL;
         stdin_is_console = -1;
     }
-    if (!out_live) {
-        freopen("CONOUT$", "w", stdout);
-        setvbuf(stdout, NULL, _IONBF, 0);
-    }
-    if (!err_live) {
-        freopen("CONOUT$", "w", stderr);
-        setvbuf(stderr, NULL, _IONBF, 0);
-    }
-    con_out = NULL;
-    // Readline redraws are emitted as VT100 (see mp_hal_move_cursor_back);
-    // have the console interpret them (Win10+).
-    HANDLE hout = GetStdHandle(STD_OUTPUT_HANDLE);
-    DWORD outmode = 0;
-    if (hout && hout != INVALID_HANDLE_VALUE && GetConsoleMode(hout, &outmode)) {
-        SetConsoleMode(hout, outmode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
-    }
-    return 1;
+    return attached;
 }
-
-// Python-facing: open a debug console window at runtime.
-int tulip_win_console_open(void) {
-    return tulip_win_console_attach(1);
-}
-
 
 void mp_hal_stdio_mode_raw(void) {
     assure_stdin_handle();
@@ -345,6 +299,27 @@ void mp_hal_stdout_tx_strn_cooked(const char *str, size_t len) {
 
 void mp_hal_stdout_tx_str(const char *str) {
     mp_hal_stdout_tx_strn(str, strlen(str));
+}
+
+static void stderr_print_strn(void *env, const char *str, size_t len) {
+    (void)env;
+    ssize_t ret;
+    MP_HAL_RETRY_SYSCALL(ret, write(STDERR_FILENO, str, len), {});
+    (void)ret;
+    mp_os_dupterm_tx_strn(str, len);
+    if (len) {
+        display_tfb_str((unsigned char *)str, len, 0, tfb_fg_pal_color, tfb_bg_pal_color);
+    }
+}
+
+const mp_print_t mp_stderr_print = {NULL, stderr_print_strn};
+
+void nlr_jump_fail(void *val) {
+    #if MICROPY_USE_READLINE == 1
+    mp_hal_stdio_mode_orig();
+    #endif
+    fprintf(stderr, "FATAL: uncaught NLR %p\n", val);
+    exit(1);
 }
 
 // NB: gettimeofday's struct timeval.tv_sec is a 32-bit long on Windows

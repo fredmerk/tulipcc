@@ -32,6 +32,7 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 
+#ifndef MODULA_NATIVE_LVGL
 #include "py/compile.h"
 #include "py/runtime.h"
 #include "py/builtin.h"
@@ -45,16 +46,17 @@
 #include "extmod/vfs.h"
 #include "extmod/vfs_posix.h"
 #include "genhdr/mpversion.h"
-#include "genhdr/build_identity.h"
 #include "input.h"
+#include "shared/runtime/pyexec.h"
+#include "tsequencer.h"
+#include "vm_callbacks.h"
+#endif
+
+#include "genhdr/build_identity.h"
 #include "display.h"
 #include "amy.h"
-#ifndef MODULA_NATIVE_LVGL
-#include "tsequencer.h"
-#endif
-#include "vm_callbacks.h"
+#include "win_console.h"
 #include "win_midi.h"
-#include "shared/runtime/pyexec.h"
 #ifdef MODULA_NATIVE_LVGL
 #include "modula/module.h"
 #include "native_storage.h"
@@ -90,10 +92,6 @@ int tulip_win_shutdown_requested(void) {
     return InterlockedCompareExchange(&shutdown_requested, 0, 0) != 0;
 }
 extern void run_amy(uint8_t capture_device_id, uint8_t playback_device_id);
-
-#if MICROPY_ENABLE_GC
-long heap_size = 4 * 1024 * 1024 * (sizeof(mp_uint_t) / 4);
-#endif
 
 extern int unix_display_draw(void);
 extern void unix_display_init(void);
@@ -175,20 +173,11 @@ static void *run_native_audio(void *unused) {
     return NULL;
 }
 
-static void stderr_print_strn(void *env, const char *str, size_t len) {
-    (void)env;
-    ssize_t ret;
-    MP_HAL_RETRY_SYSCALL(ret, write(STDERR_FILENO, str, len), {});
-    (void)ret;
-    mp_os_dupterm_tx_strn(str, len);
-    if (len) {
-        display_tfb_str((unsigned char *)str, len, 0, tfb_fg_pal_color, tfb_bg_pal_color);
-    }
-}
-
-const mp_print_t mp_stderr_print = {NULL, stderr_print_strn};
-
 #ifndef MODULA_NATIVE_LVGL
+#if MICROPY_ENABLE_GC
+long heap_size = 4 * 1024 * 1024 * (sizeof(mp_uint_t) / 4);
+#endif
+
 #define FORCED_EXIT (0x100)
 static int handle_uncaught_exception(mp_obj_base_t *exc) {
     if (mp_obj_is_subclass_fast(MP_OBJ_FROM_PTR(exc->type), MP_OBJ_FROM_PTR(&mp_type_SystemExit))) {
@@ -457,7 +446,6 @@ vm_exit:
 //     mirroring keep working for scripts and CI;
 //   - `--console` flag: open a fresh console window (debug);
 //   - tulip.win_console() from Python opens one at runtime (see win_mphal.c).
-extern int tulip_win_console_attach(int alloc_new);
 static void win_console_setup(int argc, char **argv) {
     bool want_console = false;
     for (int a = 1; a < argc; a++) {
@@ -675,12 +663,4 @@ display_exit:
     display_teardown();
     if (run_mode != RUN_VM) SetConsoleCtrlHandler(stop_native_on_console_event, FALSE);
     return win_exit_code;
-}
-
-void nlr_jump_fail(void *val) {
-    #if MICROPY_USE_READLINE == 1
-    mp_hal_stdio_mode_orig();
-    #endif
-    fprintf(stderr, "FATAL: uncaught NLR %p\n", val);
-    exit(1);
 }
