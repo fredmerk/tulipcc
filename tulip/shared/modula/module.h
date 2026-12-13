@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef MODULA_MODULE_H
+#define MODULA_MODULE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+enum {
+    MODULA_MODULE_STATE_CAPACITY = 1024,
+    MODULA_MODULE_STATE_ALIGNMENT = 16,
+};
+
+typedef struct {
+    const char *identifier;
+    const char *name;
+    const char *version;
+    size_t state_size;
+    size_t state_alignment;
+    bool (*init)(unsigned char *state);
+    void (*deinit)(unsigned char *state);
+    void (*activate)(unsigned char *state);
+    void (*deactivate)(unsigned char *state);
+} modula_module_descriptor;
+
+typedef enum {
+    MODULA_MODULE_OK,
+    MODULA_MODULE_INVALID_DESCRIPTOR,
+    MODULA_MODULE_BAD_STATE,
+    MODULA_MODULE_INIT_FAILED,
+    MODULA_MODULE_CORRUPT,
+} modula_module_result;
+
+size_t modula_module_count(void);
+const modula_module_descriptor *modula_module_at(size_t index);
+bool modula_module_descriptor_valid(const modula_module_descriptor *module);
+
+/* One serialized control context owns these calls and all callbacks. */
+modula_module_result modula_module_load(size_t index);
+modula_module_result modula_module_activate(void);
+modula_module_result modula_module_deactivate(void);
+modula_module_result modula_module_unload(void);
+
+#endif

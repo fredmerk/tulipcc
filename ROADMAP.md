@@ -13,6 +13,10 @@ Native Windows build, simulator, audio/MIDI/UI smoke tests and revision identifi
 - [M1-005 native audio and MIDI results](docs/M1_005_RESULTS.md) records native instrument startup, MIDI delivery, and playback validation.
 - [M1-006 native LVGL results](docs/M1_006_RESULTS.md) records Windows widget rendering, mouse-controlled AMY volume, and shutdown during native MIDI playback. The Python simulator smoke tests and `TULIP4_R11` firmware build passed.
 - [M1-007 native storage and boot results](docs/M1_007_RESULTS.md) records native Windows data directory initialization, storage regression coverage, and the deferred ESP32-S3 mount and AMY file-hook migration.
+- [M1-008A native module foundation](docs/M1_008A_RESULTS.md) defines the static instrument registry and guarded state slot, with focused Windows Debug validation.
+- M1-008B implements the first native instrument using the static module API.
+- M1-008C integrates the instrument lifecycle into the native Windows runtime.
+- M1-008D runs and records the complete Windows and ESP32-S3 regression matrix.
 - Replace Python boot, launcher and bindings progressively with native C; remove embedded MicroPython when replacements work. Host Python tools may remain.
 - Retain only necessary components. Keep Windows audio, MIDI, UI and ESP32 build working at each merge.
 
