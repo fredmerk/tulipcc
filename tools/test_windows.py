@@ -293,10 +293,14 @@ class NativeLvglSmoke(unittest.TestCase):
                                 cwd=NATIVE_EXE.parent, env=ENV,
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for marker in (b"Native MIDI ready (VM disabled)", b"Native MIDI Note On",
-                       b"Native MIDI Note Off", b"Native MIDI release recovery",
-                       b"Native LVGL stopped"):
-            self.assertIn(marker, result.stdout)
+        self.assertIn(b"Native MIDI ready (VM disabled)", result.stdout)
+        markers = (b"Native instrument juno active (channel 1, patch 0, voices 6)",
+                   b"Native MIDI Note On", b"Native MIDI Note Off", b"Native MIDI release recovery",
+                   b"Native instrument unloaded (channel 1 voices 0)", b"Native LVGL stopped")
+        offset = 0
+        for marker in markers:
+            self.assertIn(marker, result.stdout[offset:])
+            offset = result.stdout.index(marker, offset) + len(marker)
 
     def test_mouse_controls_and_close_during_note(self):
         from ctypes.wintypes import RECT
@@ -368,6 +372,7 @@ class NativeLvglSmoke(unittest.TestCase):
             self.assertEqual(process.wait(timeout=10), 0)
             reader.join(timeout=3)
             self.assertIn(b"Native LVGL stopped", b"".join(output))
+            self.assertIn(b"Native instrument unloaded (channel 1 voices 0)", b"".join(output))
             self.assertNotIn(b"Native MIDI Note Off", b"".join(output))
         finally:
             if process.poll() is None:

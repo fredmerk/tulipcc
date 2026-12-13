@@ -54,6 +54,7 @@
 #include "win_midi.h"
 #include "shared/runtime/pyexec.h"
 #ifdef MODULA_NATIVE_LVGL
+#include "modula/module.h"
 #include "native_storage.h"
 #endif
 
@@ -79,7 +80,8 @@ static volatile LONG rendering_stopped = 0;
 static volatile LONG vm_quiesced = 0;
 static volatile LONG native_stopped = 0;
 #endif
-static volatile LONG audio_ready = 0;
+enum { AUDIO_STARTING, AUDIO_READY, AUDIO_FAILED };
+static volatile LONG audio_status = AUDIO_STARTING;
 static HANDLE audio_stop_event;
 static volatile LONG shutdown_requested = 0;
 int tulip_win_shutdown_requested(void) {
@@ -124,7 +126,23 @@ static void *run_native_audio(void *unused) {
     (void)unused;
     // WASAPI opens in a separate COM apartment from the SDL window.
     run_amy(capture_device_id, playback_device_id);
-    InterlockedExchange(&audio_ready, 1);
+#ifdef MODULA_NATIVE_LVGL
+    const size_t startup_instrument = 0;
+    modula_module_result result = modula_module_load(startup_instrument);
+    if (result == MODULA_MODULE_OK) result = modula_module_activate();
+    if (result != MODULA_MODULE_OK) {
+        fprintf(stderr, "Unable to start native instrument (module result %d)\n", result);
+        amy_stop();
+        InterlockedExchange(&audio_status, AUDIO_FAILED);
+        return NULL;
+    }
+    if (run_mode == RUN_NATIVE_TEST) {
+        printf("Native instrument %s active (channel 1, patch %d, voices %d)\n",
+               modula_module_at(startup_instrument)->identifier,
+               instrument_get_patch_number(1), instrument_get_num_voices(1, NULL));
+    }
+#endif
+    InterlockedExchange(&audio_status, AUDIO_READY);
     if (run_mode == RUN_NATIVE_TEST) {
         play_test_notes();
         InterlockedExchange(&shutdown_requested, 1);
@@ -136,6 +154,17 @@ static void *run_native_audio(void *unused) {
             tulip_win_midi_poll();
         }
     }
+#ifdef MODULA_NATIVE_LVGL
+    // The main thread has ended frame and pointer delivery before signaling stop.
+    result = modula_module_deactivate();
+    if (result == MODULA_MODULE_OK) result = modula_module_unload();
+    if (result != MODULA_MODULE_OK) {
+        fprintf(stderr, "Unable to stop native instrument (module result %d)\n", result);
+        InterlockedExchange(&audio_status, AUDIO_FAILED);
+    } else if (run_mode == RUN_NATIVE_TEST) {
+        printf("Native instrument unloaded (channel 1 voices %d)\n", instrument_get_num_voices(1, NULL));
+    }
+#endif
     amy_stop();
     return NULL;
 }
@@ -563,9 +592,11 @@ int main(int argc, char **argv) {
         win_midi_stop();
         goto display_exit;
     }
-    while (!InterlockedCompareExchange(&audio_ready, 0, 0)) Sleep(1);
+    while (InterlockedCompareExchange(&audio_status, AUDIO_STARTING, AUDIO_STARTING) == AUDIO_STARTING) Sleep(1);
 
-#ifndef MODULA_NATIVE_LVGL
+#ifdef MODULA_NATIVE_LVGL
+    if (InterlockedCompareExchange(&audio_status, AUDIO_STARTING, AUDIO_STARTING) == AUDIO_FAILED) goto audio_exit;
+#else
     pthread_t mp_thread_id;
     bool vm_started = run_mode == RUN_VM && pthread_create(&mp_thread_id, NULL, run_vm, NULL) == 0;
 #endif
@@ -604,11 +635,16 @@ int main(int argc, char **argv) {
     }
 #endif
 
+#ifdef MODULA_NATIVE_LVGL
+audio_exit:
+#endif
     SetEvent(audio_stop_event);
     pthread_join(audio_thread, NULL);
     CloseHandle(audio_stop_event);
     win_midi_stop();
-#ifndef MODULA_NATIVE_LVGL
+#ifdef MODULA_NATIVE_LVGL
+    if (InterlockedCompareExchange(&audio_status, AUDIO_STARTING, AUDIO_STARTING) == AUDIO_FAILED) win_exit_code = 1;
+#else
     InterlockedExchange(&native_stopped, 1);
     if (vm_started) {
         pthread_join(mp_thread_id, NULL);

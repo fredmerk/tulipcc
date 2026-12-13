@@ -82,7 +82,8 @@ LVGL_MPY = $(BUILD)/lvgl/lv_mpy.c
 LVGL_MPY_METADATA = $(BUILD)/lvgl/lv_mpy.json
 ifeq ($(MODULA_NATIVE_LVGL),1)
 CFLAGS += -DMODULA_NATIVE_LVGL
-SRC_C += native_lvgl.c native_storage.c ../shared/modula/module.c ../shared/modula/module_registry.c
+SRC_C += native_lvgl.c native_storage.c juno_module.c
+SRC_C += ../shared/modula/module.c ../shared/modula/module_registry.c
 else
 QSTR_GLOBAL_DEPENDENCIES += $(LVGL_MPY)
 SRC_C += $(LVGL_MPY)

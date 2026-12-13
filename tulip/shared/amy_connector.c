@@ -525,9 +525,18 @@ static void mount_gamma9001_drums(void) {
 #endif  // hooks: AMYBOARD || TULIP || AMYBOARD_VCV
 
 #ifdef TULIP_NATIVE_MIDI_DEFAULTS
+void tulip_start_juno(uint8_t channel) {
+    enum { JUNO_VOICES = 6, JUNO_PRESET = 0 };
+    amy_event event = amy_default_event();
+    event.synth = channel;
+    event.num_voices = JUNO_VOICES;
+    event.patch_number = JUNO_PRESET;
+    amy_add_event(&event);
+}
+
 static void start_midi_instruments(void) {
     // Match the defaults exposed by midi.py. Channel 0 is the UI sine synth.
-    enum { UI_SYNTH = 0, JUNO_CHANNEL = 1, JUNO_VOICES = 6, JUNO_PRESET = 0, TR808_KIT = 384 };
+    enum { UI_SYNTH = 0, TR808_KIT = 384 };
     amy_event event = amy_default_event();
     event.synth = UI_SYNTH;
     event.num_voices = 1;
@@ -542,11 +551,9 @@ static void start_midi_instruments(void) {
     event.synth_flags = SYNTH_FLAGS_NOTES_VIA_MIDI | SYNTH_FLAGS_IGNORE_NOTE_OFFS;
     amy_add_event(&event);
 
-    event = amy_default_event();
-    event.synth = JUNO_CHANNEL;
-    event.num_voices = JUNO_VOICES;
-    event.patch_number = JUNO_PRESET;
-    amy_add_event(&event);
+#ifndef MODULA_NATIVE_LVGL
+    tulip_start_juno(1);
+#endif
 }
 #endif
 

@@ -13,6 +13,7 @@ extern uint8_t * sysex_buffer;
 
 #if defined(TULIP_WINDOWS_PORT) || (defined(ESP_PLATFORM) && defined(TULIP) && !defined(AMYBOARD))
 #define TULIP_NATIVE_MIDI_DEFAULTS 1
+void tulip_start_juno(uint8_t channel);
 #endif
 
 uint8_t tulip_midi_read_short(uint8_t bytes[MAX_MIDI_BYTES_PER_MESSAGE]);
