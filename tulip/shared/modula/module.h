@@ -18,7 +18,7 @@ typedef struct {
     size_t state_alignment;
     bool (*init)(unsigned char *state);
     void (*deinit)(unsigned char *state);
-    void (*activate)(unsigned char *state);
+    bool (*activate)(unsigned char *state);
     void (*deactivate)(unsigned char *state);
 } modula_module_descriptor;
 
@@ -28,6 +28,7 @@ typedef enum {
     MODULA_MODULE_BAD_STATE,
     MODULA_MODULE_INIT_FAILED,
     MODULA_MODULE_CORRUPT,
+    MODULA_MODULE_ACTIVATE_FAILED,
 } modula_module_result;
 
 size_t modula_module_count(void);

@@ -1,7 +1,8 @@
 # Static instrument module API
 
-Define an immutable `modula_module_descriptor` for each instrument and add its
-address to the registry in `tulip/shared/modula/module_registry.c`. Descriptors
+Define an immutable `modula_module_descriptor` for each instrument, add its
+source to the native Windows Makefile, and add the descriptor's address to the
+registry in `tulip/shared/modula/module_registry.c`. Descriptors
 carry a stable identifier, display name, version string, state requirements and
 four callbacks. The registry owns the table for the lifetime of the process.
 `modula_module_count()` and `modula_module_at(index)` enumerate the table in
@@ -23,6 +24,10 @@ of the call. Use `memcpy` to transfer typed values to and from this byte array.
 A failed `init` must release any resources it acquired before returning `false`.
 The framework clears the slot and returns `MODULA_MODULE_INIT_FAILED` in that
 case. An invalid lifecycle transition returns `MODULA_MODULE_BAD_STATE`.
+An `activate` callback returns `true` once its active resources are ready. On
+failure it releases any resources acquired during the attempt and returns
+`false`. The framework returns `MODULA_MODULE_ACTIVATE_FAILED` and leaves the
+slot inactive for retry or unload.
 Lifecycle calls and callbacks belong to one serialized control context.
 Callbacks must leave lifecycle calls to that owner.
 

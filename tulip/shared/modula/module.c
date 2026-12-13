@@ -82,9 +82,12 @@ modula_module_result modula_module_load(size_t index) {
 modula_module_result modula_module_activate(void) {
     modula_module_result result = require_phase(SLOT_INACTIVE);
     if (result != MODULA_MODULE_OK) return result;
-    loaded_module->activate(state_bytes);
+    bool activated = loaded_module->activate(state_bytes);
+    result = check_guards();
+    if (result != MODULA_MODULE_OK) return result;
+    if (!activated) return MODULA_MODULE_ACTIVATE_FAILED;
     phase = SLOT_ACTIVE;
-    return check_guards();
+    return MODULA_MODULE_OK;
 }
 
 modula_module_result modula_module_deactivate(void) {

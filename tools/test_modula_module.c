@@ -8,6 +8,7 @@
 enum { SMALL_SIZE = 3, LARGE_SIZE = MODULA_MODULE_STATE_CAPACITY };
 static unsigned char *slot_address;
 static bool fail_init;
+static bool fail_activate;
 static bool corrupt_on_activate;
 static char calls[32];
 static size_t call_count;
@@ -37,11 +38,13 @@ static bool init_large(unsigned char *state) {
     return true;
 }
 
-static void activate(unsigned char *state) {
+static bool activate(unsigned char *state) {
     assert(state[0] == 1);
+    record_call('a');
+    if (fail_activate) return false;
     state[0] = 2;
     if (corrupt_on_activate) state[SMALL_SIZE] ^= 1;
-    record_call('a');
+    return true;
 }
 
 static void deactivate(unsigned char *state) {
@@ -123,6 +126,10 @@ static void test_lifecycle(void) {
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     assert(modula_module_load(1) == MODULA_MODULE_BAD_STATE);
     assert(modula_module_deactivate() == MODULA_MODULE_BAD_STATE);
+    fail_activate = true;
+    assert(modula_module_activate() == MODULA_MODULE_ACTIVATE_FAILED);
+    assert(modula_module_deactivate() == MODULA_MODULE_BAD_STATE);
+    fail_activate = false;
     assert(modula_module_activate() == MODULA_MODULE_OK);
     assert(modula_module_activate() == MODULA_MODULE_BAD_STATE);
     assert(modula_module_unload() == MODULA_MODULE_BAD_STATE);
@@ -137,7 +144,7 @@ static void test_lifecycle(void) {
     assert(modula_module_unload() == MODULA_MODULE_OK);
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     assert(modula_module_unload() == MODULA_MODULE_OK);
-    assert(strcmp(calls, "iiapapdIapdid") == 0);
+    assert(strcmp(calls, "iiaapapdIapdid") == 0);
 }
 
 static void test_corruption(bool before_callback) {

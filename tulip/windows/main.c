@@ -130,6 +130,10 @@ static void *run_native_audio(void *unused) {
     const size_t startup_instrument = 0;
     modula_module_result result = modula_module_load(startup_instrument);
     if (result == MODULA_MODULE_OK) result = modula_module_activate();
+    if (result == MODULA_MODULE_ACTIVATE_FAILED) {
+        modula_module_result cleanup = modula_module_unload();
+        if (cleanup != MODULA_MODULE_OK) result = cleanup;
+    }
     if (result != MODULA_MODULE_OK) {
         fprintf(stderr, "Unable to start native instrument (module result %d)\n", result);
         amy_stop();

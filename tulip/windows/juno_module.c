@@ -6,23 +6,46 @@
 enum { JUNO_CHANNEL = 1 };
 
 static bool juno_init(unsigned char *state) {
-    if (instrument_number_exists(JUNO_CHANNEL, NULL)) return false;
     *state = JUNO_CHANNEL;
     return true;
 }
 
-static void juno_activate(unsigned char *state) {
+static bool juno_has_voices(uint8_t channel) {
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+    if (instrument_get_num_voices(channel, voices) != TULIP_JUNO_VOICES) return false;
+
+    // AMY can register a voice even when no oscillator block was available for it.
+    for (size_t voice = 0; voice < TULIP_JUNO_VOICES; ++voice) {
+        size_t osc = 0;
+        while (osc < AMY_OSCS && osc_to_voice[osc] != voices[voice]) ++osc;
+        if (osc == AMY_OSCS) return false;
+    }
+    return true;
+}
+
+static void juno_release(uint8_t channel) {
+    amy_event event = amy_default_event();
+    event.synth = channel;
+    event.num_voices = 0;
+    amy_add_event(&event);
+}
+
+static bool juno_activate(unsigned char *state) {
+    uint8_t channel = *state;
     amy_grab_render_lock();
-    tulip_start_juno(*state);
+    bool activated = false;
+    if (!instrument_number_exists(channel, NULL)) {
+        tulip_start_juno(channel);
+        activated = juno_has_voices(channel);
+        if (!activated) juno_release(channel);
+    }
     amy_release_render_lock();
+    return activated;
 }
 
 static void juno_deactivate(unsigned char *state) {
-    amy_event event = amy_default_event();
-    event.synth = *state;
-    event.num_voices = 0;
     amy_grab_render_lock();
-    amy_add_event(&event);
+    juno_release(*state);
     amy_release_render_lock();
 }
 

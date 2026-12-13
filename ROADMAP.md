@@ -15,8 +15,7 @@ Native Windows build, simulator, audio/MIDI/UI smoke tests and revision identifi
 - [M1-007 native storage and boot results](docs/M1_007_RESULTS.md) records native Windows data directory initialization, storage regression coverage, and the deferred ESP32-S3 mount and AMY file-hook migration.
 - [M1-008A native module foundation](docs/M1_008A_RESULTS.md) defines the static instrument registry and guarded state slot, with focused Windows Debug validation.
 - [M1-008B single native instrument](docs/M1_008B_RESULTS.md) registers the existing Juno-6 and runs its lifecycle during Windows native startup and shutdown.
-- M1-008B also covers the startup and shutdown integration planned for M1-008C. The static registry can describe multiple instruments. The initial runtime uses one registered instrument and one active instance, with instrument selection and concurrent instances deferred.
-- M1-008D runs and records the complete Windows and ESP32-S3 regression matrix.
+- [M1-008C module architecture review and final validation](docs/M1_008C_RESULTS.md) covers M1-008D, including the Windows and ESP32-S3 regression matrix. The static registry can describe multiple instruments. The initial runtime uses one registered instrument and one active instance, with instrument selection and concurrent instances deferred.
 - Replace Python boot, launcher and bindings progressively with native C; remove embedded MicroPython when replacements work. Host Python tools may remain.
 - Retain only necessary components. Keep Windows audio, MIDI, UI and ESP32 build working at each merge.
 
