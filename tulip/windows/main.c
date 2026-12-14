@@ -154,8 +154,19 @@ static void *run_native_audio(void *unused) {
         WaitForSingleObject(audio_stop_event, INFINITE);
     } else {
         DWORD wait_ms = midi_input_id >= 0 ? MIDI_POLL_MS : INFINITE;
-        while (WaitForSingleObject(audio_stop_event, wait_ms) == WAIT_TIMEOUT) {
-            tulip_win_midi_poll();
+        for (;;) {
+            DWORD wait = WaitForSingleObject(audio_stop_event, wait_ms);
+            if (wait == WAIT_TIMEOUT) {
+                tulip_win_midi_poll();
+                continue;
+            }
+            if (wait == WAIT_FAILED) {
+                // Report from this control thread, not the render callback, then request normal shutdown.
+                fprintf(stderr, "Native audio control wait failed (%lu)\n", GetLastError());
+                InterlockedExchange(&audio_status, AUDIO_FAILED);
+                InterlockedExchange(&shutdown_requested, 1);
+            }
+            break;
         }
     }
 #ifdef MODULA_NATIVE_LVGL
