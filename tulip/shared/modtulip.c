@@ -561,10 +561,16 @@ float cv_input_hook(uint16_t channel) {
 
 #if defined(AMYBOARD) || defined(AMYBOARD_WEB) || defined(AMYBOARD_VCV)
 STATIC mp_obj_t tulip_cv_local(size_t n_args, const mp_obj_t *args) {
-    uint8_t channel = mp_obj_get_int(args[0]);
+    // cv_local_value and cv_local_override have two entries. Validate in the wide type, before narrowing:
+    // a uint8_t conversion would wrap 256 onto channel 0 and let 2..255 index past the arrays.
+    mp_int_t index = mp_obj_get_int(args[0]);
+    if (index < 0 || index >= (mp_int_t)MP_ARRAY_SIZE(cv_local_value)) mp_raise_ValueError(MP_ERROR_TEXT("channel"));
+    uint8_t channel = (uint8_t)index;
     if(n_args>1) {
+        // Convert first (it can raise), and publish the value before the flag the audio thread tests.
+        float value = mp_obj_get_float(args[1]);
+        cv_local_value[channel] = value;
         cv_local_override[channel] = 1;
-        cv_local_value[channel] = mp_obj_get_float(args[1]);
     } else {
         cv_local_override[channel] = 0;
     }
