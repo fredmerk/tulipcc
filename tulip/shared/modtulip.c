@@ -1079,6 +1079,13 @@ STATIC mp_obj_t tulip_bg_png(size_t n_args, const mp_obj_t *args) {
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_png_obj, 3, 3, tulip_bg_png);
 
+// The scroll tables have V_RES entries. The line is validated in the wide type, before it is narrowed.
+static uint16_t scroll_line_arg(mp_obj_t arg) {
+    mp_int_t line = mp_obj_get_int(arg);
+    if (line < 0 || line >= V_RES) mp_raise_ValueError(MP_ERROR_TEXT("line"));
+    return (uint16_t)line;
+}
+
 //tulip.bg_scroll(line, x_offset, y_offset, x_speed, y_speed)
 //tulip.bg_scroll() # resets
 STATIC mp_obj_t tulip_bg_scroll(size_t n_args, const mp_obj_t *args) {
@@ -1091,9 +1098,7 @@ STATIC mp_obj_t tulip_bg_scroll(size_t n_args, const mp_obj_t *args) {
             y_speeds[line_no] = 0;
         }
     } else {
-        mp_int_t line = mp_obj_get_int(args[0]);
-        if (line < 0 || line >= V_RES) mp_raise_ValueError(MP_ERROR_TEXT("line"));
-        uint16_t line_no = (uint16_t)line;
+        uint16_t line_no = scroll_line_arg(args[0]);
         uint16_t x_offset = mp_obj_get_int(args[1]);
         uint16_t y_offset = mp_obj_get_int(args[2]);
         int16_t x_speed = mp_obj_get_int(args[3]);
@@ -1109,10 +1114,9 @@ STATIC mp_obj_t tulip_bg_scroll(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_obj, 0, 5, tulip_bg_scroll);
 
 STATIC mp_obj_t tulip_bg_scroll_x_speed(size_t n_args, const mp_obj_t *args) {
-    mp_int_t line = mp_obj_get_int(args[0]);
-    if (line < 0 || line >= V_RES) mp_raise_ValueError(MP_ERROR_TEXT("line"));
+    uint16_t line_no = scroll_line_arg(args[0]);
     int16_t x_speed = mp_obj_get_int(args[1]);
-    x_speeds[(uint16_t)line] = x_speed;
+    x_speeds[line_no] = x_speed;
     return mp_const_none;
 }
 
@@ -1120,7 +1124,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_x_speed_obj, 2, 2, tu
 
 
 STATIC mp_obj_t tulip_bg_scroll_y_speed(size_t n_args, const mp_obj_t *args) {
-    uint16_t line_no = mp_obj_get_int(args[0]);
+    uint16_t line_no = scroll_line_arg(args[0]);
     int16_t y_speed = mp_obj_get_int(args[1]);
     y_speeds[line_no] = y_speed;
     return mp_const_none;
@@ -1130,7 +1134,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_y_speed_obj, 2, 2, tu
 
 
 STATIC mp_obj_t tulip_bg_scroll_x_offset(size_t n_args, const mp_obj_t *args) {
-    uint16_t line_no = mp_obj_get_int(args[0]);
+    uint16_t line_no = scroll_line_arg(args[0]);
     int16_t x_offset = mp_obj_get_int(args[1]);
     x_offsets[line_no] = x_offset;
     return mp_const_none;
@@ -1140,7 +1144,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_x_offset_obj, 2, 2, t
 
 
 STATIC mp_obj_t tulip_bg_scroll_y_offset(size_t n_args, const mp_obj_t *args) {
-    uint16_t line_no = mp_obj_get_int(args[0]);
+    uint16_t line_no = scroll_line_arg(args[0]);
     int16_t y_offset = mp_obj_get_int(args[1]);
     y_offsets[line_no] = y_offset;
     return mp_const_none;
