@@ -228,6 +228,9 @@ extern uint8_t * external_map;
 STATIC mp_obj_t tulip_amy_set_external_channel(size_t n_args, const mp_obj_t *args) {
     uint16_t osc = mp_obj_get_int(args[0]);
     uint8_t ch = mp_obj_get_int(args[1]);
+    // external_map is allocated with max_oscs entries by run_amy, and stays NULL if that failed or never ran.
+    if (external_map == NULL) mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("external map unavailable"));
+    if (osc >= AMY_OSCS) mp_raise_ValueError(MP_ERROR_TEXT("osc"));
     external_map[osc] = ch;
     return mp_const_none;
 }
