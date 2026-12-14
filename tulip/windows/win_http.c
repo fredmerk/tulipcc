@@ -28,9 +28,9 @@ static wchar_t *u8_to_wide(const char *s) {
     return w;
 }
 
-static void raise_http_os_error(const char *what) {
+static void raise_http_os_error(const char *what, DWORD error) {
     mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s failed (winhttp err %u)"),
-        what, (unsigned)GetLastError());
+        what, (unsigned)error);
 }
 
 mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
@@ -53,27 +53,29 @@ mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
     uc.lpszUrlPath = wpath;
     uc.dwUrlPathLength = sizeof(wpath) / sizeof(wpath[0]);
     if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) {
-        raise_http_os_error("parse url");
+        raise_http_os_error("parse url", GetLastError());
     }
     bool secure = (uc.nScheme == INTERNET_SCHEME_HTTPS);
 
     HINTERNET ses = WinHttpOpen(L"TulipDesktop/1.0",
         WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) {
-        raise_http_os_error("open session");
+        raise_http_os_error("open session", GetLastError());
     }
     HINTERNET conn = WinHttpConnect(ses, whost, uc.nPort, 0);
     if (!conn) {
+        DWORD error = GetLastError(); // before the close below can replace it
         WinHttpCloseHandle(ses);
-        raise_http_os_error("connect");
+        raise_http_os_error("connect", error);
     }
     wchar_t *wmethod = u8_to_wide(method);
     HINTERNET req = WinHttpOpenRequest(conn, wmethod, wpath, NULL,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0);
     if (!req) {
+        DWORD error = GetLastError(); // before the closes below can replace it
         WinHttpCloseHandle(conn);
         WinHttpCloseHandle(ses);
-        raise_http_os_error("open request");
+        raise_http_os_error("open request", error);
     }
 
     wchar_t *wheaders = headers ? u8_to_wide(headers) : NULL;
