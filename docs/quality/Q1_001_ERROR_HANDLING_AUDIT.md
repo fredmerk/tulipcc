@@ -4,6 +4,7 @@ Status: static audit and targeted corrections. No compilation or runtime validat
 Branch: `quality/error-handling` (base `f63664fa`, M1-009C).
 Revision 2: scope extended to the native build sources compiled through `tulip.mk`, the existing register (MEM, CODE, AUD, LIFE) reassessed, AMY and Juno contracts verified against `amy/src/`, and Q1-A01, A02, A03, A05 and MEM-004, MEM-005, MEM-007 corrected (see §6 and §7).
 Revision 3 (final focused review): readers of the MIDI worker `running` flag reviewed; every `audio_stop_event` wait now checked (Q1-A02); `GetLastError()` capture order fixed in all Windows failure paths (Q1-A01, A02, A03, new Q1-A07); MIDI length and byte-domain checks (MEM-007/MEM-008); MEM-001 re-verified; PNG file and decode failure handling (MEM-003); `external_map` write guarded (MEM-006). Still static verification only.
+Revision 4 (extended systematic audit, starting from `be44e515`): `external_map` lifecycle and CV channel domain on all platforms (MEM-006); the full PNG, bitmap and sprite chain (Q1-A08, Q1-A09, Q1-A10, MEM-003); WinHTTP handle leak (Q1-A11, SEC-006); disposition of every remaining entry in `docs/audit/FINDINGS.md` (§7), with CODE-001, EXC-006 and GFX-002 corrected. Still static verification only; nothing compiled or run.
 
 ## 1. Scope
 
@@ -40,18 +41,18 @@ No new IDs are created. Status key: **Corrected** (fixed in this branch or alrea
 |----|--------|----------|
 | MEM-001 | Corrected (pre-existing; re-verified in revision 3) | `display.c` `display_screenshot`: `size_t outsize` is passed to `lodepng_encode(&out, &outsize, ...)`, which takes `size_t*`. Before `write_file` (`uint32_t` length) the code rejects `outsize > UINT32_MAX` and compares the returned count with `outsize`. The `size_t`/`uint32_t` mismatch is not present. The encoded buffer comes from lodepng's allocator, which is `malloc_caps` (`lodepng.c:76`), so `free_caps` is the matching release. |
 | MEM-002 | Corrected (pre-existing) | LodePNG state cleanup on error and normal paths in `display.c`. |
-| MEM-003 | Corrected in `7796b6a8` | Contracts inspected (see §3, MEM-003 note). File reads go through `read_png_file`; decode failure raises before any image use. |
+| MEM-003 | Corrected in `7796b6a8`, extended in `90317637` | Contracts inspected (see §3, MEM-003 note). File reads go through `read_png_file`; decode failure raises before any image use. Revision 4 added header inspection, size limits and destination checks (Q1-A10). |
 | MEM-004 | Corrected in `3f8f0a90` | Line index validated before indexing. |
 | MEM-005 | Corrected in `15e35c70` | `sprite_bitmap` read bounds-checked against `SPRITE_RAM_BYTES`. |
-| MEM-006 | Corrected for native call sites (`567d6d89`; display part pre-existing) | `display_init` returns `bool`, tears down partial allocations through `display_teardown`, and both Windows and ESP32 `main` check it (commit `5aa793da`, pre-existing). `external_map` is NULL-checked in `run_amy` (ESP32 variant); `tulip_amy_set_external_channel` now checks NULL and `osc < AMY_OSCS`. Residual items deferred (§4): `AMYBOARD_VCV` `run_amy` and non-Windows `unix_display_init`. |
+| MEM-006 | Corrected for all supported platforms (`567d6d89`, `5a9216c1`; display part pre-existing) | `display_init` returns `bool`, tears down partial allocations through `display_teardown`, and both Windows and ESP32 `main` check it (commit `5aa793da`, pre-existing). `external_map` now carries its allocated size (`external_map_len`), is reused across restarts, is validated in the Python setter and guarded in both render hooks (revision 4, see §3). Residual: non-Windows `unix_display_init` (deferred, §7). |
 | MEM-007 | Corrected in `17370e3c`, extended in `9ac2af79` | `midi_list_to_buffer` frees the buffer if element conversion raises; element range now checked. |
 | MEM-008 | Corrected in `9ac2af79` | Lengths above `UINT16_MAX` and list elements outside 0-255 now raise `ValueError` before allocation or transmission. |
 | MEM-009 | Corrected or obsolete | `polyfills.c` desktop `calloc_caps` now uses `calloc(count, size)`. |
-| CODE-001 | Partly corrected | Copy precedes head advance; Windows path inside the atomic section. ESP32 atomicity and the producer-side overflow head advance remain open. Deferred. |
+| CODE-001 | Corrected in `38ac98e1` (revision 4) | Copy precedes head advance. The consumer and the producer's overflow head advance now share one `MICROPY_BEGIN_ATOMIC_SECTION` on every threaded port (on ESP32 that is the cross-core `mp_atomic_mux` spinlock, `micropython/ports/esp32/mphalport.h:68`). The web build is single threaded. |
 | CODE-002 | Corrected | `tulip_midi_input_hook` rejects `len == 0 || len > MAX_MIDI_BYTES_PER_MESSAGE` before the copy. |
-| CODE-003 | Still present (Medium) | `mp_sched_schedule` result ignored at `amy_connector.c` call sites. Deferred (drop policy not defined). |
+| CODE-003 | Still present (Medium); defer slot case corrected as EXC-006 | `mp_sched_schedule` result ignored at the remaining `amy_connector.c` and `keyscan.c` call sites. Deferred (drop policy not defined, §7). |
 | CODE-004 | Legacy | Python `tulip_queue.py`; not in native build. |
-| CODE-005 | Corrected for the listed call sites; residuals deferred | Tracks MEM-006. The listed sites (`amy_connector.c` map allocation, `modtulip.c` MIDI buffers, `display.c` allocation block) are handled; see MEM-006 residuals. |
+| CODE-005 | Corrected | Tracks MEM-006. The listed sites (`amy_connector.c` map allocation, `modtulip.c` MIDI buffers, `display.c` allocation block) are handled. |
 | AUD-001..004 | ESP32-only | `i2s.c` is not in the native source list. Needs the ESP32 review. |
 | AUD-005 | ESP32-only | Same. |
 | AUD-006 | Still present (linked to CODE-003) | Overload notification return ignored; same as CODE-003. |
@@ -172,13 +173,90 @@ Defects confirmed in `tulip_bg_png` and `tulip_sprite_png`: (1) a missing file g
 
 **MEM-006 (`567d6d89`).** Review result: `display_init` already checks every allocation, tears down through `display_teardown` and returns `false`; `main.c` (Windows) and `esp32s3/main.c` check it (pre-existing, commit `5aa793da`), so no display change was needed. The ESP32 `run_amy` already checks the `external_map` allocation and returns -1 before `amy_start`; its callers (`esp32s3/main.c:341`, `tulip_amyboard_start`) propagate the failure. Confirmed defect: `tulip_amy_set_external_channel` indexed `external_map` with an unvalidated `uint16_t` and no NULL check (the map has `max_oscs` entries and is NULL when `run_amy` failed or has not run). It now raises `RuntimeError` for a NULL map and `ValueError` for `osc >= AMY_OSCS`. Allocation and recovery for the remaining sites are deferred (§4).
 
+### Revision 4 findings
+
+Severity and confidence follow the §3 convention. The four new findings (Q1-A08 to Q1-A11) are **confirmed** by reading the code; none was reproduced at run time.
+
+#### External channel mapping (MEM-006, commit `5a9216c1`)
+
+Lifecycle of `external_map` on every platform, as found:
+
+| Platform | Allocation | Initialisation | Access | Destruction |
+|----------|-----------|----------------|--------|-------------|
+| ESP32 Tulip / AMYboard | `run_amy` (`amy_connector.c`), `malloc_caps(max_oscs, INTERNAL)` before `amy_start`; NULL returns -1 and callers raise (`esp32s3/main.c:341`, `tulip_amyboard_start`) | `memset` 0 | `external_cv_render` (AMY render task), `tulip_amy_set_external_channel` (VM) | none; a second `run_amy` allocated a new map and leaked the old one while the render task could still read it |
+| AMYboard VCV | `run_amy(void)`, plain `malloc` **after** `amy_start`, unchecked | loop, would crash on NULL | `external_cv_render` could run before the map existed | none |
+| Windows, Linux, macOS, web | not allocated; render hook not installed; setter not compiled (`ESP_PLATFORM \|\| AMYBOARD_VCV`) | n/a | n/a | n/a |
+
+Size: `global_init` copies the config (`amy.c:610`, `amy_global.config = c`), nothing else assigns `max_oscs` (searched `amy/src`), so `AMY_OSCS` equals the size passed to `malloc_caps`. The previous revision checked `AMY_OSCS`; the check now uses a recorded `external_map_len`, set where the map is allocated, so it holds even if AMY's value changes.
+
+Channel domain (from the render hooks): a stored value of 0 means unmapped and a value `v > 0` selects output channel `v - 1`. AMYboard writes register `0x02` for channel 0 and `0x04` otherwise, and the VCV hook drops `cv_channel > 1`, so 0..2 is valid there. The Tulip CC DAC hook selects among four outputs (`cv_channel` 0..3 picks register and I2C address), so 0..4. These are `TULIP_CV_CHANNELS` (2 or 4) in `amy_connector.h`. Before: `uint8_t ch = mp_obj_get_int(...)` wrapped (`256` became 0, which silently cleared the mapping) and accepted 3..255, which AMYboard routed to CV2 and the VCV hook silently ignored. `tulip_set_cv_synth` had the same narrowing and silently ignored a synth number `>= MAX_CV_SYNTHS`, after narrowing it to `uint8_t` (`256` selected synth 0).
+
+Corrections: osc, channel and synth are validated as `mp_int_t` before narrowing and raise `ValueError`; a NULL map raises `RuntimeError`. `run_amy` (ESP32) reuses an existing map and clears it, and fails with -1 (the existing failure value) if an existing map is smaller than the new `max_oscs`. The VCV `run_amy` allocates before `amy_start`, checks the result and logs a failure; the map is then simply absent (synth-based CV routing still works and the Python setter reports `RuntimeError`). Both render hooks test `external_map != NULL && osc < external_map_len` (two comparisons; no lock, allocation or logging on the render path). The map is never freed, deliberately, because the render task may read it until the process ends. VCV `sysex_buffer` allocation failure is now logged, but AMY's MIDI parser writes into it without a NULL check and `run_amy` is `void`, so no safe continuation exists; residual, see §7.
+
+#### Q1-A08 — Sprite registration and drawing could read and write outside their arrays
+
+- **File/function:** `modtulip.c` `tulip_sprite_register`, `tulip_sprite_bitmap`, `tulip_sprite_on/off/move`; `display.c` `display_bounce_empty` (LCD/SDL bounce callback), `display_load_sprite_rgba/raw`.
+- **Description:** `tulip_sprite_register` set `spriteno_activated = spriteno + 1` before checking `spriteno < SPRITES` (and narrowed through `uint16_t`, then through the `uint8_t` counter). The drawing loop trusts the counter and indexes `sprite_vis`, `sprite_x_px/y_px/w_px/h_px` (32 entries each) and writes `collision_bitfield` (128 bytes) with a bit index growing as `s*(s-1)/2`. `sprite_mem`, width and height were stored unchecked, and the loop indexed `sprite_ram[sprite_mem + y*w + x]` (32768 bytes). With three arguments `args[3]` was read past the end of the argument array. Width and x are 16-bit, so `x + w > 65535` makes the `uint16_t` column counter wrap and the loop never end. `display_load_sprite_*` tested `mem_pos + len < SPRITE_RAM_BYTES` (32-bit sum can wrap; an exact fit was refused) and `sprite_bitmap(bytes, ...)` returned the length although nothing was loaded.
+- **Trigger:** Python calls such as `tulip.sprite_register(40, 0, 32, 32)`, `sprite_register(0, 32000, 200, 200)`, or `sprite_register(0, 0, 65535, 1)`; also a torn update while the callback runs on another core.
+- **Consequence:** out-of-bounds reads (and, through collision bits, writes) in the display callback, or a hang there. Memory corruption or crash.
+- **Severity:** Critical. **Confidence:** Confirmed.
+- **Correction (`27188e5a`, `90317637`):** `sprite_register` validates sprite number, `mem_pos` and `width * height` against the sprite RAM left (using the existing width and height when only `mem_pos` is given) before changing any state, rejects a 3-argument call, and raises `ValueError`. `sprite_bitmap(bytes)` raises when the load does not fit. `sprite_on/off/move` compare in the wide type so a wrapped value cannot select another sprite; their documented "ignore an invalid sprite or position" behaviour is unchanged. `display_bounce_empty` takes one snapshot of each sprite's fields, skips a sprite whose range does not fit sprite RAM and bounds the loop by `SPRITES`; this also covers torn updates. `display_load_sprite_*` compare `len` to the space left and accept an exact fit. The callback change adds a few integer operations per visible sprite per line and no lock, allocation or logging.
+- **Validation:** `sprite_register` with each invalid combination; draw a registered 32x1024 sprite at `mem_pos` 0; stress re-registering while sprites are visible. **NOT EXECUTED.**
+
+#### Q1-A09 — `bg_bitmap` and `bg_blit` argument handling
+
+- **File/function:** `modtulip.c` `tulip_bg_bitmap`, `tulip_bg_blit`; `display.c` `check_dim_xywh`.
+- **Description:** (1) the get path built `uint8_t bitmap[w*h*BYTES_PER_PIXEL]` on the stack: `w*h` (up to 65535 each) overflows `int`, and any realistic rectangle (for example 1000x600) exceeds a task stack; the buffer was also returned uninitialised when `check_dim_xywh` rejected the rectangle. (2) The set path read `w*h` bytes from the supplied bytes object without comparing its length (heap over-read). (3) `check_dim_xywh` passed `x+w-1` through a `uint16_t` parameter, so for example `x=10, w=65535` wrapped to 8 and passed. (4) `bg_blit` validated only the source rectangle on its default (non-alpha) path; its `uint16_t` loop counters never terminate when `y1+h` or `x1+w` exceeds 65535. (5) All arguments were narrowed with `uint16_t x = mp_obj_get_int(...)`.
+- **Consequence:** stack overflow or crash, over-read of the Python heap, information disclosure (uninitialised stack bytes), an endless loop in the VM task.
+- **Severity:** High (stack overflow and over-read), Medium for the hang. **Confidence:** Confirmed.
+- **Correction (`27188e5a`, `90317637`, and a follow-up commit after code review):** arguments are converted by `arg_to_u16` (range 0..65535, raising `ValueError`). `bg_bitmap` validates the rectangle with the corrected `check_dim_xywh` (32-bit sum) in the binding; the get path builds the result in a `vstr` on the MicroPython heap (raises `MemoryError` on exhaustion) and the set path requires the buffer to hold the rectangle, so a rectangle not wholly inside the background now raises instead of being skipped silently or returning uninitialised bytes. `bg_blit` keeps the display functions' existing contract (source validated, destination clipped per pixel) and only rejects a destination for which `x1+w` or `y1+h` exceeds 65535, the case that makes the loop counters wrap; an initial version of this change rejected any destination not wholly on screen, which an independent review identified as a behaviour change for partly off-screen blits, so it was narrowed. The non-`bytes` argument case of the set path still returns without drawing; left unchanged and listed in §7.
+- **Validation:** `bg_bitmap` get of 1x1, full-width rows and the whole background; set with a short bytes object; `bg_blit` with a partly off-screen destination (expect the visible part drawn, as before) and with `y1+h > 65535` (expect `ValueError`). **NOT EXECUTED.**
+
+#### Q1-A10 — PNG dimensions, allocation limits and destination capacity (extends MEM-003)
+
+- **File/function:** `modtulip.c` `tulip_bg_png`, `tulip_sprite_png`, new `png_decode_checked`.
+- **Description:** the decoder allocated for whatever the 13-byte IHDR declared (a small file can request gigabytes, and on a 64-bit host `malloc` may succeed); `width * height * BYTES_PER_PIXEL` was computed in 32-bit `unsigned` (wraps for large images, and the sprite tuple reported the wrapped size); width and height were narrowed to `uint16_t` when drawing, so a 65537-wide image drew as 1 pixel wide with the wrong row stride; `x`, `y` and `mem_pos` were narrowed to `uint16_t` (negative and oversized values wrapped); a decoded sprite larger than the space left in sprite RAM was silently not loaded while the call reported its size.
+- **Consequence:** memory exhaustion, wrong drawing, success reported for nothing.
+- **Severity:** High. **Confidence:** Confirmed.
+- **Correction (`90317637`):** `png_decode_checked` inspects the header (`lodepng_inspect`) before decoding and rejects width or height above `UINT16_MAX`, or more pixels than the destination can use (a bg image: the whole background, 1152x700; a sprite: the sprite RAM left from `mem_pos`), then decodes, re-checks that the decoded size equals the inspected size, and frees both buffers on every failure. Failures raise (`ValueError` for size, `RuntimeError` for decoder errors, with the existing diagnostic print). `bg_png` requires `x`/`y` inside the background (clipping at the right and bottom edges is unchanged); `sprite_png` requires `0 <= mem_pos < SPRITE_RAM_BYTES`.
+- **Image chain review, stage by stage:**
+
+| Stage | Result |
+|-------|--------|
+| File read and partial reads | `read_png_file` (revision 3): missing, empty, short and VFS-raising reads handled |
+| Header and dimension limits | new, above |
+| `width * height * 4` and `* BYTES_PER_PIXEL` | now 64-bit compare against a destination-derived limit, then at most 32768 |
+| Decoder output ownership | caller frees with `free_caps`; error paths free a possibly non-NULL `*out` |
+| Background drawing (`display_set_bg_bitmap_rgba`) | writes were already clipped to the 1152x700 buffer; reads follow `w*h*4` of a buffer of exactly that size; unchanged |
+| Sprite RAM load | `display_load_sprite_rgba/raw` guarded with overflow-safe comparison; callers check first |
+| Sprite drawing | Q1-A08 |
+| Raw bitmap APIs | Q1-A09 |
+| Screenshot encode (`display_screenshot`) | arguments clamped inside the function, buffers sized `w*h <= H_RES*V_RES`; reviewed, no change |
+| Signed-to-unsigned | `arg_to_u16` and wide-type checks at each binding listed above |
+
+- **Validation:** missing, empty, truncated, bit-flipped and oversized-IHDR PNGs; a 1152x700 PNG at (0,0); a 33x1000 sprite at `mem_pos` 0 (exact fit 33000 > 32768, expect error) and 32x1024 (exact fit, expect success); a sprite that fits only at a smaller `mem_pos`. **NOT EXECUTED.**
+
+#### Q1-A11 — WinHTTP handles leaked when a conversion or the response buffer raises
+
+- **File/function:** `win_http.c` `tulip_win_http_fetch`.
+- **Description:** the method and header strings were converted (`m_new`) after the session, connection and request handles were open, and the response was grown with `vstr_add_len` inside the read loop; either raises `MemoryError`, skipping the three `WinHttpCloseHandle` calls.
+- **Consequence:** handle leak per failed request; a large response on a small heap makes it repeatable.
+- **Severity:** High (resource leak). **Confidence:** Confirmed.
+- **Correction (`74c8eda0`):** conversions moved before the first handle; the read loop runs under `nlr_push` and closes the handles before the exception continues. The response size remains bounded only by the MicroPython heap (SEC-006, §7).
+- **Validation:** fetch a response larger than the heap and confirm `MemoryError` and a stable handle count. **NOT EXECUTED.**
+
+#### CODE-001, EXC-006 and GFX-002 (revision 4 corrections)
+
+- **CODE-001 (`38ac98e1`).** `tulip_midi_read_short` (VM task) and `tulip_midi_input_hook` (AMY MIDI task, or the Windows control thread) both write `midi_queue_head`: the producer advances it when the queue overflows. Only Windows used an atomic section. On ESP32, `MICROPY_BEGIN_ATOMIC_SECTION` is `portENTER_CRITICAL(&mp_atomic_mux)`, a spinlock that also excludes the other core (`micropython/ports/esp32/mphalport.h`), and the Linux and macOS ports provide a mutex-based one. Both sides now use it on all ports except the single-threaded web build. The section covers a copy of at most 3 bytes, not the scheduler call. The hook is not the audio render path.
+- **EXC-006 (`029e691d`).** `tulip_amy_sequencer_hook` cleared a defer slot after `mp_sched_schedule` even when the queue was full, losing the one-shot callback. The slot is now cleared only when scheduling succeeds, and is offered again on the next sequencer tick by the loop's existing test. The periodic sequencer path reads the callback once and skips a NULL (the slot is cleared callback-first, so the hook could previously schedule a NULL callable).
+- **GFX-002 (`8ce2d0d3`).** `sched_claim` read and stored the pending stamp separately. It is now one `__atomic_compare_exchange_n`; a lost exchange means another core already queued the request.
+- **Validation:** sequence-tagged MIDI burst across both cores until overflow; saturate the scheduler and confirm a deferred call runs once the queue drains; concurrent VSYNC and touch producers with a counter of queued requests. **NOT EXECUTED.**
+
 ## 4. Items checked and not raised
 
 - `native_storage_test`: `_wfopen` failure is treated as `ENOENT` based on `errno`. This may be correct, but it is not verified. Low, not raised.
 - `win_midi.c` worker startup: `ok` gates session start, and failure cleans up through `stop_session`. Verified.
-- Deferred residuals of MEM-006 / CODE-005 (recovery policy not defined, so not changed):
-  - `AMYBOARD_VCV` `run_amy` (`amy_connector.c`, around line 733): `external_map = malloc(...)` is unchecked, runs after `amy_start` (the render hook can already be installed), and `run_amy` is `void`. A fix needs a caller-visible failure policy for the VCV plugin. The Python entry point is now guarded.
-  - `unix_display_init` (`desktop/unix_display.c`) ignores the `bool` from `display_init()` on non-Windows desktop ports (Linux, macOS, web); continuing would dereference NULL buffers. Windows calls `display_init()` from `main` and checks it. The correct behaviour of the other ports' main loops with no display is not defined here.
+- Deferred residuals of MEM-006 / CODE-005: see §7 (non-Windows `unix_display_init`; VCV `sysex_buffer`).
 - `lodepng.c` is vendored third-party code; the error-path ownership behaviour was handled in the callers and the file was not modified.
 
 ## 5. Summary by severity
@@ -187,14 +265,16 @@ Q1-A findings (this audit):
 
 | Severity | Confirmed | Suspected | Not reproduced | Corrected | Deferred |
 |----------|-----------|-----------|----------------|-----------|----------|
-| Critical | 0 | 0 | 0 | 0 | 0 |
-| High | 0 | 0 | 0 | 0 | 0 |
+| Critical | 1 (Q1-A08) | 0 | 0 | 1 (Q1-A08) | 0 |
+| High | 3 (Q1-A09, A10, A11) | 0 | 0 | 3 (Q1-A09, A10, A11) | 0 |
 | Medium | 1 (Q1-A04) | 0 | 1 (Q1-A06) | 0 | 1 (Q1-A04) |
 | Low | 4 (Q1-A01, A02, A03, A07) | 0 | 1 (Q1-A05 bounds; NULL path is Low and corrected) | 5 (Q1-A01, A02, A03, A05, A07) | 0 |
 
-Register entries corrected in this branch (existing IDs, no new IDs): MEM-003 (High), MEM-004 (High), MEM-005 (High), MEM-006 (High, native call sites), MEM-007 (High), MEM-008 (Medium). MEM-001 and MEM-002 were already corrected in the tree; MEM-001 was re-verified in revision 3.
+Q1-A06 is also not a deferral of code: the state machine behaves as designed; only the reload policy is open (§7).
 
-Register entries still open (not corrected here): CODE-001 (High, partly corrected; ESP32 atomicity and producer overflow head advance), CODE-003 and AUD-006 (Medium; scheduler drop policy), MEM-006 residuals (`AMYBOARD_VCV` `run_amy`, non-Windows `unix_display_init`), AUD-001..005 (ESP32-only, not reviewed in depth).
+Register entries corrected in this branch (existing IDs, no new IDs): MEM-003 (High), MEM-004 (High), MEM-005 (High), MEM-006 (High), MEM-007 (High), MEM-008 (Medium), CODE-001 (High), EXC-006 (High), GFX-002 (High), and SEC-006 in part (handle leak only). MEM-001 and MEM-002 were already corrected in the tree; MEM-001 was re-verified in revision 3. CODE-005 is closed with MEM-006.
+
+Register entries still open: see §7 (each has a reason and the alternatives that need a decision).
 
 ## 6. Code corrections
 
@@ -214,12 +294,48 @@ Register entries still open (not corrected here): CODE-001 (High, partly correct
 | MEM-008, MEM-007 | `9ac2af79` | `tulip/shared/modtulip.c` `midi_length_checked` (new), `midi_list_to_buffer`, `tulip_midi_out`, `tulip_midi_local` | Reject lengths above `UINT16_MAX` and list values outside 0-255 with `ValueError`, before allocation or transmission |
 | MEM-003 | `7796b6a8` | `tulip/shared/modtulip.c` `read_png_file` (new), `tulip_bg_png`, `tulip_sprite_png` | File and allocation failures raise and free; decode failure frees output and raises instead of using the image |
 | MEM-006 | `567d6d89` | `tulip/shared/modtulip.c` `tulip_amy_set_external_channel` | NULL and `osc < AMY_OSCS` checks before writing `external_map` |
+| MEM-006 | `5a9216c1` | `amy_connector.c/.h` (`external_map_len`, `run_amy` ESP32 and VCV, render hooks), `modtulip.c` `tulip_amy_set_external_channel`, `tulip_set_cv_synth` | Recorded allocation size, reuse across restart, VCV allocation before start and checked, render hook guards, osc, channel and synth validated before narrowing against the real domain |
+| Q1-A08 | `27188e5a` | `display.c` `display_bounce_empty`, `check_dim_xywh`, `display_load_sprite_rgba/raw` | Sprite snapshot and bounds in the callback, loop clamped to `SPRITES`, 32-bit rectangle check, overflow-safe sprite RAM check |
+| Q1-A08, Q1-A09, Q1-A10, MEM-003 | `90317637` | `modtulip.c` `tulip_sprite_register`, `tulip_sprite_bitmap`, `tulip_sprite_on/off/move`, `tulip_bg_bitmap`, `tulip_bg_blit`, `png_decode_checked` (new), `arg_to_u16` (new), `tulip_bg_png`, `tulip_sprite_png` | Argument validation before narrowing, destination and size checks, heap-built bitmap result, header-first PNG decode with limits |
+| Q1-A08 | `e5c81119` | `modtulip.c` | Trailing whitespace on a changed line |
+| Q1-A09 | `ed388ea3` | `modtulip.c` `tulip_bg_blit` | Destination clipping preserved after review; only counter-wrapping destinations rejected |
+| EXC-006 | `029e691d` | `tulip/shared/tsequencer.c` `tulip_amy_sequencer_hook` | Defer slot cleared only on successful scheduling; NULL callback guard |
+| CODE-001 | `38ac98e1` | `amy_connector.c` `tulip_midi_read_short`, `tulip_midi_input_hook` | Shared atomic section on all threaded ports |
+| GFX-002 | `8ce2d0d3` | `modtulip.c` `sched_claim` | Atomic compare-exchange claim |
+| Q1-A11, SEC-006 | `74c8eda0` | `tulip/windows/win_http.c` `tulip_win_http_fetch` | Conversions before handles; handles closed when the read loop raises |
 
-Not changed, with reasons:
+Not changed, with reasons: see §7. Q1-A03 policy: a failed console wait is treated as EOF; the alternatives are a retry (rejected: arbitrary retry) or a fatal exit (not in the REPL's current contract).
 
-- Q1-A04: `amy_start` is `void` (`amy.h:1373`). No local correction is possible without an upstream AMY change, and AMY must not be modified.
-- Q1-A06: CORRUPT preserved (see §3).
-- CODE-001 (ESP32 part), CODE-003: deferred. Each needs a policy decision (ESP32 atomicity model, scheduler drop policy). MEM-006 residuals: see §4.
-- Q1-A03 policy: a failed console wait is treated as EOF. This is a choice; alternatives are a retry (rejected: arbitrary retry) or a fatal exit (not in the REPL's current contract).
+Regression risk: MEM-004, MEM-005, MEM-006, MEM-007, MEM-008, Q1-A08, Q1-A09 and Q1-A10 introduce `ValueError`, `RuntimeError` or `MemoryError` on inputs that previously read or wrote out of bounds, wrapped silently, were skipped silently, or dereferenced NULL. Valid inputs are unchanged, but Python code that relied on a wrap or a silent skip (a MIDI list element `256` or `-1`; a negative or oversized `bg_png` position; a `bg_bitmap` rectangle partly off the background; a sprite registered with an out-of-range number or past sprite RAM; `set_cv_synth` with a synth number of 32 or more) now raises. `check_dim_xywh` now accepts a zero-width or zero-height rectangle that the old test rejected only at `x=0`; nothing is drawn for it. A sprite that exactly fills the remaining sprite RAM is now loaded (it was silently skipped). MEM-003 and Q1-A10 turn a decode failure, missing file or oversized image (previously a crash, leak or garbage draw) into an exception. CODE-001 adds a critical section of at most three bytes on every threaded port. The `display_bounce_empty` change adds a few integer operations per visible sprite per line. Q1-A02 and Q1-A01 change behaviour only when a wait fails. The Q1-A02 exit-code check now also applies to the VM Windows build.
 
-Regression risk: MEM-004, MEM-005, MEM-007, MEM-008 and MEM-006 introduce `ValueError`/`RuntimeError` on inputs that previously read or wrote out of bounds, wrapped silently, or dereferenced NULL. Valid inputs are unchanged, but Python code that relied on a list element wrapping (for example `256` or `-1` in a MIDI list) will now raise. MEM-003 turns a decode failure or missing PNG file (previously a crash, leak or garbage draw) into an exception; callers that never handled this will now see it. Q1-A02 and Q1-A01 change behaviour only when a wait fails. The Q1-A02 exit-code check now also applies to the VM Windows build.
+## 7. Disposition of every unresolved entry in `docs/audit/FINDINGS.md`
+
+Status after revision 4. "Third-party" means the code is in the pinned `amy/`, `micropython/` or `lv_binding_micropython_tulip/` submodules, which must not be modified, so the defect is recorded for the upstream owner.
+
+| ID | Disposition | Reason and alternatives |
+|----|-------------|-------------------------|
+| ARCH-001 | Out of scope | Build-time submodule patching; build provenance, not error handling. |
+| ARCH-002 | Corrected (pre-existing, `5aa793da`) | Task creation results are checked in `esp32s3/main.c` (`ESP_ERROR_CHECK` for display and MicroPython tasks, logged for USB and touch). Residual: `ulTaskNotifyTake(pdTRUE, portMAX_DELAY)` waits forever for the display task's start notification; a display task that fails before notifying hangs boot. Needs the ESP32 review of `esp32s3_display.c`; deferred. |
+| ASSET-002..011, LIC-001..003 | Out of scope | Licence and provenance release gates; not touched (constraint: no licensing changes). |
+| AUD-001..005 | Third-party, deferred | Confirmed still present in the pinned AMY: unchecked `xSemaphoreCreateBinary`/`xSemaphoreCreateMutex`/`xTaskCreatePinnedToCore` (`i2s.c:458-463`, `amy.c:159`), `i2s_channel_read/write` results ignored (`i2s.c:336-340,533-535`), `portMAX_DELAY` waits (`i2s.c:297,312,412,506`). Report upstream; Tulip cannot correct them locally. |
+| AUD-006, CODE-003 | Deferred (policy) | `mp_sched_schedule` result ignored for the MIDI notification (`amy_connector.c`), overload notification and keyboard/quit/switch callbacks (`keyscan.c`). The failure means a full scheduler queue; MIDI data is queued regardless, so only the wake-up is lost. Alternatives: (a) drop and count, exposed through a diagnostic; (b) set a pending flag and re-offer it from a periodic hook, as EXC-006 now does for deferred calls; (c) raise `MICROPY_SCHEDULER_DEPTH`. Each changes observable behaviour or adds an interface, so the choice belongs to the architecture owner. |
+| BUILD-001 | Third-party, analysed | `amy_midi.c:352` `% SYSEX_COPY_SLOTS` is inside `if (slot)`, and `slot` is NULL whenever `SYSEX_COPY_SLOTS` is 0 (the array is then dimensioned 1 and never allocated), so the zero divisor is not reachable. Compiler diagnostic only; upstream could guard it with `#if SYSEX_COPY_SLOTS > 0`. |
+| CODE-001 | Corrected (`38ac98e1`) | See §3. |
+| CODE-002 | Corrected (pre-existing) | See §1.2. |
+| CODE-004 | Legacy | Python `tulip_queue.py`; not in the native build; Python-layer review remains open. |
+| CODE-005, MEM-001..008, EXC-006, GFX-002 | Corrected | See §1.2 and §3. |
+| EXC-001..005, LIFE-001..008, MIDI-003, MIDI-004 | Legacy (Python) | Python modules (`ui.py`, `tulip.py`, `midi.py`, `sequencer.py`, `juno6.py`) are not frozen into the native build. Not reviewed in this C audit; they need runtime tests on a VM build. |
+| GFX-001 | Deferred | LVGL runs through the MicroPython scheduler by design; a latency characteristic, not an error path. |
+| GFX-003 | Deferred (policy) | `tulip_touch_isr` ignores the scheduler result for finger down/up edges. A latch for lost edges must preserve down/up order (coalescing a lost pair changes meaning). Alternatives as for CODE-003. |
+| GFX-004, GFX-006, AUD-005 | Deferred | Execution-time and counter accuracy; need hardware measurement (T-UI, T-AUDIO). Static review cannot decide them. |
+| GFX-005 | Deferred | Background writes while the bounce callback scans: tearing, not memory unsafety (writes are bounds-checked, Q1-A08/A09). Ownership needs a design decision (double buffer or vsync-gated writes). |
+| MIDI-001 | Deferred (policy) | One SysEx buffer (`tulip_sysex_buffer`) can be overwritten before `sysex_in` reads it. Making the copy atomic would hold a critical section for up to 16 KiB in PSRAM, which can delay I2S interrupts. Alternatives: a ring of slots, or drop the newer message and count it. |
+| MIDI-002 | Deferred (policy) | The overflow path drops the oldest message by design (comment "Loss here only affects Python observers"); the Windows native path already recovers held notes on input loss. A counter needs an exposed interface. |
+| PERF-001 | Out of scope | Configuration measurement. |
+| Q1-A04 | Deferred (third-party API) | `amy_start` is `void`. Checking `amy_global.*` afterwards would not be reliable (`global_init` returns -1 on bus allocation failure but `amy_start` ignores it and continues). Needs an AMY API change. |
+| Q1-A06 | Deferred (design) | `CORRUPT` is terminal by design and preserved. Alternatives if a reload is required: an explicit reset call valid only after `unload` fails, or process restart as today. Needs the lifecycle owner. |
+| SEC-001..005, SEC-007..009 | Out of scope | Security (TLS, OTA, archives, redirects, credentials); handled by the security campaign, not this robustness audit. Python-layer items need a VM build. |
+| SEC-006 | Partly corrected (`74c8eda0`) | Handle leak on exhaustion fixed. The response size is bounded only by the MicroPython heap; an explicit limit is a policy choice. |
+| `unix_display_init` (MEM-006 residual) | Deferred | Ignores `display_init()` on Linux, macOS and web (not Windows, not ESP32). Continuing would dereference NULL buffers, but what those `main` loops should do with no display is not defined in this repository. |
+| VCV `sysex_buffer` (MEM-006 residual) | Deferred (third-party contract) | AMY's MIDI parser writes into `sysex_buffer` with no NULL check and `run_amy(void)` cannot report failure. Now logged only. |
+| `bg_bitmap` set with a non-`bytes` argument | Deferred (Low) | Silently draws nothing. Raising `TypeError` would be a behaviour change for existing scripts; decision needed. |
