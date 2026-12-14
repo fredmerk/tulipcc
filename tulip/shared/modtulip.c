@@ -541,7 +541,10 @@ extern float cv_input_hook(uint16_t channel);
 #if defined(AMYBOARD_WEB)
 float cv_local_value[2] = {0, 0};
 uint8_t cv_local_override[2] = {0, 0};
+// Called by AMY's coef hook with the channel a cv_trigger names, so an out-of-range channel reads as 0
+// (as the VCV and AMYboard hooks do) instead of indexing past the array.
 float cv_input_hook(uint16_t channel) {
+    if (channel >= MP_ARRAY_SIZE(cv_local_value)) return 0;
     return cv_local_value[channel];
 }
 #endif
@@ -579,8 +582,11 @@ STATIC mp_obj_t tulip_cv_local(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_cv_local_obj, 1, 2, tulip_cv_local);
 
 STATIC mp_obj_t tulip_cv_in(size_t n_args, const mp_obj_t *args) {
-    uint8_t channel = (n_args > 0) ? mp_obj_get_int(args[0]) : 0;
-    return mp_obj_new_float(cv_input_hook(channel));
+    // Validate in the wide type: a uint8_t conversion would read channel 256 as channel 0. A channel outside
+    // the inputs reads as 0, which is what cv_input_hook returns for it on every build.
+    mp_int_t channel = (n_args > 0) ? mp_obj_get_int(args[0]) : 0;
+    if (channel < 0 || channel >= (mp_int_t)MP_ARRAY_SIZE(cv_local_value)) return mp_obj_new_float(0);
+    return mp_obj_new_float(cv_input_hook((uint16_t)channel));
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_cv_in_obj, 0, 1, tulip_cv_in);
 #endif
