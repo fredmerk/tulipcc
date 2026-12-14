@@ -1014,11 +1014,32 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_blit_obj, 6, 7, tulip_bg_bli
 
 
 
+// Reads a whole file into a SPIRAM buffer for the PNG decoder. file_size returns -1 for a missing file,
+// and read_file can raise (via VFS) or return fewer bytes than requested, so every failure raises here and
+// the buffer is released first. The caller frees the returned buffer.
+static uint8_t *read_png_file(const char *filename, size_t *out_len) {
+    int32_t fs = file_size(filename);
+    if (fs < 0) mp_raise_OSError(MP_ENOENT);
+    if (fs == 0) mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG decode failed"));
+    uint8_t *buf = malloc_caps(fs, MALLOC_CAP_SPIRAM);
+    if (buf == NULL) mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("png file buffer"));
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        if (read_file(filename, buf, fs, 1) != (uint32_t)fs) mp_raise_OSError(MP_EIO);
+        nlr_pop();
+    } else {
+        free_caps(buf);
+        nlr_jump(nlr.ret_val);
+    }
+    *out_len = (size_t)fs;
+    return buf;
+}
+
 // tulip.bg_png(bytes, x,y)
 // tulip.bg_png(filename, x,y)
 STATIC mp_obj_t tulip_bg_png(size_t n_args, const mp_obj_t *args) {
     unsigned error;
-    unsigned char* image;
+    unsigned char* image = NULL;
     unsigned width, height;
     uint16_t x = mp_obj_get_int(args[1]);
     uint16_t y = mp_obj_get_int(args[2]);
@@ -1028,19 +1049,21 @@ STATIC mp_obj_t tulip_bg_png(size_t n_args, const mp_obj_t *args) {
     if (mp_obj_get_type(args[0]) == &mp_type_bytes) {
         mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
     } else {
-        uint32_t fs = file_size(mp_obj_str_get_str(args[0]));
-        bufinfo.buf = malloc_caps(fs, MALLOC_CAP_SPIRAM);
-        bufinfo.len = fs;
-        read_file(mp_obj_str_get_str(args[0]), (uint8_t *)bufinfo.buf, -1, 1);
+        bufinfo.buf = read_png_file(mp_obj_str_get_str(args[0]), &bufinfo.len);
         file = 1;
     }
     error = lodepng_decode_memory(&image, &width, &height, (uint8_t*)bufinfo.buf, bufinfo.len, LCT_RGBA, 8);
-    if(error) printf("error %u: %s\n", error, lodepng_error_text(error));
-    display_set_bg_bitmap_rgba(x,y,width,height,image);
-    free_caps(image);
     if(file) {
         free_caps(bufinfo.buf);
     }
+    if(error) {
+        // On error lodepng can still hand back an output buffer, and the dimensions are not trustworthy.
+        printf("error %u: %s\n", error, lodepng_error_text(error));
+        free_caps(image);
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG decode failed"));
+    }
+    display_set_bg_bitmap_rgba(x,y,width,height,image);
+    free_caps(image);
     return mp_const_none;
 }
 
@@ -1341,7 +1364,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_ui_switch_callback_obj, 0, 1, t
 //(w,h,bytes) = sprite_png("filename.png", mem_pos)
 STATIC mp_obj_t tulip_sprite_png(size_t n_args, const mp_obj_t *args) {
     unsigned error;
-    unsigned char* image;
+    unsigned char* image = NULL;
     unsigned width, height;
     uint16_t mem_pos = mp_obj_get_int(args[1]);
     mp_buffer_info_t bufinfo;
@@ -1349,17 +1372,19 @@ STATIC mp_obj_t tulip_sprite_png(size_t n_args, const mp_obj_t *args) {
     if (mp_obj_get_type(args[0]) == &mp_type_bytes) {
         mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
     } else {
-        uint32_t fs = file_size(mp_obj_str_get_str(args[0]));
-        bufinfo.buf = malloc_caps(fs, MALLOC_CAP_SPIRAM);
-        bufinfo.len = fs;
-        read_file(mp_obj_str_get_str(args[0]), (uint8_t *)bufinfo.buf, -1, 1);
+        bufinfo.buf = read_png_file(mp_obj_str_get_str(args[0]), &bufinfo.len);
         file = 1;
     }
     error = lodepng_decode_memory(&image, &width, &height, (uint8_t*)bufinfo.buf, bufinfo.len, LCT_RGBA, 8);
-    if(error) printf("error %u: %s\n", error, lodepng_error_text(error));
+    if(file) free_caps(bufinfo.buf);
+    if(error) {
+        // On error lodepng can still hand back an output buffer, and the dimensions are not trustworthy.
+        printf("error %u: %s\n", error, lodepng_error_text(error));
+        free_caps(image);
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG decode failed"));
+    }
     display_load_sprite_rgba(mem_pos, width*height*BYTES_PER_PIXEL, image);
     free_caps(image);
-    if(file) free_caps(bufinfo.buf);
     mp_obj_t tuple[3];
     tuple[0] = mp_obj_new_int(width);
     tuple[1] = mp_obj_new_int(height);
