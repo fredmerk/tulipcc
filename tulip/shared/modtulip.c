@@ -1242,19 +1242,36 @@ volatile uint32_t lv_sched_pending = 0;
 volatile uint32_t frame_sched_pending = 0;
 volatile uint32_t touch_hold_sched_pending = 0;
 
-static bool sched_claim(volatile uint32_t *pending) {
+// Every access to a pending word uses the __atomic builtins (claim, release by the handler, and undo after
+// a failed schedule), so no plain read or write is mixed with the compare-exchange. They compile to lock-free
+// 32-bit operations on xtensa and x86, with no lock or call into FreeRTOS, so they are safe from the display
+// vsync callback (interrupt context on ESP32) as well as from tasks.
+//
+// sched_claim returns the stamp it stored (never 0), or 0 if the request is already pending.
+static uint32_t sched_claim(volatile uint32_t *pending) {
     uint32_t now = get_ticks_ms() | 1;
-    uint32_t p = *pending;
-    if(p != 0 && (now - p) < SCHED_PENDING_STALE_MS) return false;
+    uint32_t p = __atomic_load_n(pending, __ATOMIC_ACQUIRE);
+    if(p != 0 && (now - p) < SCHED_PENDING_STALE_MS) return 0;
     // One atomic claim: the display ISR and the touch task run on different cores, and a plain
     // check-then-store lets both queue the same request. Losing the exchange means another caller
     // just claimed it, so this one must not schedule.
-    return __atomic_compare_exchange_n(pending, &p, now, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    return __atomic_compare_exchange_n(pending, &p, now, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ? now : 0;
+}
+
+// The handler clears the word when it starts, so a request made while it runs is queued again.
+static void sched_release(volatile uint32_t *pending) {
+    __atomic_store_n(pending, 0, __ATOMIC_RELEASE);
+}
+
+// Undo a claim after mp_sched_schedule refused the request. Only this caller's own stamp is cleared: a
+// stale-claim by another caller, or a newer claim, is left alone.
+static void sched_unclaim(volatile uint32_t *pending, uint32_t stamp) {
+    __atomic_compare_exchange_n(pending, &stamp, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
 }
 
 STATIC mp_obj_t mp_lv_task_handler(mp_obj_t arg)
 {  
-    lv_sched_pending = 0;
+    sched_release(&lv_sched_pending);
     lv_task_handler();
     return mp_const_none;
 }
@@ -1262,7 +1279,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mp_lv_task_handler_obj, mp_lv_task_handler);
 
 STATIC mp_obj_t mp_frame_callback_trampoline(mp_obj_t arg)
 {
-    frame_sched_pending = 0;
+    sched_release(&frame_sched_pending);
     if(MP_STATE_PORT(frame_callback) != NULL) {
         mp_call_function_1(MP_STATE_PORT(frame_callback), MP_STATE_PORT(frame_arg));
     }
@@ -1272,7 +1289,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mp_frame_callback_trampoline_obj, mp_frame_call
 
 STATIC mp_obj_t mp_touch_hold_trampoline(mp_obj_t arg)
 {
-    touch_hold_sched_pending = 0;
+    sched_release(&touch_hold_sched_pending);
     if(MP_STATE_PORT(touch_callback) != NULL) {
         mp_call_function_1(MP_STATE_PORT(touch_callback), MP_OBJ_NEW_SMALL_INT(0));
     }
@@ -1283,32 +1300,39 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mp_touch_hold_trampoline_obj, mp_touch_hold_tra
 void mp_schedule_lv() {
     // schedule lvgl task
     if (!tulip_vm_callbacks_ready()) return;
-    if(!sched_claim(&lv_sched_pending)) return;
-    if(!mp_sched_schedule((mp_obj_t)&mp_lv_task_handler_obj, mp_const_none)) lv_sched_pending = 0;
+    uint32_t stamp = sched_claim(&lv_sched_pending);
+    if(stamp == 0) return;
+    if(!mp_sched_schedule((mp_obj_t)&mp_lv_task_handler_obj, mp_const_none)) sched_unclaim(&lv_sched_pending, stamp);
 }
 
 void tulip_frame_isr() {
     if (!tulip_vm_callbacks_ready()) return;
     mp_schedule_lv();
-    if(MP_STATE_PORT(frame_callback) != NULL && sched_claim(&frame_sched_pending)) {
-        // Schedule the python callback given to run asap
-        if(!mp_sched_schedule((mp_obj_t)&mp_frame_callback_trampoline_obj, mp_const_none)) frame_sched_pending = 0;
+    if(MP_STATE_PORT(frame_callback) != NULL) {
+        uint32_t stamp = sched_claim(&frame_sched_pending);
+        if(stamp != 0) {
+            // Schedule the python callback given to run asap
+            if(!mp_sched_schedule((mp_obj_t)&mp_frame_callback_trampoline_obj, mp_const_none)) sched_unclaim(&frame_sched_pending, stamp);
+        }
     }
 }
 
 // Finger down (up=0) or up (up=1): always queued, these must never be dropped
 void tulip_touch_isr(uint8_t up) {
     if (!tulip_vm_callbacks_ready()) return;
-    if(MP_STATE_PORT(touch_callback) != NULL) {
-        mp_sched_schedule(MP_STATE_PORT(touch_callback), MP_OBJ_NEW_SMALL_INT(up));
+    // One read: the VM can clear the callback between a test and its use
+    mp_obj_t callback = MP_STATE_PORT(touch_callback);
+    if(callback != NULL) {
+        mp_sched_schedule(callback, MP_OBJ_NEW_SMALL_INT(up));
     }
 }
 
 // Finger still down (calls the callback with 0, like a down): only one in the queue at a time
 void tulip_touch_hold_isr() {
     if (!tulip_vm_callbacks_ready()) return;
-    if(MP_STATE_PORT(touch_callback) != NULL && sched_claim(&touch_hold_sched_pending)) {
-        if(!mp_sched_schedule((mp_obj_t)&mp_touch_hold_trampoline_obj, mp_const_none)) touch_hold_sched_pending = 0;
+    if(MP_STATE_PORT(touch_callback) != NULL) {
+        uint32_t stamp = sched_claim(&touch_hold_sched_pending);
+        if(stamp != 0 && !mp_sched_schedule((mp_obj_t)&mp_touch_hold_trampoline_obj, mp_const_none)) sched_unclaim(&touch_hold_sched_pending, stamp);
     }
 }
 
