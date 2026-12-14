@@ -1018,9 +1018,9 @@ STATIC mp_obj_t tulip_bg_blit(size_t n_args, const mp_obj_t *args) {
     uint16_t h = arg_to_u16(args[3]);
     uint16_t x1 = arg_to_u16(args[4]);
     uint16_t y1 = arg_to_u16(args[5]);
-    // The destination is not checked by display_bg_bitmap_blit, and its uint16_t loop counters wrap
-    // (and never end) when y1+h or x1+w exceeds 65535.
-    if(!check_dim_xywh(x,y,w,h) || !check_dim_xywh(x1,y1,w,h)) mp_raise_ValueError(MP_ERROR_TEXT("rectangle"));
+    // The display functions validate the source and clip the destination, but their uint16_t loop
+    // counters wrap, and never end, when y1+h or x1+w exceeds 65535.
+    if((uint32_t)x1 + w > UINT16_MAX || (uint32_t)y1 + h > UINT16_MAX) mp_raise_ValueError(MP_ERROR_TEXT("rectangle"));
     if(n_args > 6) {
         display_bg_bitmap_blit_alpha(x,y,w,h,x1,y1);
     } else {
