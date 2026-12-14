@@ -123,12 +123,9 @@ void tulip_amy_overload_hook(float load) {
 #endif
 
 
-#ifdef ESP_PLATFORM
-#include "driver/i2c.h"
-
+#if defined(ESP_PLATFORM) || defined(AMYBOARD_VCV)
 // Maps synth number -> CV channel (0 = not mapped, 1 = CV1, 2 = CV2)
 // Set from Python via amyboard.set_cv_out(channel, synth)
-#define MAX_CV_SYNTHS 32
 uint8_t cv_synth_map[MAX_CV_SYNTHS];
 
 // Look up which synth owns this osc, return synth number or -1
@@ -149,6 +146,23 @@ static int synth_for_osc(uint16_t osc) {
     }
     return -1;
 }
+#endif
+
+#ifdef ESP_PLATFORM
+#include "driver/i2c.h"
+
+#ifdef AMYBOARD
+// AMYboard GP8413 DAC at address 88, channels 0x02/0x04
+// Sample range [-1,1] -> volts [-10,+10] -> DAC [0x0000, 0x7FFF]
+static void amyboard_cv_write(uint8_t cv_channel, SAMPLE sample) {
+    float volts = S2F(sample) * 10.0f;
+    uint16_t value_int = (uint16_t)(((volts + 10.0f) / 20.0f) * 0x8000);
+    if (value_int > 0x7FFF) value_int = 0x7FFF;
+    uint8_t reg = (cv_channel == 0) ? 0x02 : 0x04;
+    uint8_t bytes[3] = { reg, value_int & 0xFF, (value_int >> 8) & 0xFF };
+    i2c_master_write_to_device(I2C_NUM_0, 88, bytes, 3, pdMS_TO_TICKS(10));
+}
+#endif
 
 // AMY render hook: route osc audio to CV DAC if its synth is mapped
 uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
@@ -159,14 +173,7 @@ uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
     if(osc_channel > 0) {
         uint8_t cv_channel = osc_channel - 1;
 #ifdef AMYBOARD
-        // AMYboard GP8413 DAC at address 88, channels 0x02/0x04
-        // Sample range [-1,1] -> volts [-10,+10] -> DAC [0x0000, 0x7FFF]
-        float volts = S2F(buf[0]) * 10.0f;
-        uint16_t value_int = (uint16_t)(((volts + 10.0f) / 20.0f) * 0x8000);
-        if (value_int > 0x7FFF) value_int = 0x7FFF;
-        uint8_t reg = (cv_channel == 0) ? 0x02 : 0x04;
-        uint8_t bytes[3] = { reg, value_int & 0xFF, (value_int >> 8) & 0xFF };
-        i2c_master_write_to_device(I2C_NUM_0, 88, bytes, 3, pdMS_TO_TICKS(10));
+        amyboard_cv_write(cv_channel, buf[0]);
 #else
         // Tulip CC DAC (different address/format)
         float volts = S2F(buf[0])*2.5f + 2.5f;
@@ -188,14 +195,8 @@ uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
     int s = synth_for_osc(osc);
     uint8_t synth_channel = (s >= 0 && s < MAX_CV_SYNTHS) ? cv_synth_map[s] : 0;
     if (synth_channel > 0) {
-        uint8_t cv_channel = synth_channel - 1;
 #ifdef AMYBOARD
-        float volts = S2F(buf[0]) * 10.0f;
-        uint16_t value_int = (uint16_t)(((volts + 10.0f) / 20.0f) * 0x8000);
-        if (value_int > 0x7FFF) value_int = 0x7FFF;
-        uint8_t reg = (cv_channel == 0) ? 0x02 : 0x04;
-        uint8_t bytes[3] = { reg, value_int & 0xFF, (value_int >> 8) & 0xFF };
-        i2c_master_write_to_device(I2C_NUM_0, 88, bytes, 3, pdMS_TO_TICKS(10));
+        amyboard_cv_write(synth_channel - 1, buf[0]);
 #endif
         return 1;
     }
@@ -208,28 +209,7 @@ uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
 // AMYboard-in-VCV-Rack: same CV-output routing as the hardware (per-osc
 // external_map + synth-based cv_synth_map), but instead of an I2C DAC the
 // volts land in amyboard_vcv_cv_out[] for the Rack module to put on jacks.
-#define MAX_CV_SYNTHS 32
-uint8_t cv_synth_map[MAX_CV_SYNTHS];
 float amyboard_vcv_cv_out[2] = {0, 0};
-
-// Look up which synth owns this osc, return synth number or -1
-static int synth_for_osc(uint16_t osc) {
-    // osc_to_voice is declared in amy.h (uint16_t * as of amy#977) -- don't
-    // redeclare it here, and use AMY_IS_SET so the unset sentinel follows
-    // AMY's type instead of a hardcoded 255.
-    if (osc_to_voice == NULL) return -1;
-    uint16_t voice = osc_to_voice[osc];
-    if (!AMY_IS_SET(voice)) return -1;
-    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
-    for (int s = 0; s < MAX_CV_SYNTHS; s++) {
-        if (cv_synth_map[s] == 0) continue;  // skip unmapped synths
-        int nv = instrument_get_num_voices(s, voices);
-        for (int v = 0; v < nv; v++) {
-            if (voices[v] == voice) return s;
-        }
-    }
-    return -1;
-}
 
 uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
     uint8_t cv_channel = 255;
