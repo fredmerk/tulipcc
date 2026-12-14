@@ -37,7 +37,7 @@
 #endif
 #ifndef MODULA_NATIVE_LVGL
 uint8_t * external_map;
-
+uint16_t external_map_len;
 // Tulip's copy of the last received sysex, read by tulip.sysex_in(). Kept
 // separate from AMY's sysex_buffer, which AMY's MIDI parser reuses for the
 // next message.
@@ -137,7 +137,7 @@ static int synth_for_osc(uint16_t osc) {
 // AMY render hook: route osc audio to CV DAC if its synth is mapped
 uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
     // First check old per-osc map for backward compat
-    if(external_map[osc]>0) {
+    if(external_map != NULL && osc < external_map_len && external_map[osc]>0) {
         uint8_t cv_channel = external_map[osc] - 1;
 #ifdef AMYBOARD
         // AMYboard GP8413 DAC at address 88, channels 0x02/0x04
@@ -213,7 +213,7 @@ static int synth_for_osc(uint16_t osc) {
 
 uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
     uint8_t cv_channel = 255;
-    if (external_map[osc] > 0) {
+    if (external_map != NULL && osc < external_map_len && external_map[osc] > 0) {
         cv_channel = external_map[osc] - 1;
     } else {
         int s = synth_for_osc(osc);
@@ -603,10 +603,17 @@ int run_amy(uint8_t midi_out_pin) {
     amy_config.i2s_mclk = CONFIG_I2S_MCLK;
     amy_config.midi_out = midi_out_pin;
     amy_config.midi_in = MIDI_IN_PIN;
-    uint8_t *map = malloc_caps(amy_config.max_oscs, MALLOC_CAP_INTERNAL);
-    if (!map) return -1;
-    memset(map, 0, amy_config.max_oscs);
-    external_map = map;
+    // external_map is kept across an amy_stop/run_amy cycle: AMY's render task may still read it, so it is never
+    // freed or resized, only cleared. max_oscs is the size AMY will use (amy_global.config is a copy of this config).
+    if (external_map == NULL) {
+        uint8_t *map = malloc_caps(amy_config.max_oscs, MALLOC_CAP_INTERNAL);
+        if (!map) return -1;
+        external_map = map;
+        external_map_len = amy_config.max_oscs;
+    } else if (external_map_len < amy_config.max_oscs) {
+        return -1;
+    }
+    memset(external_map, 0, external_map_len);
     memset(cv_synth_map, 0, sizeof(cv_synth_map));
 #ifndef AMYBOARD
     amy_config.features.startup_bleep = 1;
@@ -720,6 +727,15 @@ void run_amy(void) {
         amy_set_gamma9001_pcm(gamma9001_pcm_data);
     }
 #endif
+    // The CV oscillator map is optional: without it only the synth-based CV routing works, and
+    // tulip.amy_set_external_channel() reports the missing map. Allocate before amy_start so the
+    // render hook never sees a half-set map, and keep an existing map across a restart.
+    if (external_map == NULL) {
+        external_map = malloc(amy_config.max_oscs);
+        if (external_map != NULL) external_map_len = amy_config.max_oscs;
+        else fprintf(stderr, "AMYboard VCV: unable to allocate the CV oscillator map\n");
+    }
+    if (external_map != NULL) memset(external_map, 0, external_map_len);
     amy_start(amy_config);
     // amy_start -> transfer_init() force-installs posix file hooks on any
     // _POSIX_VERSION host, clobbering the ones set above. Re-install ours so
@@ -730,12 +746,12 @@ void run_amy(void) {
     amy_global.config.amy_external_fwrite_hook = mp_fwrite_hook;
     amy_global.config.amy_external_fclose_hook = mp_fclose_hook;
     amy_global.config.amy_external_fseek_hook = mp_fseek_hook;
-    external_map = malloc(amy_config.max_oscs);
-    for (uint16_t i = 0; i < amy_config.max_oscs; i++) external_map[i] = 0;
     for (uint8_t i = 0; i < MAX_CV_SYNTHS; i++) cv_synth_map[i] = 0;
     // AMY's sysex assembly buffer -- normally allocated by the platform MIDI
     // layer, which doesn't run here (Rack owns MIDI).
     sysex_buffer = malloc(MAX_SYSEX_BYTES);
+    // AMY's MIDI parser writes into this buffer without a NULL check, and run_amy cannot return a status.
+    if (sysex_buffer == NULL) fprintf(stderr, "AMYboard VCV: unable to allocate the sysex buffer\n");
 }
 
 #endif

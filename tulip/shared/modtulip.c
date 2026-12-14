@@ -224,27 +224,27 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_0(tulip_sequencer_start_obj, tulip_sequencer_star
 #endif
 
 #if defined(ESP_PLATFORM) || defined(AMYBOARD_VCV)
-extern uint8_t * external_map;
 STATIC mp_obj_t tulip_amy_set_external_channel(size_t n_args, const mp_obj_t *args) {
-    uint16_t osc = mp_obj_get_int(args[0]);
-    uint8_t ch = mp_obj_get_int(args[1]);
-    // external_map is allocated with max_oscs entries by run_amy, and stays NULL if that failed or never ran.
+    // Validate in the wide type: narrowing first would let 65536 + n or 256 + n select a valid entry.
+    mp_int_t osc = mp_obj_get_int(args[0]);
+    mp_int_t ch = mp_obj_get_int(args[1]);  // 0 = clear, 1..TULIP_CV_CHANNELS = output channel + 1
+    // external_map is sized by run_amy (external_map_len), and stays NULL if that failed or never ran.
     if (external_map == NULL) mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("external map unavailable"));
-    if (osc >= AMY_OSCS) mp_raise_ValueError(MP_ERROR_TEXT("osc"));
-    external_map[osc] = ch;
+    if (osc < 0 || osc >= external_map_len) mp_raise_ValueError(MP_ERROR_TEXT("osc"));
+    if (ch < 0 || ch > TULIP_CV_CHANNELS) mp_raise_ValueError(MP_ERROR_TEXT("channel"));
+    external_map[osc] = (uint8_t)ch;
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_amy_set_external_channel_obj, 2, 2, tulip_amy_set_external_channel);
 
 // Map a synth number to a CV output channel (1-based, 0 = clear)
-#define MAX_CV_SYNTHS 32
 extern uint8_t cv_synth_map[MAX_CV_SYNTHS];
 STATIC mp_obj_t tulip_set_cv_synth(size_t n_args, const mp_obj_t *args) {
-    uint8_t synth = mp_obj_get_int(args[0]);
-    uint8_t cv_channel = mp_obj_get_int(args[1]);  // 1 = CV1, 2 = CV2, 0 = clear
-    if (synth < MAX_CV_SYNTHS) {
-        cv_synth_map[synth] = cv_channel;
-    }
+    mp_int_t synth = mp_obj_get_int(args[0]);
+    mp_int_t cv_channel = mp_obj_get_int(args[1]);  // 1 = CV1, 2 = CV2, 0 = clear
+    if (synth < 0 || synth >= MAX_CV_SYNTHS) mp_raise_ValueError(MP_ERROR_TEXT("synth"));
+    if (cv_channel < 0 || cv_channel > TULIP_CV_CHANNELS) mp_raise_ValueError(MP_ERROR_TEXT("channel"));
+    cv_synth_map[synth] = (uint8_t)cv_channel;
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_set_cv_synth_obj, 2, 2, tulip_set_cv_synth);
