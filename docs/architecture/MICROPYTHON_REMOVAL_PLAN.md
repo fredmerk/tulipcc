@@ -130,7 +130,7 @@ Reading: the native runtime is already independent; the remaining coupling is **
 ```
  pending quality merges (OD-10) ─┐
  M1-009D ─► M1-009E ─► M1-010A ─► M1-010B ─► M1-010C            ===> Windows migration complete
-      │                                                      
+      │
       ├─► M1-011A (AMY decision) ─┐
       ├─► M1-011B (shared module host) ─┐
       ├─► M1-011C ─► M1-011D (storage)  ├─► M1-012A ─► M1-012B ==> ESP32 native boot
