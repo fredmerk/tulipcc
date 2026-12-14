@@ -21,18 +21,26 @@ void tulip_amy_sequencer_hook(uint32_t tick_count) {
         sequencer_tick_count = tick_count;
     #endif
     for(uint8_t i=0;i<DEFER_SLOTS;i++) {
-        if(MP_STATE_PORT(defer_callbacks)[i] != NULL && get_time_ms() > defer_sysclock[i]) {
+        mp_obj_t callback = MP_STATE_PORT(defer_callbacks)[i];
+        if(callback != NULL && get_time_ms() > defer_sysclock[i]) {
             //fprintf(stderr, "calling defer with sysclock %" PRId64 " and actual %" PRId64"\n", defer_sysclock[i], get_time_ms() );
-            mp_sched_schedule(MP_STATE_PORT(defer_callbacks)[i], MP_STATE_PORT(defer_args)[i]);
-            MP_STATE_PORT(defer_callbacks)[i] = NULL; defer_sysclock[i] = 0; MP_STATE_PORT(defer_args)[i] = NULL;
+            // A full scheduler queue leaves the slot pending: it is offered again on the next sequencer tick
+            // (the same test as above), instead of being cleared and lost.
+            if(mp_sched_schedule(callback, MP_STATE_PORT(defer_args)[i])) {
+                MP_STATE_PORT(defer_callbacks)[i] = NULL; defer_sysclock[i] = 0; MP_STATE_PORT(defer_args)[i] = NULL;
+            }
         }
     }
 
     for(uint8_t i=0;i<SEQUENCER_SLOTS;i++) {
         if(sequencer_period[i]!=0) {
+            // The slot can be cleared concurrently (callback first, then period), so test the callback itself
+            mp_obj_t callback = MP_STATE_PORT(sequencer_callbacks)[i];
+            if(callback == NULL) continue;
             uint32_t offset = tick_count % sequencer_period[i];
             if(offset == sequencer_tick[i]) {
-                mp_sched_schedule(MP_STATE_PORT(sequencer_callbacks)[i], mp_obj_new_int(tick_count));
+                // A periodic tick that cannot be queued is dropped; the next period delivers again.
+                mp_sched_schedule(callback, mp_obj_new_int(tick_count));
             }
         }
     }
