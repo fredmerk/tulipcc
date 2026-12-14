@@ -1270,8 +1270,10 @@ static bool sched_claim(volatile uint32_t *pending) {
     uint32_t now = get_ticks_ms() | 1;
     uint32_t p = *pending;
     if(p != 0 && (now - p) < SCHED_PENDING_STALE_MS) return false;
-    *pending = now;
-    return true;
+    // One atomic claim: the display ISR and the touch task run on different cores, and a plain
+    // check-then-store lets both queue the same request. Losing the exchange means another caller
+    // just claimed it, so this one must not schedule.
+    return __atomic_compare_exchange_n(pending, &p, now, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 
 STATIC mp_obj_t mp_lv_task_handler(mp_obj_t arg)
