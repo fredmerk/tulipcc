@@ -131,7 +131,8 @@ uint8_t check_dim_xy(uint16_t x, uint16_t y) {
 
 uint8_t check_dim_xywh(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
     if(!check_dim_xy(x,y)) return 0;
-    if(!check_dim_xy(x+w-1, y+h-1)) return 0;
+    // Widen before adding: x+w-1 truncated into a uint16_t could wrap back inside the screen.
+    if((uint32_t)x + w > OFFSCREEN_X_PX + H_RES || (uint32_t)y + h > OFFSCREEN_Y_PX + V_RES) return 0;
     return 1;
 }
 
@@ -255,17 +256,26 @@ bool IRAM_ATTR display_bounce_empty(void *bounce_buf, int pos_px, int len_bytes,
                     sprite_ids[touch_x] = SPRITES-1;
                 }
             }
-            for(uint8_t s=0;s<spriteno_activated;s++) {
+            for(uint8_t s=0;s<spriteno_activated && s<SPRITES;s++) {
                 if(sprite_vis[s]==SPRITE_IS_SPRITE) {
-                    if(y >= sprite_y_px[s] && y < sprite_y_px[s]+sprite_h_px[s]) {
+                    // Take one snapshot of the sprite's fields: Python can re-register a sprite while this
+                    // callback runs. Skip any snapshot that would read outside sprite RAM, whichever of
+                    // the fields were already updated.
+                    uint32_t sprite_start = sprite_mem[s];
+                    uint16_t sprite_w = sprite_w_px[s];
+                    uint16_t sprite_h = sprite_h_px[s];
+                    uint16_t sprite_x = sprite_x_px[s];
+                    uint16_t sprite_y = sprite_y_px[s];
+                    if(sprite_start >= SPRITE_RAM_BYTES || (uint32_t)sprite_w * sprite_h > SPRITE_RAM_BYTES - sprite_start) continue;
+                    if(y >= sprite_y && y < sprite_y+sprite_h) {
                         // this sprite is on this line 
                         // compute x and y (relative to the sprite!)
-                        uint8_t * sprite_data = &sprite_ram[sprite_mem[s]];
-                        uint16_t relative_sprite_y_px = y - sprite_y_px[s];
-                        for(uint16_t col_px=sprite_x_px[s]; col_px < sprite_x_px[s] + sprite_w_px[s]; col_px++) {
+                        uint8_t * sprite_data = &sprite_ram[sprite_start];
+                        uint16_t relative_sprite_y_px = y - sprite_y;
+                        for(uint16_t col_px=sprite_x; col_px < sprite_x + sprite_w; col_px++) {
                             if(col_px < H_RES) {
-                                uint16_t relative_sprite_x_px = col_px - sprite_x_px[s];
-                                uint8_t b0 = sprite_data[relative_sprite_y_px * sprite_w_px[s] + relative_sprite_x_px  ] ;
+                                uint16_t relative_sprite_x_px = col_px - sprite_x;
+                                uint8_t b0 = sprite_data[relative_sprite_y_px * sprite_w + relative_sprite_x_px  ] ;
                                 if(b0 != ALPHA) {
                                     b[rows_relative_px*H_RES + col_px] = b0;
                                     // Only update collisions on non-alpha pixels
@@ -533,7 +543,8 @@ void display_bg_bitmap_blit_alpha(uint16_t x,uint16_t y,uint16_t w,uint16_t h,ui
 //mem_len = sprite_load(bitmap, mem_pos, [x,y,w,h]) # returns mem_len (w*h*2)
 // load a bitmap into fast sprite ram
 void display_load_sprite_rgba(uint32_t mem_pos, uint32_t len, uint8_t* data) {
-    if(mem_pos < SPRITE_RAM_BYTES && mem_pos+len < SPRITE_RAM_BYTES) {
+    // len is compared against the space left so that mem_pos+len cannot wrap
+    if(mem_pos < SPRITE_RAM_BYTES && len <= SPRITE_RAM_BYTES - mem_pos) {
         for (uint32_t j = mem_pos; j < mem_pos + len; j=j+BYTES_PER_PIXEL) {
             uint8_t r = *data++;
             uint8_t g = *data++;
@@ -549,7 +560,7 @@ void display_load_sprite_rgba(uint32_t mem_pos, uint32_t len, uint8_t* data) {
 }
 
 void display_load_sprite_raw(uint32_t mem_pos, uint32_t len, uint8_t* data) {
-    if(mem_pos < SPRITE_RAM_BYTES && mem_pos+len < SPRITE_RAM_BYTES) {
+    if(mem_pos < SPRITE_RAM_BYTES && len <= SPRITE_RAM_BYTES - mem_pos) {
         for (uint32_t j = mem_pos; j < mem_pos + len; j=j+BYTES_PER_PIXEL) {
             sprite_ram[j] = *data++;
         }
