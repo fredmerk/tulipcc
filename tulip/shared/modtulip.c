@@ -1497,7 +1497,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_sprite_move_obj, 3, 3, tulip_sp
 
 STATIC mp_obj_t tulip_sprite_on(size_t n_args, const mp_obj_t *args) {
     mp_int_t spriteno = mp_obj_get_int(args[0]);
-    if(spriteno >= 0 && spriteno < SPRITES) sprite_vis[spriteno] = SPRITE_IS_SPRITE;        
+    if(spriteno >= 0 && spriteno < SPRITES) sprite_vis[spriteno] = SPRITE_IS_SPRITE;
     return mp_const_none;
 }
 
