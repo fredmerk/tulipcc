@@ -44,6 +44,9 @@ mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
     }
 
     wchar_t *wurl = u8_to_wide(url);
+    // These conversions can raise MemoryError, so they happen before any WinHTTP handle exists.
+    wchar_t *wmethod = u8_to_wide(method);
+    wchar_t *wheaders = headers ? u8_to_wide(headers) : NULL;
     wchar_t whost[256] = {0};
     wchar_t wpath[2048] = {0};
     URL_COMPONENTSW uc = {0};
@@ -68,7 +71,6 @@ mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
         WinHttpCloseHandle(ses);
         raise_http_os_error("connect", error);
     }
-    wchar_t *wmethod = u8_to_wide(method);
     HINTERNET req = WinHttpOpenRequest(conn, wmethod, wpath, NULL,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0);
     if (!req) {
@@ -78,7 +80,6 @@ mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
         raise_http_os_error("open request", error);
     }
 
-    wchar_t *wheaders = headers ? u8_to_wide(headers) : NULL;
     BOOL ok = WinHttpSendRequest(req,
         wheaders ? wheaders : WINHTTP_NO_ADDITIONAL_HEADERS, wheaders ? (DWORD)-1 : 0,
         body.len ? (LPVOID)body.buf : WINHTTP_NO_REQUEST_DATA, (DWORD)body.len,
@@ -95,22 +96,32 @@ mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
 
     vstr_t vstr;
     vstr_init(&vstr, 4096);
-    while (ok) {
-        DWORD avail = 0;
-        if (!WinHttpQueryDataAvailable(req, &avail)) {
-            ok = FALSE;
-            break;
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        while (ok) {
+            DWORD avail = 0;
+            if (!WinHttpQueryDataAvailable(req, &avail)) {
+                ok = FALSE;
+                break;
+            }
+            if (avail == 0) {
+                break; // done
+            }
+            char *dst = vstr_add_len(&vstr, avail);
+            DWORD got = 0;
+            if (!WinHttpReadData(req, dst, avail, &got)) {
+                ok = FALSE;
+                break;
+            }
+            vstr.len -= (avail - got); // trim short read
         }
-        if (avail == 0) {
-            break; // done
-        }
-        char *dst = vstr_add_len(&vstr, avail);
-        DWORD got = 0;
-        if (!WinHttpReadData(req, dst, avail, &got)) {
-            ok = FALSE;
-            break;
-        }
-        vstr.len -= (avail - got); // trim short read
+        nlr_pop();
+    } else {
+        // vstr_add_len raises MemoryError when the response outgrows the heap; release the handles first.
+        WinHttpCloseHandle(req);
+        WinHttpCloseHandle(conn);
+        WinHttpCloseHandle(ses);
+        nlr_jump(nlr.ret_val);
     }
 
     DWORD err = ok ? 0 : GetLastError();
