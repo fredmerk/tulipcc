@@ -99,26 +99,44 @@ extern void destroy_window(void);
 extern int8_t unix_display_flag;
 extern SDL_Window *window; // global in unix_display.c; NULL when headless
 
-static void play_test_notes(void) {
+// A failed wait returns immediately, so it is reported once from this control thread (never the render
+// callback) and converted into AUDIO_FAILED plus a normal shutdown request.
+static DWORD wait_audio_stop(DWORD timeout_ms) {
+    DWORD wait = WaitForSingleObject(audio_stop_event, timeout_ms);
+    if (wait == WAIT_FAILED) {
+        DWORD error = GetLastError();
+        fprintf(stderr, "Native audio control wait failed (%lu)\n", (unsigned long)error);
+        InterlockedExchange(&audio_status, AUDIO_FAILED);
+        InterlockedExchange(&shutdown_requested, 1);
+    }
+    return wait;
+}
+
+// Returns false if a wait failed (already reported); stop requests end the sequence early and still return true.
+static bool play_test_notes(void) {
     enum { NOTE_ON = 0x90, NOTE_OFF = 0x80, MIDDLE_C = 60, VELOCITY = 90,
            STARTUP_SETTLE_MS = 900, HELD_MS = 1100, RELEASE_MS = 850 };
     uint8_t on[] = {NOTE_ON, MIDDLE_C, VELOCITY};
     uint8_t off[] = {NOTE_OFF, MIDDLE_C, 0};
-    if (WaitForSingleObject(audio_stop_event, STARTUP_SETTLE_MS) != WAIT_TIMEOUT) return;
+    DWORD wait = wait_audio_stop(STARTUP_SETTLE_MS);
+    if (wait != WAIT_TIMEOUT) return wait != WAIT_FAILED;
     tulip_win_midi_route(on, sizeof(on));
     puts("Native MIDI Note On");
     fflush(stdout);
-    if (WaitForSingleObject(audio_stop_event, HELD_MS) != WAIT_TIMEOUT) return;
+    wait = wait_audio_stop(HELD_MS);
+    if (wait != WAIT_TIMEOUT) return wait != WAIT_FAILED;
     tulip_win_midi_route(off, sizeof(off));
     puts("Native MIDI Note Off");
     fflush(stdout);
-    if (WaitForSingleObject(audio_stop_event, RELEASE_MS) != WAIT_TIMEOUT) return;
+    wait = wait_audio_stop(RELEASE_MS);
+    if (wait != WAIT_TIMEOUT) return wait != WAIT_FAILED;
     tulip_win_midi_route(on, sizeof(on));
-    if (WaitForSingleObject(audio_stop_event, HELD_MS) != WAIT_TIMEOUT) return;
+    wait = wait_audio_stop(HELD_MS);
+    if (wait != WAIT_TIMEOUT) return wait != WAIT_FAILED;
     tulip_win_midi_release_notes();
     puts("Native MIDI release recovery");
     fflush(stdout);
-    WaitForSingleObject(audio_stop_event, RELEASE_MS);
+    return wait_audio_stop(RELEASE_MS) != WAIT_FAILED;
 }
 
 static void *run_native_audio(void *unused) {
@@ -148,26 +166,13 @@ static void *run_native_audio(void *unused) {
 #endif
     InterlockedExchange(&audio_status, AUDIO_READY);
     if (run_mode == RUN_NATIVE_TEST) {
-        play_test_notes();
+        bool waits_ok = play_test_notes();
         InterlockedExchange(&shutdown_requested, 1);
-        // Keep AMY alive until the main thread stops delivering UI events.
-        WaitForSingleObject(audio_stop_event, INFINITE);
+        // Keep AMY alive until the main thread stops delivering UI events. A failure is reported by the helper.
+        if (waits_ok) wait_audio_stop(INFINITE);
     } else {
         DWORD wait_ms = midi_input_id >= 0 ? MIDI_POLL_MS : INFINITE;
-        for (;;) {
-            DWORD wait = WaitForSingleObject(audio_stop_event, wait_ms);
-            if (wait == WAIT_TIMEOUT) {
-                tulip_win_midi_poll();
-                continue;
-            }
-            if (wait == WAIT_FAILED) {
-                // Report from this control thread, not the render callback, then request normal shutdown.
-                fprintf(stderr, "Native audio control wait failed (%lu)\n", GetLastError());
-                InterlockedExchange(&audio_status, AUDIO_FAILED);
-                InterlockedExchange(&shutdown_requested, 1);
-            }
-            break;
-        }
+        while (wait_audio_stop(wait_ms) == WAIT_TIMEOUT) tulip_win_midi_poll();
     }
 #ifdef MODULA_NATIVE_LVGL
     // The main thread has ended frame and pointer delivery before signaling stop.
@@ -647,14 +652,13 @@ audio_exit:
     pthread_join(audio_thread, NULL);
     CloseHandle(audio_stop_event);
     win_midi_stop();
-#ifdef MODULA_NATIVE_LVGL
-    if (InterlockedCompareExchange(&audio_status, AUDIO_STARTING, AUDIO_STARTING) == AUDIO_FAILED) win_exit_code = 1;
-#else
+#ifndef MODULA_NATIVE_LVGL
     InterlockedExchange(&native_stopped, 1);
     if (vm_started) {
         pthread_join(mp_thread_id, NULL);
     }
 #endif
+    if (InterlockedCompareExchange(&audio_status, AUDIO_STARTING, AUDIO_STARTING) == AUDIO_FAILED) win_exit_code = 1;
 
     if (midi_input_id >= 0 || midi_output_id >= 0) {
         win_midi_stats stats = win_midi_get_stats();
