@@ -1035,7 +1035,9 @@ STATIC mp_obj_t tulip_bg_scroll(size_t n_args, const mp_obj_t *args) {
             y_speeds[line_no] = 0;
         }
     } else {
-        uint16_t line_no = mp_obj_get_int(args[0]);
+        mp_int_t line = mp_obj_get_int(args[0]);
+        if (line < 0 || line >= V_RES) mp_raise_ValueError(MP_ERROR_TEXT("line"));
+        uint16_t line_no = (uint16_t)line;
         uint16_t x_offset = mp_obj_get_int(args[1]);
         uint16_t y_offset = mp_obj_get_int(args[2]);
         int16_t x_speed = mp_obj_get_int(args[3]);
@@ -1051,9 +1053,10 @@ STATIC mp_obj_t tulip_bg_scroll(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_obj, 0, 5, tulip_bg_scroll);
 
 STATIC mp_obj_t tulip_bg_scroll_x_speed(size_t n_args, const mp_obj_t *args) {
-    uint16_t line_no = mp_obj_get_int(args[0]);
+    mp_int_t line = mp_obj_get_int(args[0]);
+    if (line < 0 || line >= V_RES) mp_raise_ValueError(MP_ERROR_TEXT("line"));
     int16_t x_speed = mp_obj_get_int(args[1]);
-    x_speeds[line_no] = x_speed;
+    x_speeds[(uint16_t)line] = x_speed;
     return mp_const_none;
 }
 
