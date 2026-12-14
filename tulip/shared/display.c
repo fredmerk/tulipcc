@@ -266,7 +266,10 @@ bool IRAM_ATTR display_bounce_empty(void *bounce_buf, int pos_px, int len_bytes,
                     uint16_t sprite_h = sprite_h_px[s];
                     uint16_t sprite_x = sprite_x_px[s];
                     uint16_t sprite_y = sprite_y_px[s];
-                    if(sprite_start >= SPRITE_RAM_BYTES || (uint32_t)sprite_w * sprite_h > SPRITE_RAM_BYTES - sprite_start) continue;
+                    // A sprite at or beyond the right edge draws nothing; skipping it also keeps x+w below 65536,
+                    // so the uint16_t column counter below cannot wrap (mouse and Python positions are not
+                    // bounded by the same check).
+                    if(sprite_start >= SPRITE_RAM_BYTES || sprite_x >= H_RES || (uint32_t)sprite_w * sprite_h > SPRITE_RAM_BYTES - sprite_start) continue;
                     if(y >= sprite_y && y < sprite_y+sprite_h) {
                         // this sprite is on this line 
                         // compute x and y (relative to the sprite!)
