@@ -67,19 +67,26 @@ uint8_t last_midi_len[MIDI_QUEUE_DEPTH];
 int16_t midi_queue_head;
 int16_t midi_queue_tail;
 
+// The queue has two writers of midi_queue_head: the consumer (the VM) and, on overflow, the producer
+// (AMY's MIDI/USB task or the Windows audio control thread). Both sides therefore use one atomic section,
+// which on ESP32 also excludes the other core. The web build is single threaded and defines no section.
+#ifdef __EMSCRIPTEN__
+#define MIDI_QUEUE_LOCK() ((mp_uint_t)0)
+#define MIDI_QUEUE_UNLOCK(state) ((void)(state))
+#else
+#define MIDI_QUEUE_LOCK() MICROPY_BEGIN_ATOMIC_SECTION()
+#define MIDI_QUEUE_UNLOCK(state) MICROPY_END_ATOMIC_SECTION(state)
+#endif
+
 uint8_t tulip_midi_read_short(uint8_t bytes[MAX_MIDI_BYTES_PER_MESSAGE]) {
     uint8_t len = 0;
-    #ifdef TULIP_WINDOWS_PORT
-    mp_uint_t atomic_state = MICROPY_BEGIN_ATOMIC_SECTION();
-    #endif
+    mp_uint_t atomic_state = MIDI_QUEUE_LOCK();
     if (midi_queue_head != midi_queue_tail) {
         len = last_midi_len[midi_queue_head];
         memcpy(bytes, last_midi[midi_queue_head], len);
         midi_queue_head = (midi_queue_head + 1) % MIDI_QUEUE_DEPTH;
     }
-    #ifdef TULIP_WINDOWS_PORT
-    MICROPY_END_ATOMIC_SECTION(atomic_state);
-    #endif
+    MIDI_QUEUE_UNLOCK(atomic_state);
     return len;
 }
 
@@ -269,9 +276,7 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
         tulip_sysex_len = c;
         if(MP_STATE_PORT(midi_callback)!=NULL) mp_sched_schedule(MP_STATE_PORT(midi_callback), mp_const_true);
     } else {
-        #ifdef TULIP_WINDOWS_PORT
-        mp_uint_t atomic_state = MICROPY_BEGIN_ATOMIC_SECTION();
-        #endif
+        mp_uint_t atomic_state = MIDI_QUEUE_LOCK();
         memcpy(last_midi[midi_queue_tail], data, len);
         last_midi_len[midi_queue_tail] = len;
         midi_queue_tail = (midi_queue_tail + 1) % MIDI_QUEUE_DEPTH;
@@ -279,8 +284,8 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
             // Loss here only affects Python observers, after native routing.
             midi_queue_head = (midi_queue_head + 1) % MIDI_QUEUE_DEPTH;
         }
+        MIDI_QUEUE_UNLOCK(atomic_state);
         #ifdef TULIP_WINDOWS_PORT
-        MICROPY_END_ATOMIC_SECTION(atomic_state);
         mp_sched_schedule_node(&midi_notify_node, notify_midi_vm);
         #else
         if (MP_STATE_PORT(midi_callback) != MP_OBJ_NULL) {
