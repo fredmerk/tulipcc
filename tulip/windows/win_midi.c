@@ -159,7 +159,13 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             if (midiOutShortMsg(output, packed)) InterlockedIncrement(&errors);
             else InterlockedIncrement(&output_sent);
         }
-        MsgWaitForMultipleObjectsEx(1, &stop, output ? 2 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (MsgWaitForMultipleObjectsEx(1, &stop, output ? 2 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED) {
+            // A failed wait returns immediately, so continuing would spin. Mark the session inactive and exit.
+            InterlockedIncrement(&errors);
+            InterlockedExchange(&running, 0);
+            fprintf(stderr, "MIDI worker wait failed (%lu)\n", GetLastError());
+            break;
+        }
     }
     if (input) {
         checked("midiInStop", midiInStop(input));
