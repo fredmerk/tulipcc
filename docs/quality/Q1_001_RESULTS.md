@@ -3,7 +3,7 @@
 Status: **IMPLEMENTED — PENDING BUILD AND FUNCTIONAL VALIDATION**
 
 Base commit: `f63664fa` (M1-009C) on `quality/error-handling`.
-Scope note: static audit plus targeted corrections (revision 5, final concurrency and lifecycle closure review, from `3aaf2c41`). No build, test, or runtime execution was performed. Compilation and functional validation are pending (see [Q1_001_VALIDATION.md](./Q1_001_VALIDATION.md)).
+Scope note: static audit plus targeted corrections (revision 6, final residual memory safety corrections, from `93b839b7`). No build, test, or runtime execution was performed. Compilation and functional validation are pending (see [Q1_001_VALIDATION.md](./Q1_001_VALIDATION.md)).
 
 ## 1. Scope of reviewed source
 
@@ -54,6 +54,9 @@ Reviewed only in part, deferred to a follow-up audit:
 | Q1-A10 | High | Confirmed | PNG dimensions, allocation limit and destination capacity unchecked | Corrected (`90317637`) |
 | Q1-A11 | High | Confirmed | WinHTTP handles leaked when conversion or response growth raises | Corrected (`74c8eda0`) |
 | Q1-A12 | High | Confirmed | Sequencer hook could divide by zero, schedule a half-published deferred call (NULL argument) or a callback the VM was removing | Corrected (`dc486fe8`) |
+| Q1-A13 | High | Confirmed | `tulip.tfb_str` wrote and read the text frame buffer at an unchecked position and for an unchecked length (Q1-002 R-1) | Corrected (`16ba8a9b`) |
+| Q1-A14 | High | Confirmed | `tulip.cv_local` indexed two-entry arrays with an unchecked `uint8_t` channel; AMYboard, web and VCV builds only (R-2) | Corrected (`08cdf67c`) |
+| Q1-A15 | Medium | Confirmed (Python path), suspected (wire path) | Web `cv_input_hook` and `tulip.cv_in` channel unchecked / narrowed (R-3) | Corrected (`9c4f78ca`) |
 
 Register entries (existing IDs):
 
@@ -77,7 +80,9 @@ Register entries (existing IDs):
 | ARCH-002 | High | Task creation already checked; display-task start wait deferred |
 | Others | various | Out of scope or legacy Python, with reasons in the audit report §7 |
 
-Critical: 1 new (Q1-A08, corrected). High: 4 new (Q1-A09, A10, A11, A12, corrected). Medium: 2 new (Q1-A04, Q1-A06). Low: 5 new (Q1-A01, A02, A03, A05, A07).
+Critical: 1 new (Q1-A08, corrected). High: 6 new (Q1-A09 to A14, corrected). Medium: 3 new (Q1-A04, Q1-A06, Q1-A15; A15 corrected). Low: 5 new (Q1-A01, A02, A03, A05, A07).
+
+**Erratum to the revision 5 results:** revision 5 stated that no confirmed Critical or High C item with an unambiguous local fix remained. That was wrong: the Q1-002 simplification review found Q1-A13 and Q1-A14 (and Q1-A15), corrected in revision 6. The Q1-001 sweep of the Python bindings was pattern driven, not a full read, so the same class may exist in bindings not yet read (audit §7).
 
 Overlaps with existing register entries are listed in the audit report §1.2.
 
@@ -96,6 +101,7 @@ Corrected (source changes, each in its own commit):
 - MEM-008: MIDI lengths above `UINT16_MAX` and list values outside 0-255 are rejected before allocation or transmission.
 - Q1-A08: sprite registration, drawing callback and sprite RAM loaders are bounded (and a sprite at or beyond the right edge is skipped). Q1-A09: `bg_bitmap`/`bg_blit`/`check_dim_xywh`. Q1-A10: PNG header, size and destination checks. Q1-A11: WinHTTP handle leak.
 - Q1-A12: sequencer and deferred-call slots are published and cleared in a fixed order with release/acquire accesses, the hook reads the period once, and a removed callback stays rooted until its slot is removed again. No lock was added to the hook.
+- Q1-A13: `tulip.tfb_str` validates its position in the wide type and the string length against the table. Q1-A14: `tulip.cv_local` validates its channel against the real array size, converts its float before writing, and stores value before flag. Q1-A15: the web `cv_input_hook` returns 0 outside its array and `tulip.cv_in` checks in the wide type.
 - CODE-001, EXC-006, GFX-002: MIDI queue atomic section, deferred call kept pending when the scheduler is full, every scheduler-pending access atomic (interrupt-safe, lock-free).
 - MEM-006 (revision 5): render hooks read each mapping byte once; `external_map` is published in order; the VCV `sysex_buffer` is static storage so the AMY parser can never find it NULL.
 
@@ -108,7 +114,7 @@ Deferred or not changed (full table with reasons and alternatives: audit report 
 
 Policy documented: a failed console wait (Q1-A03) is treated as end of input (`CHAR_CTRL_D`). A failed audio-control wait (Q1-A02) shuts down with exit code 1. A failed MIDI-worker wait (Q1-A01) stops the worker. Invalid image, bitmap, sprite, CV and MIDI arguments raise `ValueError` rather than being wrapped or skipped silently.
 
-Regression risk: MEM-004, MEM-005, MEM-006, MEM-007, MEM-008, Q1-A08, Q1-A09 and Q1-A10 add `ValueError`, `RuntimeError` or `MemoryError` for inputs that previously caused out-of-bounds access, silent wrapping, silent skipping, NULL dereference or leaks. Python code that relied on a wrap or silent skip (a MIDI list element `256` or `-1`; a negative or oversized `bg_png` position; a `bg_bitmap` rectangle partly off the background; a sprite registered past sprite RAM or with a bad number; `set_cv_synth` with synth 32 or more) now raises. A sprite that exactly fills the remaining sprite RAM is now loaded. MEM-003 and Q1-A10 raise on decode failures, missing files and oversized images that previously crashed, leaked or drew garbage. Valid inputs follow the same path. Q1-A01 and Q1-A02 change behaviour only when a wait fails; the Q1-A02 exit-code check now also applies to the VM Windows build. CODE-001 adds a critical section of at most three bytes. The sprite callback change adds a few integer operations per visible sprite per line. MEM-007 and MEM-008 are in the `#ifndef MODULA_NATIVE_LVGL` region of `modtulip.c`, so they apply to the VM Windows and ESP32 builds, not the native LVGL binary.
+Regression risk: MEM-004, MEM-005, MEM-006, MEM-007, MEM-008, Q1-A08, Q1-A09, Q1-A10, Q1-A13 and Q1-A14 add `ValueError`, `RuntimeError` or `MemoryError` for inputs that previously caused out-of-bounds access, silent wrapping, silent skipping, NULL dereference or leaks. Python code that relied on a wrap or silent skip (a MIDI list element `256` or `-1`; a negative or oversized `bg_png` position; a `bg_bitmap` rectangle partly off the background; a sprite registered past sprite RAM or with a bad number; `set_cv_synth` with synth 32 or more; `tfb_str` outside the text grid or running past the end of it; `cv_local` with a channel other than 0 or 1) now raises. `tulip.cv_in` outside 0 and 1 still returns 0.0. A sprite that exactly fills the remaining sprite RAM is now loaded. MEM-003 and Q1-A10 raise on decode failures, missing files and oversized images that previously crashed, leaked or drew garbage. Valid inputs follow the same path. Q1-A01 and Q1-A02 change behaviour only when a wait fails; the Q1-A02 exit-code check now also applies to the VM Windows build. CODE-001 adds a critical section of at most three bytes. The sprite callback change adds a few integer operations per visible sprite per line. MEM-007 and MEM-008 are in the `#ifndef MODULA_NATIVE_LVGL` region of `modtulip.c`, so they apply to the VM Windows and ESP32 builds, not the native LVGL binary.
 
 
 ## 5. Modified files
@@ -118,7 +124,7 @@ Regression risk: MEM-004, MEM-005, MEM-006, MEM-007, MEM-008, Q1-A08, Q1-A09 and
 - `tulip/windows/win_mphal.c` (Q1-A03)
 - `tulip/windows/juno_module.c` (Q1-A05)
 - `tulip/windows/win_http.c` (Q1-A07, Q1-A11)
-- `tulip/shared/modtulip.c` (MEM-003, MEM-004, MEM-005, MEM-006, MEM-007, MEM-008, Q1-A08, Q1-A09, Q1-A10, GFX-002)
+- `tulip/shared/modtulip.c` (MEM-003, MEM-004, MEM-005, MEM-006, MEM-007, MEM-008, Q1-A08, Q1-A09, Q1-A10, Q1-A13, Q1-A14, Q1-A15, GFX-002)
 - `tulip/shared/display.c` (Q1-A08, Q1-A09)
 - `tulip/shared/amy_connector.c`, `amy_connector.h` (MEM-006, CODE-001)
 - `tulip/shared/tsequencer.c`, `tsequencer.h` (EXC-006, Q1-A12)
@@ -128,7 +134,7 @@ No third-party, submodule, or licence files were changed. `docs/audit/FINDINGS.m
 
 ## 6. Commit identifiers
 
-Commits on `quality/error-handling` (revisions 1 to 4 were pushed; revision 5 is pushed with the documentation commit below):
+Commits on `quality/error-handling` (revisions 1 to 5 were pushed; revision 6 is pushed with the documentation commit below):
 
 | Commit | Finding | Summary |
 |--------|---------|---------|
@@ -163,11 +169,15 @@ Commits on `quality/error-handling` (revisions 1 to 4 were pushed; revision 5 is
 | `82d9dcc6` | GFX-002 | Atomic release and undo for the scheduler-pending words |
 | `16cdef98` | Q1-A08 | Skip sprites at or beyond the right edge |
 | `345f1c19` | MEM-006 | Single-read CV mapping bytes, ordered `external_map` publication, static VCV `sysex_buffer` |
-| see `git log` (docs commit) | docs | Revision 5 audit, results and validation documents |
+| `93b839b7` | docs | Revision 5 audit, results and validation documents |
+| `16ba8a9b` | Q1-A13 (R-1) | Validate `tulip.tfb_str` position and string length |
+| `08cdf67c` | Q1-A14 (R-2) | Validate the `tulip.cv_local` channel; convert before writing |
+| `9c4f78ca` | Q1-A15 (R-3) | Bound the web `cv_input_hook` and `tulip.cv_in` |
+| see `git log` (docs commit) | docs | Revision 6 audit, results and validation documents |
 
 `90317637` covers four finding identifiers in one file; the hunks could not be split without interactive staging, and the commit message lists each.
 
-The revision 5 documentation commit ID is recorded by `git log` once committed.
+The revision 6 documentation commit ID is recorded by `git log` once committed. The three revision 6 corrections were made on `quality/error-handling` only; `quality/simplification` was neither merged nor rebased, so its diff will need to be reconciled with these changes in `modtulip.c` when it is merged (its A-03 and A-05 touch the same file).
 
 ## 7. Static verification
 
@@ -180,7 +190,8 @@ Performed (static only; nothing compiled or executed):
 - Checked the native source set in `tulip/windows/Makefile` and `tulip/shared/tulip.mk`, and the `MODULA_NATIVE_LVGL` preprocessor regions of `modtulip.c`, to decide which changes apply to which build.
 - `git diff --check` on each code commit and on the cumulative range: clean.
 - Resource ownership review of the MEM-007, MEM-003 and Q1-A11 cleanup paths (buffers and handles released on every exception path; `nlr_push`/`nlr_pop`).
-- Independent static code reviews of the revision 4 and revision 5 diffs by a separate reviewer agent (not a compiler). The first found one behaviour regression (`bg_blit`), corrected in `ed388ea3`; the second reported no defects.
+- Independent static code reviews of the revision 4, 5 and 6 diffs by a separate reviewer agent (not a compiler). The first found one behaviour regression (`bg_blit`), corrected in `ed388ea3`; the second and third reported no defects. For revision 6 the reviewer confirmed the bounds arithmetic in `tulip_tfb_str`, that valid previous inputs behave identically, and the out-of-range convention (0 / 0.0) on the AMYboard, web and VCV builds.
+- Revision 6 contract checks: the `TFB*` allocation sizes and `TFB_ROWS` / `TFB_COLS` definitions (`display.h`, `display_init`), `display_tfb_update(int8_t)` against `TFB_ROWS`, the declarations and definitions of `cv_local_value` / `cv_local_override` on the AMYboard hardware (`amyboard_support.c`), web and VCV builds, AMY's `AMY_MAX_CV_IN` and its call sites of the coef hook (`cv_trigger.c`), and the hardware and VCV `cv_input_hook` guards.
 
 Not performed:
 
@@ -197,6 +208,8 @@ Not performed:
 - AUD-001..005 and BUILD-001: third-party AMY. Present in the pinned revision; to be reported upstream.
 - MEM-006 residual: non-Windows `unix_display_init` ignoring `display_init()`. ARCH-002 residual: the ESP32 display-task start wait has no timeout.
 - Memory-ordering and interrupt-context claims (release/acquire publication, lock-free `sched_claim` from the vsync callback, the sequencer retired-callback root) rest on code reading and two independent static reviews; they have not been exercised on dual-core ESP32 hardware, where such races actually occur.
+- **Outstanding concurrency concerns, restated (audit §3, Revision 6):** (a) CV mapping bytes (`external_map`, `cv_synth_map`, `cv_local_override`) are plain byte accesses between the VM task and the render thread with no fences, and `cv_local_value` plus `cv_local_override` are two separate words (value now stored first, but not with release/acquire); `run_amy` clears the maps with `memset` on a restart; (b) sequencer callback lifetime: the retired-callback root relies on a window believed unreachable and untested under a collect-on-every-allocation build, `tsequencer_init()` clears slots while a hook could run, a remove-then-add into one slot can fire the new callback once at the old period, and `mp_obj_new_int(tick_count)` allocates in the hook after about 144 days. None of these is resolved or validated.
+- **Binding sweep is not exhaustive.** Revision 6 exists because the Q1-001 sweep missed three bindings. Other bindings in `modtulip.c` that narrow arguments before use were not all read (audit §7). A complete read of the module is recommended before a release.
 - ESP32 behaviour of the changes is unverified: the CODE-001 critical section, the render-hook guards, the sprite callback snapshot (IRAM function, timing under the 28 MHz pixel clock), and the `external_map` reuse. These need hardware runs.
 - Short reads: `read_png_file` treats a single short read as `OSError(EIO)`. If a VFS legitimately returns fewer bytes than the file size in one call, large PNG files would now fail instead of failing later in the decoder. Verify with a large file on each target.
 - Behaviour changes that raise where scripts previously got a silent result (see §4). Bundled Python apps and examples were not exercised; run them on a VM build before release.
