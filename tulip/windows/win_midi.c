@@ -161,9 +161,10 @@ static DWORD WINAPI run_midi_worker(void *unused) {
         }
         if (MsgWaitForMultipleObjectsEx(1, &stop, output ? 2 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED) {
             // A failed wait returns immediately, so continuing would spin. Mark the session inactive and exit.
+            DWORD error = GetLastError();
             InterlockedIncrement(&errors);
             InterlockedExchange(&running, 0);
-            fprintf(stderr, "MIDI worker wait failed (%lu)\n", GetLastError());
+            fprintf(stderr, "MIDI worker wait failed (%lu)\n", (unsigned long)error);
             break;
         }
     }
