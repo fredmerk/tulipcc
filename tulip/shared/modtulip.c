@@ -1466,8 +1466,6 @@ extern uint8_t spriteno_activated; // tells the drawing loop to look at sprites
 STATIC mp_obj_t tulip_sprite_register(size_t n_args, const mp_obj_t *args) {
     mp_int_t spriteno = mp_obj_get_int(args[0]);
     mp_int_t mem_pos = mp_obj_get_int(args[1]);
-    // The drawing loop activates every sprite below spriteno_activated and reads these arrays unchecked
-    // (collision bits are written too), so a bad number must not reach spriteno_activated.
     if (spriteno < 0 || spriteno >= SPRITES) mp_raise_ValueError(MP_ERROR_TEXT("sprite"));
     if (n_args == 3) mp_raise_TypeError(MP_ERROR_TEXT("width and height go together"));
     uint16_t width = sprite_w_px[spriteno];
@@ -1479,13 +1477,13 @@ STATIC mp_obj_t tulip_sprite_register(size_t n_args, const mp_obj_t *args) {
     // The sprite's pixels (width*height from mem_pos) must lie inside sprite RAM.
     if (mem_pos < 0 || mem_pos > SPRITE_RAM_BYTES || (uint32_t)width * height > (uint32_t)(SPRITE_RAM_BYTES - mem_pos))
         mp_raise_ValueError(MP_ERROR_TEXT("sprite range"));
-    if(spriteno_activated < spriteno+1)
-        spriteno_activated = spriteno+1;
     sprite_mem[spriteno] = mem_pos;
     if(n_args > 2) {
         sprite_w_px[spriteno] = width;
         sprite_h_px[spriteno] = height;
     }
+    if (spriteno_activated < spriteno + 1)
+        spriteno_activated = spriteno + 1;
     return mp_const_none;
 }
 
