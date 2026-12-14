@@ -5,6 +5,7 @@ Branch: `quality/error-handling` (base `f63664fa`, M1-009C).
 Revision 2: scope extended to the native build sources compiled through `tulip.mk`, the existing register (MEM, CODE, AUD, LIFE) reassessed, AMY and Juno contracts verified against `amy/src/`, and Q1-A01, A02, A03, A05 and MEM-004, MEM-005, MEM-007 corrected (see §6 and §7).
 Revision 3 (final focused review): readers of the MIDI worker `running` flag reviewed; every `audio_stop_event` wait now checked (Q1-A02); `GetLastError()` capture order fixed in all Windows failure paths (Q1-A01, A02, A03, new Q1-A07); MIDI length and byte-domain checks (MEM-007/MEM-008); MEM-001 re-verified; PNG file and decode failure handling (MEM-003); `external_map` write guarded (MEM-006). Still static verification only.
 Revision 4 (extended systematic audit, starting from `be44e515`): `external_map` lifecycle and CV channel domain on all platforms (MEM-006); the full PNG, bitmap and sprite chain (Q1-A08, Q1-A09, Q1-A10, MEM-003); WinHTTP handle leak (Q1-A11, SEC-006); disposition of every remaining entry in `docs/audit/FINDINGS.md` (§7), with CODE-001, EXC-006 and GFX-002 corrected. Still static verification only; nothing compiled or run.
+Revision 5 (final concurrency and lifecycle closure review, starting from `3aaf2c41`): synchronization of `external_map` and `cv_synth_map`, the VCV `sysex_buffer`, the sequencer and deferred-call slots (new Q1-A12), `sched_claim`, and sprite descriptors against the display callback; residual Critical and High register entries re-checked. Static verification only.
 
 ## 1. Scope
 
@@ -252,6 +253,39 @@ Corrections: osc, channel and synth are validated as `mp_int_t` before narrowing
 - **GFX-002 (`8ce2d0d3`).** `sched_claim` read and stored the pending stamp separately. It is now one `__atomic_compare_exchange_n`; a lost exchange means another core already queued the request.
 - **Validation:** sequence-tagged MIDI burst across both cores until overflow; saturate the scheduler and confirm a deferred call runs once the queue drains; concurrent VSYNC and touch producers with a counter of queued requests. **NOT EXECUTED.**
 
+### Revision 5 — concurrency and lifecycle closure review
+
+Execution contexts, as found: the **VM task** (Python bindings), the **AMY render/sequencer thread** (hooks), the **ESP32 LCD vsync callback**, which is interrupt context (`esp_lcd` `on_vsync` -> `display_frame_done` -> `display_frame_done_generic` -> `tulip_frame_isr`), the **LCD bounce callback** (`display_bounce_empty`), the **touch task**, and on Windows the **audio control thread**. On Windows the atomic section is a non-recursive mutex, so no new code nests it around `mp_sched_schedule`.
+
+**1. `external_map` and `cv_synth_map` (commit `345f1c19`).** Writers: `run_amy` (init and restart, clears), the VM setters (single byte stores). Reader: the render hook. Findings:
+- *Confirmed (Medium):* both hooks read a mapping byte twice, once for the `> 0` test and once for `- 1`. A concurrent clear between the reads yields channel 255, which AMYboard writes to CV2 (`cv_channel == 0 ? 0x02 : 0x04`). Fixed by reading each byte once; no lock.
+- The map pointer and `external_map_len` were published with plain stores after the allocation, and the new map was cleared after it was published. The reader now loads both with acquire; `run_amy` clears the map, then publishes the pointer, then the length, with release stores. The map is never freed or resized, so a reader holding a pointer always has valid memory.
+- Repeated initialisation: a restart reuses and clears the map and clears `cv_synth_map` (byte stores, so a concurrent reader sees each byte as old or zero); the VCV variant now clears `cv_synth_map` before `amy_start` as well.
+- Setters write single bytes; no multi-byte invariant spans the map and `cv_synth_map`, so a stale read is a one-block routing difference, not unsafe.
+- Pre-existing, not changed: the ESP32 render hook performs a blocking `i2c_master_write_to_device` (up to 10 ms timeout) on the render path. That is an existing design constraint of the CV feature, outside this closure; recorded in §7.
+
+**2. VCV `sysex_buffer` (commit `345f1c19`).** *Confirmed (High, conditional):* AMY's parser sets `sysex_flag` on any `0xF0` and writes `sysex_buffer[sysex_len++]` with no NULL check (`amy_midi.c:382-383`), and `parse_sysex` dereferences it; `run_amy(void)` cannot report an allocation failure, so a logged failure still ended in a NULL write on the first SysEx. Options considered: abort (unrecoverable policy for a 16 KiB allocation), skip `amy_start` (the host then renders an unstarted engine), or remove the failure mode. Chosen: static storage of `MAX_SYSEX_BYTES`, assigned before `amy_start`. Verified safe: `stop_midi` is a no-op in this build (`vcvrack/src/amy_stubs.c`, `Makefile.mp` line 98), so AMY never frees it, and the parser bound is `sysex_len < MAX_SYSEX_BYTES - 1`. If a build ever linked AMY's real `linux_midi.c`, which frees it, the static buffer must not be used; noted in the code comment. The ESP32 and Pico `run_midi` in AMY allocate it unchecked (AUD-001 class, third-party).
+
+**3. Sequencer and deferred-call slots (Q1-A12, commit `dc486fe8`).** *Confirmed (High):*
+- `sequencer_period[i]` was tested non-zero and then used as the divisor in a second read; `tulip.seq_remove_callback(s)` stores 0 from the VM task, so the AMY thread could divide by zero (a trap on x86 and on ESP32-S3). The hook now takes one acquire snapshot of the period.
+- `tulip_defer` stored the callback before the argument and deadline, so the hook could schedule it with a NULL argument and a stale deadline (0 after the previous use). Slots are now published callback-last with a release store, and the hook clears them callback-last (the callback is the "slot is free" flag the VM reads).
+- Sequencer add published the callback before the tick and period, and remove cleared the callback before the period. Add now stores tick, callback, then period (release); remove zeroes the period first.
+- Callback lifetime: the hook copies a callback pointer from a GC root and passes it to `mp_sched_schedule`; the VM can clear the root and run a collection in between, and the object would be freed before it is queued. Taking the atomic section around read and schedule would nest it (the scheduler takes it internally; the Windows mutex is not recursive) and would add a lock to the sequencer hook. Instead a removed callback stays rooted in a new `sequencer_retired[slot]` array until the slot is next removed. Deferred calls need no retirement: only the hook clears a slot, after the scheduler queue (also a root) holds the callback.
+- Slot management moved to `tsequencer_defer/add/remove` so the publication order is in one place; `tulip_seq_add_callback` converts its integer arguments before claiming a slot (`mp_obj_get_int` can raise).
+- Remaining, deferred (Low): `mp_obj_new_int(tick_count)` allocates on the MicroPython heap from the hook once the tick count exceeds the small-integer range (about 144 days of uptime at 108 BPM and 48 PPQ). Clamping would change the value Python sees, so the decision is left open.
+
+**4. `sched_claim` (commits `8ce2d0d3`, `82d9dcc6`).** Accesses to the three pending words: claim (compare-exchange), handler release (`= 0`, VM task), and undo after a refused `mp_sched_schedule` (`= 0`, ISR or task). The release and undo were plain stores mixed with the atomic claim, and the undo could erase a newer claim. All accesses now use `__atomic` builtins; `sched_claim` returns the stamp it stored, and `sched_unclaim` compare-exchanges that stamp to 0, so only the caller's own claim is cleared. The handler release stays an unconditional release store by design (it must reopen the word whichever stamp is there). `tulip_touch_isr` now reads the touch callback once. ESP32 interrupt-context compatibility: the builtins compile to lock-free 32-bit operations (`S32C1I` on xtensa), `get_ticks_ms` is `esp_timer_get_time` (interrupt safe), and no FreeRTOS call was added, so the vsync callback path is unchanged in kind. `mp_sched_schedule` already takes `mp_atomic_mux` from that context in the existing design; that is not new and was not changed. The CODE-001 atomic section is on the MIDI input path (a task), not in an interrupt.
+
+**5. Sprite descriptors against the display callback (commit `16cdef98`, with `27188e5a`).** Descriptor fields (`sprite_mem`, `w`, `h`, `x`, `y`, `vis`) are written independently by the VM task, by `display_frame_done_generic` (mouse sprite, interrupt context) and by `display_reset_sprites`, and read by the bounce callback. The callback takes one snapshot per sprite and rejects any snapshot that does not fit sprite RAM (`mem < RAM` and `w*h <= RAM - mem`), so any mix of old and new fields reads inside `sprite_ram`; the loop is clamped to `SPRITES`. New in this revision: a sprite with `x >= H_RES` is skipped. The mouse position is written to `sprite_x_px[0]` without the `check_dim_xy` that Python moves go through, and `x` near 65535 with width up to 32768 wrapped the `uint16_t` column counter, an endless loop in the callback. Remaining visual tearing for one frame during an update is accepted (GFX-005). `enable_mouse_pointer` increments `spriteno_activated` non-atomically from the VM task; the value is only used through the `SPRITES` clamp, so a lost update is not a memory-safety issue.
+
+**6. Remaining Critical and High entries in the register.** Re-read against the code after items 1-5:
+- Corrected here or earlier: MEM-001..008, CODE-001, CODE-002, EXC-006, GFX-002, ARCH-002 (task creation), BUILD-001 (unreachable), plus Q1-A08 to Q1-A12.
+- Third-party, present in the pinned AMY: AUD-001 to AUD-003 (and AMY's own unchecked `sysex_buffer` allocation in `run_midi` on ESP32 and Pico). Not modifiable here.
+- MIDI-001 (SysEx single buffer): evidence reviewed. `tulip_sysex_len` is at most `MAX_SYSEX_BYTES + 2` and the buffer holds `MAX_SYSEX_BYTES + 2` bytes, so an overwrite during `sysex_in` can tear message content but cannot read out of bounds. It is a data-integrity and policy question (overwrite, drop newest, or a ring), and the 16 KiB copy cannot go inside a critical section on ESP32. No memory-safety defect, so the policy decision stays deferred.
+- CODE-003, AUD-006, GFX-003, MIDI-002: scheduler and overflow loss policies, deferred as in §7.
+- ARCH-002 residual (display start wait without timeout) and the Python-layer P1 entries (EXC, LIFE): unvalidated source observations or arbitrary-timeout decisions; deferred as in §7.
+- No further confirmed Critical or High item with an unambiguous local correction remains in C code.
+
 ## 4. Items checked and not raised
 
 - `native_storage_test`: `_wfopen` failure is treated as `ENOENT` based on `errno`. This may be correct, but it is not verified. Low, not raised.
@@ -266,13 +300,13 @@ Q1-A findings (this audit):
 | Severity | Confirmed | Suspected | Not reproduced | Corrected | Deferred |
 |----------|-----------|-----------|----------------|-----------|----------|
 | Critical | 1 (Q1-A08) | 0 | 0 | 1 (Q1-A08) | 0 |
-| High | 3 (Q1-A09, A10, A11) | 0 | 0 | 3 (Q1-A09, A10, A11) | 0 |
+| High | 4 (Q1-A09, A10, A11, A12) | 0 | 0 | 4 (Q1-A09, A10, A11, A12) | 0 |
 | Medium | 1 (Q1-A04) | 0 | 1 (Q1-A06) | 0 | 1 (Q1-A04) |
 | Low | 4 (Q1-A01, A02, A03, A07) | 0 | 1 (Q1-A05 bounds; NULL path is Low and corrected) | 5 (Q1-A01, A02, A03, A05, A07) | 0 |
 
 Q1-A06 is also not a deferral of code: the state machine behaves as designed; only the reload policy is open (§7).
 
-Register entries corrected in this branch (existing IDs, no new IDs): MEM-003 (High), MEM-004 (High), MEM-005 (High), MEM-006 (High), MEM-007 (High), MEM-008 (Medium), CODE-001 (High), EXC-006 (High), GFX-002 (High), and SEC-006 in part (handle leak only). MEM-001 and MEM-002 were already corrected in the tree; MEM-001 was re-verified in revision 3. CODE-005 is closed with MEM-006.
+Register entries corrected in this branch (existing IDs, no new IDs): MEM-003 (High), MEM-004 (High), MEM-005 (High), MEM-006 (High, including the revision 5 render-side and VCV changes), MEM-007 (High), MEM-008 (Medium), CODE-001 (High), EXC-006 (High), GFX-002 (High, completed in revision 5), and SEC-006 in part (handle leak only). MEM-001 and MEM-002 were already corrected in the tree; MEM-001 was re-verified in revision 3. CODE-005 is closed with MEM-006. Q1-A12 (sequencer slot races) is new in revision 5.
 
 Register entries still open: see §7 (each has a reason and the alternatives that need a decision).
 
@@ -303,6 +337,10 @@ Register entries still open: see §7 (each has a reason and the alternatives tha
 | CODE-001 | `38ac98e1` | `amy_connector.c` `tulip_midi_read_short`, `tulip_midi_input_hook` | Shared atomic section on all threaded ports |
 | GFX-002 | `8ce2d0d3` | `modtulip.c` `sched_claim` | Atomic compare-exchange claim |
 | Q1-A11, SEC-006 | `74c8eda0` | `tulip/windows/win_http.c` `tulip_win_http_fetch` | Conversions before handles; handles closed when the read loop raises |
+| Q1-A12 | `dc486fe8` | `tsequencer.c/.h` (`tulip_amy_sequencer_hook`, new `tsequencer_defer/add/remove`, `sequencer_retired`), `modtulip.c` (`tulip_defer`, `tulip_seq_*`) | Single period snapshot (no divide by zero), callback-last publication and clearing with release/acquire, retired-callback root, argument conversion before slot claim |
+| GFX-002 | `82d9dcc6` | `modtulip.c` `sched_claim`, `sched_release`, `sched_unclaim`, trampolines, ISR entry points | All pending-word accesses atomic; undo clears only the caller's own stamp; touch callback read once |
+| Q1-A08 | `16cdef98` | `display.c` `display_bounce_empty` | Skip sprites with `x >= H_RES` so the column counter cannot wrap |
+| MEM-006 | `345f1c19` | `amy_connector.c` (`cv_osc_channel`, both `external_cv_render`, ESP32 and VCV `run_amy`) | Mapping bytes read once; ordered publication of `external_map`; VCV `cv_synth_map` cleared before start; VCV `sysex_buffer` static |
 
 Not changed, with reasons: see §7. Q1-A03 policy: a failed console wait is treated as EOF; the alternatives are a retry (rejected: arbitrary retry) or a fatal exit (not in the REPL's current contract).
 
@@ -321,6 +359,7 @@ Status after revision 4. "Third-party" means the code is in the pinned `amy/`, `
 | AUD-006, CODE-003 | Deferred (policy) | `mp_sched_schedule` result ignored for the MIDI notification (`amy_connector.c`), overload notification and keyboard/quit/switch callbacks (`keyscan.c`). The failure means a full scheduler queue; MIDI data is queued regardless, so only the wake-up is lost. Alternatives: (a) drop and count, exposed through a diagnostic; (b) set a pending flag and re-offer it from a periodic hook, as EXC-006 now does for deferred calls; (c) raise `MICROPY_SCHEDULER_DEPTH`. Each changes observable behaviour or adds an interface, so the choice belongs to the architecture owner. |
 | BUILD-001 | Third-party, analysed | `amy_midi.c:352` `% SYSEX_COPY_SLOTS` is inside `if (slot)`, and `slot` is NULL whenever `SYSEX_COPY_SLOTS` is 0 (the array is then dimensioned 1 and never allocated), so the zero divisor is not reachable. Compiler diagnostic only; upstream could guard it with `#if SYSEX_COPY_SLOTS > 0`. |
 | CODE-001 | Corrected (`38ac98e1`) | See §3. |
+| Q1-A12 | Corrected (`dc486fe8`) | Sequencer and deferred-call slot races; see §3, Revision 5, item 3. |
 | CODE-002 | Corrected (pre-existing) | See §1.2. |
 | CODE-004 | Legacy | Python `tulip_queue.py`; not in the native build; Python-layer review remains open. |
 | CODE-005, MEM-001..008, EXC-006, GFX-002 | Corrected | See §1.2 and §3. |
@@ -329,7 +368,7 @@ Status after revision 4. "Third-party" means the code is in the pinned `amy/`, `
 | GFX-003 | Deferred (policy) | `tulip_touch_isr` ignores the scheduler result for finger down/up edges. A latch for lost edges must preserve down/up order (coalescing a lost pair changes meaning). Alternatives as for CODE-003. |
 | GFX-004, GFX-006, AUD-005 | Deferred | Execution-time and counter accuracy; need hardware measurement (T-UI, T-AUDIO). Static review cannot decide them. |
 | GFX-005 | Deferred | Background writes while the bounce callback scans: tearing, not memory unsafety (writes are bounds-checked, Q1-A08/A09). Ownership needs a design decision (double buffer or vsync-gated writes). |
-| MIDI-001 | Deferred (policy) | One SysEx buffer (`tulip_sysex_buffer`) can be overwritten before `sysex_in` reads it. Making the copy atomic would hold a critical section for up to 16 KiB in PSRAM, which can delay I2S interrupts. Alternatives: a ring of slots, or drop the newer message and count it. |
+| MIDI-001 | Deferred (policy; no memory-safety defect) | One SysEx buffer (`tulip_sysex_buffer`) can be overwritten before `sysex_in` reads it. Bounds verified in revision 5: the length is at most `MAX_SYSEX_BYTES + 2` and the buffer holds that many bytes, so an overwrite tears content but cannot read out of bounds. Making the copy atomic would hold a critical section for up to 16 KiB in PSRAM, which can delay I2S interrupts. Alternatives: a ring of slots, or drop the newer message and count it. |
 | MIDI-002 | Deferred (policy) | The overflow path drops the oldest message by design (comment "Loss here only affects Python observers"); the Windows native path already recovers held notes on input loss. A counter needs an exposed interface. |
 | PERF-001 | Out of scope | Configuration measurement. |
 | Q1-A04 | Deferred (third-party API) | `amy_start` is `void`. Checking `amy_global.*` afterwards would not be reliable (`global_init` returns -1 on bus allocation failure but `amy_start` ignores it and continues). Needs an AMY API change. |
@@ -337,5 +376,7 @@ Status after revision 4. "Third-party" means the code is in the pinned `amy/`, `
 | SEC-001..005, SEC-007..009 | Out of scope | Security (TLS, OTA, archives, redirects, credentials); handled by the security campaign, not this robustness audit. Python-layer items need a VM build. |
 | SEC-006 | Partly corrected (`74c8eda0`) | Handle leak on exhaustion fixed. The response size is bounded only by the MicroPython heap; an explicit limit is a policy choice. |
 | `unix_display_init` (MEM-006 residual) | Deferred | Ignores `display_init()` on Linux, macOS and web (not Windows, not ESP32). Continuing would dereference NULL buffers, but what those `main` loops should do with no display is not defined in this repository. |
-| VCV `sysex_buffer` (MEM-006 residual) | Deferred (third-party contract) | AMY's MIDI parser writes into `sysex_buffer` with no NULL check and `run_amy(void)` cannot report failure. Now logged only. |
+| VCV `sysex_buffer` (MEM-006 residual) | Corrected in revision 5 (`345f1c19`) | Static storage assigned before `amy_start`; see §3, Revision 5, item 2. |
+| ESP32 CV render hook blocking I2C | Deferred (pre-existing design) | `external_cv_render` calls `i2c_master_write_to_device` with a 10 ms timeout on the render path. Moving the write to a task would be an architectural change to the CV feature. |
+| `tulip_amy_sequencer_hook` `mp_obj_new_int` | Deferred (Low) | Allocates on the MicroPython heap from the hook once the tick count leaves the small-integer range (about 144 days at 108 BPM). Clamping changes the value Python sees. |
 | `bg_bitmap` set with a non-`bytes` argument | Deferred (Low) | Silently draws nothing. Raising `TypeError` would be a behaviour change for existing scripts; decision needed. |

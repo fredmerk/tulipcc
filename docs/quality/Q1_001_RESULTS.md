@@ -3,7 +3,7 @@
 Status: **IMPLEMENTED — PENDING BUILD AND FUNCTIONAL VALIDATION**
 
 Base commit: `f63664fa` (M1-009C) on `quality/error-handling`.
-Scope note: static audit plus targeted corrections (revision 4, extended systematic audit from `be44e515`). No build, test, or runtime execution was performed. Compilation and functional validation are pending (see [Q1_001_VALIDATION.md](./Q1_001_VALIDATION.md)).
+Scope note: static audit plus targeted corrections (revision 5, final concurrency and lifecycle closure review, from `3aaf2c41`). No build, test, or runtime execution was performed. Compilation and functional validation are pending (see [Q1_001_VALIDATION.md](./Q1_001_VALIDATION.md)).
 
 ## 1. Scope of reviewed source
 
@@ -53,6 +53,7 @@ Reviewed only in part, deferred to a follow-up audit:
 | Q1-A09 | High | Confirmed | `bg_bitmap` stack VLA and over-read, `check_dim_xywh` 16-bit wrap, `bg_blit` endless loop | Corrected (`27188e5a`, `90317637`, `ed388ea3`) |
 | Q1-A10 | High | Confirmed | PNG dimensions, allocation limit and destination capacity unchecked | Corrected (`90317637`) |
 | Q1-A11 | High | Confirmed | WinHTTP handles leaked when conversion or response growth raises | Corrected (`74c8eda0`) |
+| Q1-A12 | High | Confirmed | Sequencer hook could divide by zero, schedule a half-published deferred call (NULL argument) or a callback the VM was removing | Corrected (`dc486fe8`) |
 
 Register entries (existing IDs):
 
@@ -62,12 +63,12 @@ Register entries (existing IDs):
 | MEM-003 | High | Corrected (`7796b6a8`, `90317637`) |
 | MEM-004 | High | Corrected (`3f8f0a90`) |
 | MEM-005 | High | Corrected (`15e35c70`) |
-| MEM-006 | High | Corrected on all platforms (`567d6d89`, `5a9216c1`; `display_init` unwinding pre-existing); two residuals deferred |
+| MEM-006 | High | Corrected on all platforms (`567d6d89`, `5a9216c1`, `345f1c19`; `display_init` unwinding pre-existing); non-Windows `unix_display_init` residual deferred |
 | MEM-007 | High | Corrected (`17370e3c`, `9ac2af79`) |
 | MEM-008 | Medium | Corrected (`9ac2af79`) |
 | CODE-001 | High | Corrected (`38ac98e1`) |
 | EXC-006 | High | Corrected (`029e691d`) |
-| GFX-002 | High | Corrected (`8ce2d0d3`) |
+| GFX-002 | High | Corrected (`8ce2d0d3`, `82d9dcc6`: every pending-word access atomic, undo clears only its own stamp) |
 | SEC-006 | High | Handle leak corrected (`74c8eda0`); size limit is a policy decision, deferred |
 | CODE-003, AUD-006, GFX-003 | Medium/High | Deferred (scheduler drop policy; alternatives in audit report §7) |
 | MIDI-001, MIDI-002 | High | Deferred (policy) |
@@ -76,7 +77,7 @@ Register entries (existing IDs):
 | ARCH-002 | High | Task creation already checked; display-task start wait deferred |
 | Others | various | Out of scope or legacy Python, with reasons in the audit report §7 |
 
-Critical: 1 new (Q1-A08, corrected). High: 3 new (Q1-A09, A10, A11, corrected). Medium: 2 new (Q1-A04, Q1-A06). Low: 5 new (Q1-A01, A02, A03, A05, A07).
+Critical: 1 new (Q1-A08, corrected). High: 4 new (Q1-A09, A10, A11, A12, corrected). Medium: 2 new (Q1-A04, Q1-A06). Low: 5 new (Q1-A01, A02, A03, A05, A07).
 
 Overlaps with existing register entries are listed in the audit report §1.2.
 
@@ -93,15 +94,17 @@ Corrected (source changes, each in its own commit):
 - MEM-006: `external_map` carries its allocated size, is reused across restarts, and is validated and guarded on every platform; osc, channel and synth are checked in the real domain before narrowing.
 - MEM-007: a MIDI list element that raises no longer leaks the native buffer.
 - MEM-008: MIDI lengths above `UINT16_MAX` and list values outside 0-255 are rejected before allocation or transmission.
-- Q1-A08: sprite registration, drawing callback and sprite RAM loaders are bounded; Q1-A09: `bg_bitmap`/`bg_blit`/`check_dim_xywh`; Q1-A10: PNG header, size and destination checks; Q1-A11: WinHTTP handle leak.
-- CODE-001: MIDI queue shares one atomic section on all threaded ports. EXC-006: a deferred call stays pending when the scheduler queue is full. GFX-002: atomic scheduler claim.
+- Q1-A08: sprite registration, drawing callback and sprite RAM loaders are bounded (and a sprite at or beyond the right edge is skipped). Q1-A09: `bg_bitmap`/`bg_blit`/`check_dim_xywh`. Q1-A10: PNG header, size and destination checks. Q1-A11: WinHTTP handle leak.
+- Q1-A12: sequencer and deferred-call slots are published and cleared in a fixed order with release/acquire accesses, the hook reads the period once, and a removed callback stays rooted until its slot is removed again. No lock was added to the hook.
+- CODE-001, EXC-006, GFX-002: MIDI queue atomic section, deferred call kept pending when the scheduler is full, every scheduler-pending access atomic (interrupt-safe, lock-free).
+- MEM-006 (revision 5): render hooks read each mapping byte once; `external_map` is published in order; the VCV `sysex_buffer` is static storage so the AMY parser can never find it NULL.
 
 Deferred or not changed (full table with reasons and alternatives: audit report §7):
 
 - Q1-A04: `amy_start` is `void`; needs an upstream AMY change. Q1-A06: CORRUPT preserved; reload policy is a lifecycle decision.
 - CODE-003, AUD-006, GFX-003, MIDI-001, MIDI-002: need a loss or ownership policy.
 - AUD-001..005, BUILD-001: third-party AMY.
-- MEM-006 residuals: non-Windows `unix_display_init`, VCV `sysex_buffer`. ARCH-002 residual: display-task start wait.
+- MEM-006 residual: non-Windows `unix_display_init`. ARCH-002 residual: display-task start wait. Pre-existing ESP32 CV render hook blocking I2C write; `mp_obj_new_int` allocation in the sequencer hook after about 144 days of uptime (both in audit §7).
 
 Policy documented: a failed console wait (Q1-A03) is treated as end of input (`CHAR_CTRL_D`). A failed audio-control wait (Q1-A02) shuts down with exit code 1. A failed MIDI-worker wait (Q1-A01) stops the worker. Invalid image, bitmap, sprite, CV and MIDI arguments raise `ValueError` rather than being wrapped or skipped silently.
 
@@ -118,14 +121,14 @@ Regression risk: MEM-004, MEM-005, MEM-006, MEM-007, MEM-008, Q1-A08, Q1-A09 and
 - `tulip/shared/modtulip.c` (MEM-003, MEM-004, MEM-005, MEM-006, MEM-007, MEM-008, Q1-A08, Q1-A09, Q1-A10, GFX-002)
 - `tulip/shared/display.c` (Q1-A08, Q1-A09)
 - `tulip/shared/amy_connector.c`, `amy_connector.h` (MEM-006, CODE-001)
-- `tulip/shared/tsequencer.c` (EXC-006)
+- `tulip/shared/tsequencer.c`, `tsequencer.h` (EXC-006, Q1-A12)
 - `docs/quality/Q1_001_ERROR_HANDLING_AUDIT.md`, `docs/quality/Q1_001_RESULTS.md`, `docs/quality/Q1_001_VALIDATION.md`
 
 No third-party, submodule, or licence files were changed. `docs/audit/FINDINGS.md` was not edited; its IDs are referenced, not duplicated. New findings use the Q1-A series (Q1-A08 to Q1-A11); no register ID was reused.
 
 ## 6. Commit identifiers
 
-Commits on `quality/error-handling` (revisions 1 to 3 were pushed; revision 4 is pushed with the documentation commit below):
+Commits on `quality/error-handling` (revisions 1 to 4 were pushed; revision 5 is pushed with the documentation commit below):
 
 | Commit | Finding | Summary |
 |--------|---------|---------|
@@ -155,11 +158,16 @@ Commits on `quality/error-handling` (revisions 1 to 3 were pushed; revision 4 is
 | `74c8eda0` | Q1-A11, SEC-006 | WinHTTP handles released when conversion or response growth raises |
 | `e5c81119` | Q1-A08 | Trailing whitespace on a changed line |
 | `ed388ea3` | Q1-A09 | `bg_blit` destination clipping preserved after independent review |
-| see `git log` (docs commit) | docs | Revision 4 audit, results and validation documents |
+| `3aaf2c41` | docs | Revision 4 audit, results and validation documents |
+| `dc486fe8` | Q1-A12 | Sequencer and deferred-call slot publication, period snapshot, retired-callback root |
+| `82d9dcc6` | GFX-002 | Atomic release and undo for the scheduler-pending words |
+| `16cdef98` | Q1-A08 | Skip sprites at or beyond the right edge |
+| `345f1c19` | MEM-006 | Single-read CV mapping bytes, ordered `external_map` publication, static VCV `sysex_buffer` |
+| see `git log` (docs commit) | docs | Revision 5 audit, results and validation documents |
 
 `90317637` covers four finding identifiers in one file; the hunks could not be split without interactive staging, and the commit message lists each.
 
-The revision 4 documentation commit ID is recorded by `git log` once committed.
+The revision 5 documentation commit ID is recorded by `git log` once committed.
 
 ## 7. Static verification
 
@@ -172,7 +180,7 @@ Performed (static only; nothing compiled or executed):
 - Checked the native source set in `tulip/windows/Makefile` and `tulip/shared/tulip.mk`, and the `MODULA_NATIVE_LVGL` preprocessor regions of `modtulip.c`, to decide which changes apply to which build.
 - `git diff --check` on each code commit and on the cumulative range: clean.
 - Resource ownership review of the MEM-007, MEM-003 and Q1-A11 cleanup paths (buffers and handles released on every exception path; `nlr_push`/`nlr_pop`).
-- An independent static code review of the revision 4 diff by a separate reviewer agent (not a compiler); it found one behaviour regression (`bg_blit`), corrected in `ed388ea3`.
+- Independent static code reviews of the revision 4 and revision 5 diffs by a separate reviewer agent (not a compiler). The first found one behaviour regression (`bg_blit`), corrected in `ed388ea3`; the second reported no defects.
 
 Not performed:
 
@@ -187,7 +195,8 @@ Not performed:
 - Q1-A06 (Medium, not reproduced): a guard violation leaves the module CORRUPT until process restart.
 - Scheduler drop policy (CODE-003, AUD-006, GFX-003): lost wake-ups for MIDI, overload, keyboard and touch edges when the queue is full. MIDI-001 and MIDI-002: SysEx single buffer and silent overflow. All need a policy decision (audit report §7).
 - AUD-001..005 and BUILD-001: third-party AMY. Present in the pinned revision; to be reported upstream.
-- MEM-006 residuals: non-Windows `unix_display_init` ignoring `display_init()`; VCV `sysex_buffer` unchecked inside AMY. ARCH-002 residual: the ESP32 display-task start wait has no timeout.
+- MEM-006 residual: non-Windows `unix_display_init` ignoring `display_init()`. ARCH-002 residual: the ESP32 display-task start wait has no timeout.
+- Memory-ordering and interrupt-context claims (release/acquire publication, lock-free `sched_claim` from the vsync callback, the sequencer retired-callback root) rest on code reading and two independent static reviews; they have not been exercised on dual-core ESP32 hardware, where such races actually occur.
 - ESP32 behaviour of the changes is unverified: the CODE-001 critical section, the render-hook guards, the sprite callback snapshot (IRAM function, timing under the 28 MHz pixel clock), and the `external_map` reuse. These need hardware runs.
 - Short reads: `read_png_file` treats a single short read as `OSError(EIO)`. If a VFS legitimately returns fewer bytes than the file size in one call, large PNG files would now fail instead of failing later in the decoder. Verify with a large file on each target.
 - Behaviour changes that raise where scripts previously got a silent result (see §4). Bundled Python apps and examples were not exercised; run them on a VM build before release.
