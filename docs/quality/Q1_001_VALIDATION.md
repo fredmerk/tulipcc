@@ -15,8 +15,9 @@ Record for each run: Git SHA, dirty state (`git status --short`), target, toolch
 - [ ] ESP32-S3 firmware build (documented ESP-IDF path). **NOT EXECUTED**
 - [ ] Warning check on the native build for `array-bounds` and `unused-result` (relevant to Q1-A05 and Q1-A01). **NOT EXECUTED**
 - [ ] Confirm `TULIP_JUNO_VOICES <= MAX_VOICES_PER_INSTRUMENT` and `AMY_OSCS` sizing (Q1-A05). Static check done in revision 2: 6 <= 32. Re-confirm in the build. **NOT EXECUTED** (build confirmation)
-- [ ] Compile the native Windows target with the commits listed in Q1_001_RESULTS §6 (`win_midi.c`, `main.c`, `win_mphal.c`, `juno_module.c`, `modtulip.c`). Confirm no new warnings, especially `unused` or `array-bounds`. **NOT EXECUTED**
-- [ ] Compile `modtulip.c` for ESP32-S3 (it is shared). Confirm `py/nlr.h` resolves through the existing includes and the `midi_list_to_buffer` helper compiles. **NOT EXECUTED**
+- [ ] Compile the native Windows target with the commits listed in Q1_001_RESULTS §6 (`win_midi.c`, `main.c`, `win_mphal.c`, `win_http.c`, `juno_module.c`, `modtulip.c`). Confirm no new warnings, especially `unused` or `array-bounds`. **NOT EXECUTED**
+- [ ] Compile `modtulip.c` for ESP32-S3 and the VM Windows build (it is shared). Confirm `py/nlr.h` resolves through the existing includes, that `UINT16_MAX`, `MP_ENOENT`, `MP_EIO` and `AMY_OSCS` are visible, and that `midi_list_to_buffer`, `midi_length_checked`, `read_png_file` and `tulip_amy_set_external_channel` compile without new warnings. **NOT EXECUTED**
+- [ ] Compile `main.c` in both the VM and `MODULA_NATIVE_LVGL` configurations (the `AUDIO_FAILED` exit-code check moved outside the `#ifdef`; `play_test_notes` now returns `bool`). **NOT EXECUTED**
 
 ## 2. Smoke and regression
 
@@ -63,7 +64,16 @@ Record for each run: Git SHA, dirty state (`git status --short`), target, toolch
 - [ ] **Q1-A06:** Trigger a guard violation (`check_guards`), then attempt load and activate again. Confirm CORRUPT is terminal. **NOT EXECUTED**
 - [ ] **MEM-004:** From the REPL call `tulip.bg_scroll(-1, ...)` and `tulip.bg_scroll(V_RES, ...)`. Confirm `ValueError` and no crash. Repeat with valid lines (0 and V_RES-1) and confirm normal scrolling. **NOT EXECUTED**
 - [ ] **MEM-005:** Call `sprite_bitmap` with `mem_pos` negative, `mem_pos + length > SPRITE_RAM_BYTES`, and `length` huge. Confirm `ValueError`. Confirm an in-range read returns the expected bytes. **NOT EXECUTED**
-- [ ] **MEM-007:** Call `midi_out` and `midi_local` with a list containing a non-integer element (for example, a string) repeatedly (for example, 10,000 times). Confirm `TypeError` or `ValueError` each time, and that heap use does not grow (check `gc.mem_free()` before and after). **NOT EXECUTED**
+- [ ] **MEM-007:** Call `midi_out` and `midi_local` with a list containing a non-integer element (for example, a string) repeatedly (for example, 10,000 times). Confirm `TypeError` or `ValueError` each time, and that heap use does not grow (check `gc.mem_free()` before and after). Applies to the VM Windows and ESP32 builds only (the functions are excluded when `MODULA_NATIVE_LVGL` is defined). **NOT EXECUTED**
+- [ ] **MEM-008:** Call `midi_out` and `midi_local` with a bytes object of 65536 and 65541 bytes: confirm `ValueError` and nothing sent (check the MIDI output monitor). Repeat with a list of that length and confirm no large allocation is attempted. Call with a list containing `256`, `-1` and `1000`: confirm `ValueError` and no leak. Confirm lists and bytes of valid size (0, 1, 3 and 16384 bytes, including a SysEx) are sent unchanged. **NOT EXECUTED**
+- [ ] **MEM-003:** Call `tulip.bg_png` and `tulip.sprite_png` with: a missing filename (expect `OSError` ENOENT), a zero-byte file and a truncated PNG (expect `RuntimeError`, no crash, no drawing), a file with a corrupt palette or IDAT, a large valid PNG (confirm the single read returns the whole file on each target), and a valid PNG (expect unchanged output and the same sprite tuple). Run under a heap tracer or repeat 1,000 times and confirm no growth, including when the file read raises. Simulate `malloc_caps` returning NULL and confirm `MemoryError`. **NOT EXECUTED**
+- [ ] **MEM-006:** On a hardware or VCV build, call `tulip.amy_set_external_channel` with `osc` equal to `AMY_OSCS` (expect `ValueError`), with a valid osc (expect the CV routing to work), and before `run_amy` (expect `RuntimeError`). Simulate a `display_init` allocation failure on Windows and ESP32 and confirm `display_teardown` runs and the process exits cleanly. **NOT EXECUTED**
+- [ ] **MEM-001:** Take a screenshot on Windows x64 (Debug and Release) and confirm the PNG is valid and the heap does not grow over repeated screenshots. **NOT EXECUTED**
+- [ ] **Q1-A07:** From Python, call the HTTP fetch with an unresolvable host and with a connection-refused port. Confirm the OSError reports a plausible WinHTTP error code and no handle leak. **NOT EXECUTED**
+- [ ] **Q1-A01 / Q1-A02 / Q1-A03 diagnostics:** In each fault-injection run above, confirm the logged Windows error code is the code of the failing call (for example `ERROR_INVALID_HANDLE`, 6), not 0 or an unrelated value. **NOT EXECUTED**
+- [ ] **Q1-A02 (test path):** Run `--native-midi-test` with `audio_stop_event` invalidated before and during `play_test_notes`. Confirm one log line, exit code 1, and normal deactivate, unload and `amy_stop`. **NOT EXECUTED**
+- [ ] **Q1-A02 (VM build):** Confirm the VM Windows build returns exit code 1 when the audio control wait fails, and 0 otherwise. **NOT EXECUTED**
+- [ ] **Q1-A01 (join):** After forcing the MIDI worker wait to fail, call `win_midi_stop` and confirm the worker thread joins, WinMM handles are closed, and a later `win_midi_start` succeeds. Confirm `driver_errors` increments and the process exit code is 1. **NOT EXECUTED**
 
 ## 8. Overlapping existing findings
 
