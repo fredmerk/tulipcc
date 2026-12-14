@@ -1157,39 +1157,46 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_y_offset_obj, 2, 2, t
 // tulip.tfb_str(x,y, str, [format], [fg_color], [bg_color])
 // (str, format, fg, bg) = tulip.tfb_str(x,y)
 STATIC mp_obj_t tulip_tfb_str(size_t n_args, const mp_obj_t *args) {
-    uint16_t x = mp_obj_get_int(args[0]);
-    uint16_t y = mp_obj_get_int(args[1]);
+    // TFB, TFBf, TFBfg and TFBbg each hold TFB_ROWS x TFB_COLS bytes. Validate in the wide type, before
+    // narrowing, and check the whole write against the table: a string that runs past the end of a row
+    // continues into the next row's cells (as before), but not past the end of the table.
+    mp_int_t x = mp_obj_get_int(args[0]);
+    mp_int_t y = mp_obj_get_int(args[1]);
+    if(x < 0 || x >= TFB_COLS || y < 0 || y >= TFB_ROWS) mp_raise_ValueError(MP_ERROR_TEXT("tfb position"));
+    size_t cell = (size_t)y*TFB_COLS + (size_t)x;
     uint8_t set = 0;
     if(n_args > 2) set = 1;
     if(set) {
         const char * str = mp_obj_str_get_str(args[2]);
+        size_t len = strlen(str);
+        if(len > (size_t)TFB_ROWS*TFB_COLS - cell) mp_raise_ValueError(MP_ERROR_TEXT("tfb string"));
         if(x>0) {
             // Clear the front so the redraw works
-            for(uint16_t i=0;i<x;i++) {
+            for(mp_int_t i=0;i<x;i++) {
                 if(TFB[y*TFB_COLS+i]==0) TFB[y*TFB_COLS+i] = 32;
             }
         }
-        for(uint16_t i=0;i<strlen(str);i++) {
-            TFB[y*TFB_COLS+x+i] = str[i];
+        for(size_t i=0;i<len;i++) {
+            TFB[cell+i] = str[i];
         }
         if(n_args > 3) {
             if(mp_obj_get_int(args[3])>=0) {
-                for(uint16_t i=0;i<strlen(str);i++) {
-                    TFBf[y*TFB_COLS+x+i] = mp_obj_get_int(args[3]);
+                for(size_t i=0;i<len;i++) {
+                    TFBf[cell+i] = mp_obj_get_int(args[3]);
                 }
             }
         }
         if(n_args > 4 ) {
             if(mp_obj_get_int(args[4])>=0) {
-                for(uint16_t i=0;i<strlen(str);i++) {
-                    TFBfg[y*TFB_COLS+x+i] = mp_obj_get_int(args[4]);
+                for(size_t i=0;i<len;i++) {
+                    TFBfg[cell+i] = mp_obj_get_int(args[4]);
                 }
             }
         }
         if(n_args > 5 ) {
             if(mp_obj_get_int(args[5])>=0) {
-                for(uint16_t i=0;i<strlen(str);i++) {
-                    TFBbg[y*TFB_COLS+x+i] = mp_obj_get_int(args[5]);
+                for(size_t i=0;i<len;i++) {
+                    TFBbg[cell+i] = mp_obj_get_int(args[5]);
                 }
             }
         }
@@ -1197,11 +1204,11 @@ STATIC mp_obj_t tulip_tfb_str(size_t n_args, const mp_obj_t *args) {
         return mp_const_none; 
     } else {
         mp_obj_t tuple[5];
-        tuple[0] = mp_obj_new_str((const char*)(TFB + (y*TFB_COLS+x)), 1);
-        tuple[1] = mp_obj_new_int(TFBf[y*TFB_COLS+x]);
-        tuple[2] = mp_obj_new_int(TFBfg[y*TFB_COLS+x]);
-        tuple[3] = mp_obj_new_int(TFBbg[y*TFB_COLS+x]);
-        tuple[4] = mp_obj_new_int(TFB[y*TFB_COLS+x]);
+        tuple[0] = mp_obj_new_str((const char*)(TFB + cell), 1);
+        tuple[1] = mp_obj_new_int(TFBf[cell]);
+        tuple[2] = mp_obj_new_int(TFBfg[cell]);
+        tuple[3] = mp_obj_new_int(TFBbg[cell]);
+        tuple[4] = mp_obj_new_int(TFB[cell]);
         return mp_obj_new_tuple(5,tuple);
     }
 }
