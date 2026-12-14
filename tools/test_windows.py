@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "tulip/windows/build-standard"
@@ -183,6 +184,96 @@ except ImportError:
     assert 'ulab' not in sys.modules
 else:
     raise AssertionError('ULab is still importable')
+""")
+
+    def test_sprite_bounds(self):
+        self.run_code(r"""
+import tulip
+
+def rejects(exception, function, *args):
+    try:
+        function(*args)
+    except exception:
+        return
+    raise AssertionError((function, args))
+
+sprite_count = 32
+sprite_bytes = 32 * 32 * sprite_count
+last = sprite_count - 1
+tulip.sprite_clear()
+
+for index in (-1, sprite_count, 65536):
+    rejects(ValueError, tulip.sprite_register, index, 0, 1, 1)
+rejects(TypeError, tulip.sprite_register, last, 0, 1)
+for offset in (-1, sprite_bytes + 1, 0xffffffff):
+    rejects(ValueError, tulip.sprite_register, last, offset, 1, 1)
+rejects(ValueError, tulip.sprite_register, last, 0, 65535, 65535)
+rejects(ValueError, tulip.sprite_register, last, 0, 65536, 1)
+rejects(ValueError, tulip.sprite_register, last, sprite_bytes - 1, 2, 1)
+
+for args in ((b'x', -1), (b'x', sprite_bytes), (b'xx', sprite_bytes - 1),
+             (-1, 1), (sprite_bytes, 1), (0, -1), (1, 0xffffffff)):
+    rejects(ValueError, tulip.sprite_bitmap, *args)
+assert tulip.sprite_bitmap(sprite_bytes, 0) == b''
+assert tulip.sprite_bitmap(b'', sprite_bytes) == 0
+assert tulip.sprite_bitmap(b'\xff', sprite_bytes - 1) == 1
+assert tulip.sprite_bitmap(sprite_bytes - 1, 1) == b'\xff'
+
+# The first sprite fits exactly. A second sprite overlaps its last column,
+# exercising the compositor and collision table at the highest sprite index.
+assert tulip.sprite_bitmap(b'\xff' * sprite_bytes, 0) == sprite_bytes
+tulip.sprite_register(0, 0, 32, 1024)
+tulip.sprite_register(last, sprite_bytes - 1, 1, 1)
+tulip.sprite_move(last, 31, 0)
+tulip.sprite_on(0)
+tulip.sprite_on(last)
+rejects(ValueError, tulip.sprite_register, 0, 1)
+rejects(ValueError, tulip.sprite_register, last, sprite_bytes, 1, 1)
+tulip.sprite_move(65536 + last, 0, 0)
+tulip.sprite_off(65536 + last)
+tulip.sprite_move(last, 65536, 0)
+tulip.collisions()
+tulip.int_screenshot('q1-a08-sprites.png', 0, 0, 32, 1)
+assert (0, last) in tulip.collisions()
+""")
+
+    def test_sprite_png_bounds(self):
+        def chunk(kind, data):
+            body = kind + data
+            return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+        def red_png(width, height):
+            header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+            row = b"\x00" + b"\xff\x00\x00\xff" * width
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                    + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b""))
+
+        sprite = red_png(1, 1)
+        oversized = red_png(256, 129)
+        (HOME / "Documents/tulipcc/user/q1-a08-sprite.png").write_bytes(sprite)
+        self.run_code(f"""
+import tulip
+
+last_byte = 32767
+pixel = bytes((224,))
+assert tulip.sprite_png({sprite!r}, last_byte) == (1, 1, 1)
+assert tulip.sprite_bitmap(last_byte, 1) == pixel
+assert tulip.sprite_bitmap(bytes(1), last_byte) == 1
+assert tulip.sprite_png('q1-a08-sprite.png', last_byte) == (1, 1, 1)
+assert tulip.sprite_bitmap(last_byte, 1) == pixel
+
+for data, offset, exception in (
+    (b'not a PNG', last_byte, RuntimeError),
+    ({oversized!r}, 0, ValueError),
+    ({sprite!r}, last_byte + 1, ValueError),
+):
+    try:
+        tulip.sprite_png(data, offset)
+    except exception:
+        pass
+    else:
+        raise AssertionError('invalid sprite PNG accepted')
+assert tulip.sprite_bitmap(last_byte, 1) == pixel
 """)
 
     def test_screenshots(self):

@@ -91,6 +91,42 @@ Source revision: audit-baseline c6fee76b30437afa77ad3fe5d9e102aba432f37d; AMY a3
 | T-LIC | LIC, ASSET | Exact provenance, terms, notices and source/binary obligations; no unresolved distributed material |
 | T-BUILD | ARCH, BUILD | Independent clean Windows and ESP32 builds, verify patch provenance, warning reachability and dependency inclusion |
 
+## Q1-A08 sprite bounds integration
+
+The review patch on main at `829068ed` takes the sprite-specific changes
+from `quality/error-handling` at `df47e218`. The compositor and C loader
+bounds come from `27188e5a` and `16cdef98`. The Python sprite checks use
+`15e35c70` and the sprite portions of `90317637`. Sprite PNG loading uses
+the file-read helper from `7796b6a8` and the checked decode from
+`90317637`. The descriptor writes precede the active-count update, as
+in `df47e218`, which also supplied the sprite bounds regression.
+
+The integration builds use the dirty main worktree at
+`829068ed1b0cd1db58364e163cfe18ed8225a8fd` with repository version
+`0.0.0-dev`. Windows targets `windows-x86_64`. Standard Windows Debug
+passed `test_sprite_bounds` and `test_sprite_png_bounds`. The PNG
+test verified loading from bytes and a file at the end of sprite RAM,
+and rejection of malformed data, oversized images and invalid offsets.
+
+Native Windows Debug passed the LVGL pointer and held-note shutdown
+smoke test. The native entry and SDL/display prerequisites still omit
+MicroPython runtime and generated VM headers. ESP32-S3 `TULIP4_R11`
+built with ESP-IDF 5.4.1 as `tulip-windows-baseline-25-g829068ed-dirty`.
+The application image is 3,168,384 bytes with 567,168 bytes free in the
+smallest app partition. Validation was build-only on ESP32-S3.
+`git diff --check` passed. Build and test logs are in
+`.idf/q1-a08-integration/`.
+
+Descriptor concurrency remains open. Standard Windows can update
+descriptors on the Python thread while SDL draws. On ESP32-S3 the LCD
+callback can read descriptors while the VM updates them. The compositor
+validates its captured offsets and dimensions, but the fields and active
+count still lack synchronization. Mixed descriptors can affect rendering
+and the code does not establish race freedom under the C memory model.
+Hardware validation still needs a `TULIP4_R11` scanout stress run with
+repeated sprite registration and movement, including the right edge,
+and bounce-callback timing under representative display and audio load.
+
 ## Additional open audit work (not counted as defect IDs)
 
 - [TARGET_DEPENDENCIES.md](TARGET_DEPENDENCIES.md): fresh minimal checkout validation, TinyUSB retained sections, large esp_app_desc data and Windows transitive runtime dependencies.

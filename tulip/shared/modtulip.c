@@ -1317,29 +1317,81 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_ui_switch_callback_obj, 0, 1, t
 
 
 
-//(w,h,bytes) = sprite_png(pngdata, mem_pos) 
+// Converts a Python int to a uint16_t, rejecting values that a plain narrowing would wrap into range.
+static uint16_t arg_to_u16(mp_obj_t arg) {
+    mp_int_t value = mp_obj_get_int(arg);
+    if (value < 0 || value > UINT16_MAX) mp_raise_ValueError(MP_ERROR_TEXT("value out of range"));
+    return (uint16_t)value;
+}
+
+// Reads a whole file into a SPIRAM buffer for the PNG decoder. file_size returns -1 for a missing file,
+// and read_file can raise (via VFS) or return fewer bytes than requested, so every failure raises here and
+// the buffer is released first. The caller frees the returned buffer.
+static uint8_t *read_png_file(const char *filename, size_t *out_len) {
+    int32_t fs = file_size(filename);
+    if (fs < 0) mp_raise_OSError(MP_ENOENT);
+    if (fs == 0) mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG decode failed"));
+    uint8_t *buf = malloc_caps(fs, MALLOC_CAP_SPIRAM);
+    if (buf == NULL) mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("png file buffer"));
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        if (read_file(filename, buf, fs, 1) != (uint32_t)fs) mp_raise_OSError(MP_EIO);
+        nlr_pop();
+    } else {
+        free_caps(buf);
+        nlr_jump(nlr.ret_val);
+    }
+    *out_len = (size_t)fs;
+    return buf;
+}
+
+// Decodes PNG data (a bytes object or a filename) to a malloc'd RGBA buffer, which the caller frees.
+// The header is inspected first, so an image wider or taller than the drawing API can express (UINT16_MAX)
+// or with more than max_pixels pixels is rejected before the decoder allocates for it. The decoded size is
+// checked again, because a decoded image is not assumed to fit its destination. Every failure frees the
+// input and output buffers and raises.
+static uint8_t *png_decode_checked(mp_obj_t source, uint32_t max_pixels, unsigned *width, unsigned *height) {
+    mp_buffer_info_t bufinfo;
+    bool from_file = mp_obj_get_type(source) != &mp_type_bytes;
+    if (from_file) {
+        bufinfo.buf = read_png_file(mp_obj_str_get_str(source), &bufinfo.len);
+    } else {
+        mp_get_buffer(source, &bufinfo, MP_BUFFER_READ);
+    }
+    unsigned char *image = NULL;
+    unsigned w = 0, h = 0;
+    LodePNGState state;
+    lodepng_state_init(&state);
+    unsigned error = lodepng_inspect(&w, &h, &state, (uint8_t *)bufinfo.buf, bufinfo.len);
+    lodepng_state_cleanup(&state);
+    bool fits = !error && w <= UINT16_MAX && h <= UINT16_MAX && (uint64_t)w * h <= max_pixels;
+    if (fits) {
+        error = lodepng_decode_memory(&image, width, height, (uint8_t *)bufinfo.buf, bufinfo.len, LCT_RGBA, 8);
+        fits = !error && *width == w && *height == h;
+    }
+    if (from_file) free_caps(bufinfo.buf);
+    if (!fits) {
+        // On error lodepng can still hand back an output buffer, and the dimensions are not trustworthy.
+        free_caps(image);
+        if (error) {
+            printf("error %u: %s\n", error, lodepng_error_text(error));
+            mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG decode failed"));
+        }
+        mp_raise_ValueError(MP_ERROR_TEXT("image size"));
+    }
+    return image;
+}
+
+//(w,h,bytes) = sprite_png(pngdata, mem_pos)
 //(w,h,bytes) = sprite_png("filename.png", mem_pos)
 STATIC mp_obj_t tulip_sprite_png(size_t n_args, const mp_obj_t *args) {
-    unsigned error;
-    unsigned char* image;
     unsigned width, height;
-    uint16_t mem_pos = mp_obj_get_int(args[1]);
-    mp_buffer_info_t bufinfo;
-    uint8_t file = 0;
-    if (mp_obj_get_type(args[0]) == &mp_type_bytes) {
-        mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
-    } else {
-        uint32_t fs = file_size(mp_obj_str_get_str(args[0]));
-        bufinfo.buf = malloc_caps(fs, MALLOC_CAP_SPIRAM);
-        bufinfo.len = fs;
-        read_file(mp_obj_str_get_str(args[0]), (uint8_t *)bufinfo.buf, -1, 1);
-        file = 1;
-    }
-    error = lodepng_decode_memory(&image, &width, &height, (uint8_t*)bufinfo.buf, bufinfo.len, LCT_RGBA, 8);
-    if(error) printf("error %u: %s\n", error, lodepng_error_text(error));
+    // Validate in the wide type: a uint16_t conversion would let negative or oversized offsets wrap into range.
+    mp_int_t mem_pos = mp_obj_get_int(args[1]);
+    if (mem_pos < 0 || mem_pos >= SPRITE_RAM_BYTES) mp_raise_ValueError(MP_ERROR_TEXT("sprite range"));
+    uint8_t *image = png_decode_checked(args[0], (SPRITE_RAM_BYTES - mem_pos) / BYTES_PER_PIXEL, &width, &height);
     display_load_sprite_rgba(mem_pos, width*height*BYTES_PER_PIXEL, image);
     free_caps(image);
-    if(file) free_caps(bufinfo.buf);
     mp_obj_t tuple[3];
     tuple[0] = mp_obj_new_int(width);
     tuple[1] = mp_obj_new_int(height);
@@ -1350,18 +1402,23 @@ STATIC mp_obj_t tulip_sprite_png(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_sprite_png_obj, 2, 2, tulip_sprite_png);
 
 
-//bytes = sprite_bitmap(bitmap, mem_pos) 
+//bytes = sprite_bitmap(bitmap, mem_pos)
 //buffer_of_bytes = sprite_bitmap(mem_pos, length)
 STATIC mp_obj_t tulip_sprite_bitmap(size_t n_args, const mp_obj_t *args) {
     if (mp_obj_get_type(args[0]) == &mp_type_bytes) {
-        uint16_t mem_pos = mp_obj_get_int(args[1]);
+        mp_int_t mem_pos = mp_obj_get_int(args[1]);
         mp_buffer_info_t bufinfo;
         mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
+        // display_load_sprite_raw ignores a load that does not fit, which would report success for nothing
+        if (mem_pos < 0 || mem_pos > SPRITE_RAM_BYTES || bufinfo.len > (size_t)(SPRITE_RAM_BYTES - mem_pos))
+            mp_raise_ValueError(MP_ERROR_TEXT("sprite range"));
         display_load_sprite_raw(mem_pos, bufinfo.len, bufinfo.buf);
         return mp_obj_new_int(bufinfo.len);
-    } 
-    uint16_t mem_pos = mp_obj_get_int(args[0]);
-    uint16_t length = mp_obj_get_int(args[1]);
+    }
+    mp_int_t mem_pos = mp_obj_get_int(args[0]);
+    mp_int_t length = mp_obj_get_int(args[1]);
+    if (mem_pos < 0 || length < 0 || mem_pos > SPRITE_RAM_BYTES || length > SPRITE_RAM_BYTES - mem_pos)
+        mp_raise_ValueError(MP_ERROR_TEXT("sprite range"));
     return mp_obj_new_bytes(sprite_ram+mem_pos, length);
 }
 
@@ -1370,21 +1427,26 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_sprite_bitmap_obj, 2, 2, tulip_
 extern uint8_t spriteno_activated; // tells the drawing loop to look at sprites
 //sprite_register(34, mem_pos, w,h, type) # 34 = sprite number, can be up to ...
 STATIC mp_obj_t tulip_sprite_register(size_t n_args, const mp_obj_t *args) {
-    uint16_t spriteno = mp_obj_get_int(args[0]);
-    if(spriteno_activated < spriteno+1)
-        spriteno_activated = spriteno+1;
-    uint32_t mem_pos = mp_obj_get_int(args[1]);
-    if(spriteno < SPRITES) {
-        sprite_mem[spriteno] = mem_pos;
-    }
+    mp_int_t spriteno = mp_obj_get_int(args[0]);
+    mp_int_t mem_pos = mp_obj_get_int(args[1]);
+    if (spriteno < 0 || spriteno >= SPRITES) mp_raise_ValueError(MP_ERROR_TEXT("sprite"));
+    if (n_args == 3) mp_raise_TypeError(MP_ERROR_TEXT("width and height go together"));
+    uint16_t width = sprite_w_px[spriteno];
+    uint16_t height = sprite_h_px[spriteno];
     if(n_args > 2) {
-        uint16_t width = mp_obj_get_int(args[2]);
-        uint16_t height = mp_obj_get_int(args[3]);
-        if(spriteno < SPRITES) {
-            sprite_w_px[spriteno] = width;
-            sprite_h_px[spriteno] = height;
-        }
+        width = arg_to_u16(args[2]);
+        height = arg_to_u16(args[3]);
     }
+    // The sprite's pixels (width*height from mem_pos) must lie inside sprite RAM.
+    if (mem_pos < 0 || mem_pos > SPRITE_RAM_BYTES || (uint32_t)width * height > (uint32_t)(SPRITE_RAM_BYTES - mem_pos))
+        mp_raise_ValueError(MP_ERROR_TEXT("sprite range"));
+    sprite_mem[spriteno] = mem_pos;
+    if(n_args > 2) {
+        sprite_w_px[spriteno] = width;
+        sprite_h_px[spriteno] = height;
+    }
+    if (spriteno_activated < spriteno + 1)
+        spriteno_activated = spriteno + 1;
     return mp_const_none;
 }
 
@@ -1393,11 +1455,13 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_sprite_register_obj, 2, 4, tuli
 
 //sprite_move(34, x,y)
 STATIC mp_obj_t tulip_sprite_move(size_t n_args, const mp_obj_t *args) {
-    uint16_t spriteno = mp_obj_get_int(args[0]);
-    uint16_t x = mp_obj_get_int(args[1]);
-    uint16_t y = mp_obj_get_int(args[2]);
-    if(spriteno < SPRITES) {
-        if(check_dim_xy(x,y)) {
+    // Positions and sprite numbers outside the screen or table are ignored as before; they are compared in
+    // the wide type so that 65536+n cannot wrap onto a valid sprite or position.
+    mp_int_t spriteno = mp_obj_get_int(args[0]);
+    mp_int_t x = mp_obj_get_int(args[1]);
+    mp_int_t y = mp_obj_get_int(args[2]);
+    if(spriteno >= 0 && spriteno < SPRITES) {
+        if(x >= 0 && y >= 0 && x <= UINT16_MAX && y <= UINT16_MAX && check_dim_xy(x,y)) {
             sprite_x_px[spriteno] = x;
             sprite_y_px[spriteno] = y;
         } else {
@@ -1412,8 +1476,8 @@ STATIC mp_obj_t tulip_sprite_move(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_sprite_move_obj, 3, 3, tulip_sprite_move);
 
 STATIC mp_obj_t tulip_sprite_on(size_t n_args, const mp_obj_t *args) {
-    uint16_t spriteno = mp_obj_get_int(args[0]);
-    if(spriteno < SPRITES) sprite_vis[spriteno] = SPRITE_IS_SPRITE;        
+    mp_int_t spriteno = mp_obj_get_int(args[0]);
+    if(spriteno >= 0 && spriteno < SPRITES) sprite_vis[spriteno] = SPRITE_IS_SPRITE;
     return mp_const_none;
 }
 
@@ -1421,8 +1485,8 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_sprite_on_obj, 1, 1, tulip_spri
 
 
 STATIC mp_obj_t tulip_sprite_off(size_t n_args, const mp_obj_t *args) {
-    uint16_t spriteno = mp_obj_get_int(args[0]);
-    if(spriteno < SPRITES) sprite_vis[spriteno] = 0;
+    mp_int_t spriteno = mp_obj_get_int(args[0]);
+    if(spriteno >= 0 && spriteno < SPRITES) sprite_vis[spriteno] = 0;
     return mp_const_none;
 }
 
