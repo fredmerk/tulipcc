@@ -252,18 +252,8 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_set_cv_synth_obj, 2, 2, tulip_s
 
 #ifndef MODULA_NATIVE_LVGL
 STATIC mp_obj_t tulip_defer(size_t n_args, const mp_obj_t *args) {
-    int8_t index = -1;
-    for(uint8_t slot=0;slot<DEFER_SLOTS;slot++) {
-        if(MP_STATE_PORT(defer_callbacks)[slot]==NULL) {
-            index = slot; slot = DEFER_SLOTS+1;
-        }
-    }
-    if(index>=0) {
-        MP_STATE_PORT(defer_callbacks)[index] = args[0];
-        MP_STATE_PORT(defer_args)[index] = args[1];
-        defer_sysclock[index] = get_time_ms() + mp_obj_get_int(args[2]);
-
-    } else {
+    int64_t due_ms = get_time_ms() + mp_obj_get_int(args[2]);
+    if(!tsequencer_defer(args[0], args[1], due_ms)) {
         mp_raise_ValueError(MP_ERROR_TEXT("No more defer slots available"));
     }
     return mp_const_none;
@@ -273,29 +263,17 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_defer_obj, 3, 3, tulip_defer);
 
 
 STATIC mp_obj_t tulip_seq_add_callback(size_t n_args, const mp_obj_t *args) {
-    int8_t index = -1;
-    for(uint8_t slot=0;slot<SEQUENCER_SLOTS;slot++) {
-        if(MP_STATE_PORT(sequencer_callbacks)[slot]==NULL) {
-            index = slot; slot = SEQUENCER_SLOTS+1;
-        }
-    }
-    if(index>=0) {
-        MP_STATE_PORT(sequencer_callbacks)[index] = args[0];
-        sequencer_tick[index] = mp_obj_get_int(args[1]);
-        sequencer_period[index] = mp_obj_get_int(args[2]);
-    } else {
-        index = -1;
-    }
-    return mp_obj_new_int(index);
+    // Convert before publishing a slot: mp_obj_get_int can raise
+    uint32_t tick = mp_obj_get_int(args[1]);
+    uint32_t period = mp_obj_get_int(args[2]);
+    return mp_obj_new_int(tsequencer_add(args[0], tick, period));
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_seq_add_callback_obj, 3, 3, tulip_seq_add_callback);
 
 STATIC mp_obj_t tulip_seq_remove_callback(size_t n_args, const mp_obj_t *args) {
     int8_t index = mp_obj_get_int(args[0]);
     if(index>=0 && index <SEQUENCER_SLOTS) {
-        MP_STATE_PORT(sequencer_callbacks)[index] = NULL;
-        sequencer_period[index] = 0;
-        sequencer_tick[index] = 0;
+        tsequencer_remove(index);
     }
     return mp_const_none;
 }
@@ -304,9 +282,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_seq_remove_callback_obj, 1, 1, 
 
 STATIC mp_obj_t tulip_seq_remove_callbacks(size_t n_args, const mp_obj_t *args) {
     for(uint8_t i=0;i<SEQUENCER_SLOTS;i++) {
-        MP_STATE_PORT(sequencer_callbacks)[i] = NULL;
-        sequencer_period[i] = 0;
-        sequencer_tick[i] = 0;
+        tsequencer_remove(i);
     }
     return mp_const_none;
 }
