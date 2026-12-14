@@ -253,6 +253,12 @@ int mp_hal_stdin_rx_chr(void) {
         }
         MP_THREAD_GIL_EXIT();
         DWORD w = WaitForSingleObject(std_in, 20);
+        if (w == WAIT_FAILED) {
+            // Same result as a console read failure below. Retrying would spin, since a failed wait returns immediately.
+            MP_THREAD_GIL_ENTER();
+            fprintf(stderr, "Console wait failed (%lu)\n", GetLastError());
+            return CHAR_CTRL_D; // EOF
+        }
         if (w != WAIT_OBJECT_0) {
             MP_THREAD_GIL_ENTER();
             MICROPY_EVENT_POLL_HOOK
