@@ -19,7 +19,7 @@ Native Windows build, simulator, audio/MIDI/UI smoke tests and revision identifi
 - [M1-009A residual MicroPython dependencies](docs/M1_009A_RESULTS.md) records the native Windows runtime, linker and build dependencies.
 - [M1-009B native AMY and MIDI isolation](docs/M1_009B_RESULTS.md) separates the native connector and Juno from Python observers and formatting.
 - [M1-009C native Windows entry point and console](docs/M1_009C_RESULTS.md) isolates console attachment and the native entry from Python HAL calls.
-- M1-009D isolates native Windows display headers and UI glue. Verify native startup, storage and LVGL behavior after removing the remaining display-mediated prerequisites from the entry.
+- [M1-009D native Windows display isolation](docs/M1_009D_RESULTS.md) removes display-mediated MicroPython headers from the native entry and isolates Python screenshot, keyboard and LVGL scheduling glue.
 - Build native Windows from C inputs without MicroPython objects, headers, QSTR or `mpy-cross`. Verify fresh Debug and Release builds and run the existing native smoke tests.
 - Replace Python boot, launcher and bindings progressively with native C; remove embedded MicroPython when replacements work. Host Python tools may remain.
 - Retain only necessary components. Keep Windows audio, MIDI, UI and ESP32 build working at each merge.

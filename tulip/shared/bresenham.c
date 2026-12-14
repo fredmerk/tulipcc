@@ -1,5 +1,6 @@
 // bresenham.c
 // raster line etc drawing functions
+#include <assert.h>
 #include "bresenham.h"
 
 

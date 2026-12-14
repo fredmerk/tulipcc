@@ -42,14 +42,13 @@ EXTMOD_SRC_C += $(addprefix $(TULIP_EXTMOD_DIR)/, \
 	u8g2_fonts.c \
 	u8fontdata.c \
 	bresenham.c \
-	ui.c \
 	help.c \
 	tulip_helpers.c \
 	editor.c \
 	keyscan.c \
 	amy_connector.c \
 	lodepng.c \
-	$(if $(filter 1,$(MODULA_NATIVE_LVGL)),,tsequencer.c) \
+	$(if $(filter 1,$(MODULA_NATIVE_LVGL)),,tsequencer.c ui.c) \
 	lvgl_u8g2.c \
 	)
 

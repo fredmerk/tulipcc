@@ -1,8 +1,7 @@
 // ui.c
 // user interface components
 #include "ui.h"
-
-extern void mp_schedule_lv();
+#include "display.h"
 
 // LVGL samples touch_held only when its indev read timer runs (at most once per
 // frame, and later if Python is busy). A quick tap can go down and up entirely

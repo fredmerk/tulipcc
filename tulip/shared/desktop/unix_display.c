@@ -3,8 +3,9 @@
 #include "polyfills.h"
 #include "display.h"
 #include "keyscan.h"
+#ifndef MODULA_NATIVE_LVGL
 #include "ui.h"
-#include "lvgl.h"
+#endif
 SDL_Window *window;
 SDL_Surface *window_surface;
 SDL_Renderer *default_renderer;
@@ -42,6 +43,7 @@ void unix_display_init();
 #endif    
 
 
+#ifndef MODULA_NATIVE_LVGL
 // LVGL/SDL connectors for keyboard here
 
 #define KEYBOARD_BUFFER_SIZE SDL_TEXTINPUTEVENT_TEXT_SIZE
@@ -73,6 +75,8 @@ void lvgl_keyboard_read(lv_indev_t * indev_drv, lv_indev_data_t * data)
 }
 
 
+#endif
+
 void force_rescale() {
     int rw, rh;
     SDL_GetRendererOutputSize(default_renderer, &rw, &rh);
@@ -84,6 +88,7 @@ void force_rescale() {
 
 
 
+#ifndef MODULA_NATIVE_LVGL
 /**
  * Convert a SDL key code to it's LV_KEY_* counterpart or return '\0' if it's not a control character.
  * @param sdl_key the key code
@@ -137,6 +142,8 @@ uint32_t sdl_keycode_to_ctrl_key(SDL_Keycode sdl_key)
     }
 }
 
+
+#endif
 
 void unix_display_set_clock(uint8_t mhz) {  
     PIXEL_CLOCK_MHZ = mhz;

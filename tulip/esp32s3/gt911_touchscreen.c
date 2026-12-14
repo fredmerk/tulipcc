@@ -1,5 +1,6 @@
 
 #include "display.h"
+#include "ui.h"
 #include "gt911_touchscreen.h"
 #include "pins.h"
 #include "driver/i2c.h"

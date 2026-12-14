@@ -1,7 +1,7 @@
 #ifndef POLYFILLS_H
+#define POLYFILLS_H
 
 #include <stdint.h>
-#include "py/mphal.h"
 #ifndef __EMSCRIPTEN__
 #include "amy.h"
 #endif

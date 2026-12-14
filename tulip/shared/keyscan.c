@@ -1,6 +1,10 @@
 // keyscan.c
 #include "keyscan.h"
+#include "lvgl.h"
+#ifndef MODULA_NATIVE_LVGL
+#include "tulip_helpers.h"
 #include "vm_callbacks.h"
+#endif
 
 #ifndef ESP_PLATFORM
 #include <SDL.h>
@@ -11,7 +15,6 @@ int8_t keyboard_grab_ui_focus = -1;
 uint8_t last_held_code = 0;
 uint16_t last_held_modifier = 0;
 
-extern int mp_interrupt_char;
 uint8_t last_scan[8] = {0,0,0,0,0,0,0,0};
 
 // Keep track of key_remaps
@@ -426,6 +429,8 @@ uint16_t scan_ascii(uint8_t code, uint32_t modifier) {
     return 0;
 }
 
+#ifndef MODULA_NATIVE_LVGL
+extern int mp_interrupt_char;
 extern int16_t lvgl_is_repl;
 
 void send_key_to_micropython(uint16_t c) {
@@ -466,3 +471,4 @@ void send_key_to_micropython(uint16_t c) {
         }
     }
 }
+#endif

@@ -1,4 +1,10 @@
 #include "polyfills.h"
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#elif !defined(__EMSCRIPTEN__)
+#include <unistd.h>
+#endif
 
 // time
 // malloc/calloc

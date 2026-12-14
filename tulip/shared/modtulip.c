@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "polyfills.h"
+#include "tulip_helpers.h"
 
 #include "py/runtime.h"
 #include "py/mperrno.h"
@@ -21,7 +22,10 @@
 #endif
 #include "vm_callbacks.h"
 #if !defined(AMYBOARD) && !defined(AMYBOARD_WEB) && !defined(AMYBOARD_VCV)
+#ifndef MODULA_NATIVE_LVGL
 #include "ui.h"
+#endif
+#include "lodepng.h"
 #include "keyscan.h"
 #include "display.h"
 #include "bresenham.h"
@@ -1157,6 +1161,7 @@ STATIC mp_obj_t tulip_screen_size(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_screen_size_obj, 0, 0, tulip_screen_size);
 
 
+#ifndef MODULA_NATIVE_LVGL
 MP_REGISTER_ROOT_POINTER(mp_obj_t frame_callback);
 MP_REGISTER_ROOT_POINTER(mp_obj_t frame_arg);
 MP_REGISTER_ROOT_POINTER(mp_obj_t touch_callback);
@@ -1307,6 +1312,7 @@ STATIC mp_obj_t tulip_ui_switch_callback(size_t n_args, const mp_obj_t *args) {
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_ui_switch_callback_obj, 0, 1, tulip_ui_switch_callback);
+#endif
 
 
 
@@ -1509,6 +1515,92 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_gpu_reset_obj, 0, 0, tulip_gpu_
 
 
 
+#ifndef MODULA_NATIVE_LVGL
+// Palettized screenshot for RGB332.
+static void display_screenshot(const char * screenshot_fn, int16_t x, int16_t y, int16_t w, int16_t h) {
+    if(x<0 || x>=H_RES) x = 0;
+    if(y<0 || y>=V_RES) y = 0;
+    if(w<=0 || w>H_RES-x) w = H_RES-x;
+    if(h<=0 || h>V_RES-y) h = V_RES-y;
+    // Blank the display
+    display_stop();
+
+    uint8_t * screenshot_bb = (uint8_t *) malloc_caps(FONT_HEIGHT*H_RES*BYTES_PER_PIXEL,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (screenshot_bb == NULL) {
+        display_start();
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("screenshot buffer"));
+    }
+    uint8_t r,g,b,a;
+
+    LodePNGState state;
+    lodepng_state_init(&state);
+    a = 255; // todo, we could use BG alpha colors? but it doesn't matter
+    int err;
+    for(uint16_t i=0;i<256;i++) {
+        unpack_pal_idx(i, &r, &g, &b);
+        // You make the same entry in both the input image and the output image
+        err = lodepng_palette_add(&state.info_png.color, r,g,b,a);
+        if (!err) err = lodepng_palette_add(&state.info_raw, r,g,b,a);
+        if (err) {
+            lodepng_state_cleanup(&state);
+            free_caps(screenshot_bb);
+            display_start();
+            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("screenshot palette"));
+        }
+    }
+
+    (void)err;
+    state.info_png.color.colortype = LCT_PALETTE;
+    state.info_png.color.bitdepth = 8;
+    state.info_raw.colortype = LCT_PALETTE;
+    state.info_raw.bitdepth = 8;
+    state.encoder.auto_convert = 0;
+
+    uint16_t y_counter = 0;
+    for(uint16_t scan_y=y;scan_y<y+h;scan_y=scan_y+FONT_HEIGHT) {
+        uint16_t rows = V_RES - scan_y;
+        if (rows > FONT_HEIGHT) rows = FONT_HEIGHT;
+        display_bounce_empty(screenshot_bb, scan_y*H_RES, H_RES*rows*BYTES_PER_PIXEL, NULL);
+        for(uint8_t ly=0;ly<rows;ly++) {
+            uint16_t x_counter = 0;
+            for(uint16_t scan_x=x;scan_x<x+w;scan_x++) {
+                if(y_counter<h) {
+                    bg_tfb[y_counter*w + x_counter++] = screenshot_bb[ly*H_RES + scan_x];
+                }
+            }
+            y_counter++;
+        }
+    }
+    // now bg_tfb has rendered sprites/tfb/etc on screen
+
+    // encode png
+    size_t outsize = 0;
+    uint8_t *out = NULL;
+    err = lodepng_encode(&out, &outsize, bg_tfb, w, h, &state);
+    lodepng_state_cleanup(&state);
+    free_caps(screenshot_bb);
+
+    // redraw the tfb
+    display_tfb_update(-1);
+    // Restart the display
+    display_start();
+    if (err || out == NULL || outsize > UINT32_MAX) {
+        free_caps(out);
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG encoding failed"));
+    }
+    // VFS operations can raise through NLR; always release the encoded buffer.
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        uint32_t written = write_file(screenshot_fn, out, (uint32_t)outsize, 1);
+        if (written != outsize) mp_raise_OSError(MP_EIO);
+        nlr_pop();
+        free_caps(out);
+    } else {
+        free_caps(out);
+        nlr_jump(nlr.ret_val);
+    }
+}
+
 STATIC mp_obj_t tulip_int_screenshot(size_t n_args, const mp_obj_t *args) {
     if (n_args != 1 && n_args != 5) {
         mp_raise_TypeError(MP_ERROR_TEXT("expected filename or filename,x,y,w,h"));
@@ -1528,6 +1620,7 @@ STATIC mp_obj_t tulip_int_screenshot(size_t n_args, const mp_obj_t *args) {
 }
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_int_screenshot_obj, 1, 5, tulip_int_screenshot);
+#endif
 
 
 
@@ -1668,13 +1761,14 @@ STATIC mp_obj_t tulip_key_scan(size_t n_args, const mp_obj_t *args) {
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_key_scan_obj, 1, 1, tulip_key_scan);
 
-void send_key_to_micropython(uint16_t key);
+#ifndef MODULA_NATIVE_LVGL
 STATIC mp_obj_t tulip_key_send(size_t n_args, const mp_obj_t *args) {
     send_key_to_micropython(mp_obj_get_int(args[0]));
     return mp_const_none;
 }
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_key_send_obj, 1, 1, tulip_key_send);
+#endif
 
 
 STATIC mp_obj_t tulip_bg_bezier(size_t n_args, const mp_obj_t *args) {
@@ -1943,11 +2037,13 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_bg_scroll_x_offset), MP_ROM_PTR(&tulip_bg_scroll_x_offset_obj) },
     { MP_ROM_QSTR(MP_QSTR_bg_scroll_y_offset), MP_ROM_PTR(&tulip_bg_scroll_y_offset_obj) },
     { MP_ROM_QSTR(MP_QSTR_tfb_str), MP_ROM_PTR(&tulip_tfb_str_obj) },
+#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_frame_callback), MP_ROM_PTR(&tulip_frame_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_touch_callback), MP_ROM_PTR(&tulip_touch_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_keyboard_callback), MP_ROM_PTR(&tulip_keyboard_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_ui_quit_callback), MP_ROM_PTR(&tulip_ui_quit_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_ui_switch_callback), MP_ROM_PTR(&tulip_ui_switch_callback_obj) },
+#endif
     { MP_ROM_QSTR(MP_QSTR_bg_bitmap), MP_ROM_PTR(&tulip_bg_bitmap_obj) },
     { MP_ROM_QSTR(MP_QSTR_bg_blit), MP_ROM_PTR(&tulip_bg_blit_obj) },
     { MP_ROM_QSTR(MP_QSTR_sprite_png), MP_ROM_PTR(&tulip_sprite_png_obj) },
@@ -1962,7 +2058,9 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_deinit_editor), MP_ROM_PTR(&tulip_deinit_editor_obj) },
     { MP_ROM_QSTR(MP_QSTR_key_editor), MP_ROM_PTR(&tulip_key_editor_obj) },
     { MP_ROM_QSTR(MP_QSTR_activate_editor), MP_ROM_PTR(&tulip_activate_editor_obj) },
+#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_int_screenshot), MP_ROM_PTR(&tulip_int_screenshot_obj) },
+#endif
     { MP_ROM_QSTR(MP_QSTR_brightness), MP_ROM_PTR(&tulip_brightness_obj) },
     { MP_ROM_QSTR(MP_QSTR_rgb332_565), MP_ROM_PTR(&tulip_rgb332_565_obj) },
     { MP_ROM_QSTR(MP_QSTR_keys), MP_ROM_PTR(&tulip_keys_obj) },
@@ -1973,7 +2071,9 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_key_wait), MP_ROM_PTR(&tulip_key_wait_obj) },
     { MP_ROM_QSTR(MP_QSTR_key), MP_ROM_PTR(&tulip_key_obj) },
     { MP_ROM_QSTR(MP_QSTR_key_scan), MP_ROM_PTR(&tulip_key_scan_obj) },
+#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_key_send), MP_ROM_PTR(&tulip_key_send_obj) },
+#endif
     { MP_ROM_QSTR(MP_QSTR_gpu_reset), MP_ROM_PTR(&tulip_gpu_reset_obj) },
     { MP_ROM_QSTR(MP_QSTR_bg_circle), MP_ROM_PTR(&tulip_bg_circle_obj) },
     { MP_ROM_QSTR(MP_QSTR_bg_bezier), MP_ROM_PTR(&tulip_bg_bezier_obj) },

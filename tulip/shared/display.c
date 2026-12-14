@@ -1,4 +1,8 @@
 #include "display.h"
+#include "keyscan.h"
+#ifndef MODULA_NATIVE_LVGL
+#include "ui.h"
+#endif
 uint8_t bg_pal_color;
 uint8_t tfb_fg_pal_color;
 uint8_t tfb_bg_pal_color;
@@ -174,9 +178,6 @@ uint8_t color_332(uint8_t red, uint8_t green, uint8_t blue) {
 uint8_t rgb565to332(uint16_t rgb565) {
     return (rgb565 >> 6 & 0xe0)  | (rgb565 >> 6 & 0x1c) | (rgb565 >> 3 & 0x3);
 }
-
-// Python callback
-extern void tulip_frame_isr(); 
 
 uint8_t spriteno_activated;
 
@@ -389,7 +390,7 @@ void display_reset_tfb() {
     // Clear out the TFB
     tfb_fg_pal_color = color_332(255,255,255);
     tfb_bg_pal_color = TULIP_TEAL;
-    for(uint i=0;i<TFB_ROWS*TFB_COLS;i++) {
+    for(unsigned int i=0;i<TFB_ROWS*TFB_COLS;i++) {
         TFB[i]=0;
         TFBfg[i]=tfb_fg_pal_color;
         TFBbg[i]=tfb_bg_pal_color;
@@ -608,91 +609,6 @@ void disable_mouse_pointer() {
     }
 }
 #endif
-
-// Palletized version of screenshot. about 3x as fast, RGB332 only
-void display_screenshot(const char * screenshot_fn, int16_t x, int16_t y, int16_t w, int16_t h) {
-    if(x<0 || x>=H_RES) x = 0;
-    if(y<0 || y>=V_RES) y = 0;
-    if(w<=0 || w>H_RES-x) w = H_RES-x;
-    if(h<=0 || h>V_RES-y) h = V_RES-y;
-    // Blank the display
-    display_stop();
-
-    uint8_t * screenshot_bb = (uint8_t *) malloc_caps(FONT_HEIGHT*H_RES*BYTES_PER_PIXEL,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (screenshot_bb == NULL) {
-        display_start();
-        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("screenshot buffer"));
-    }
-    uint8_t r,g,b,a;
-
-    LodePNGState state;
-    lodepng_state_init(&state);
-    a = 255; // todo, we could use BG alpha colors? but it doesn't matter
-    int err;
-    for(uint16_t i=0;i<256;i++) {
-        unpack_pal_idx(i, &r, &g, &b);
-        // You make the same entry in both the input image and the output image 
-        err = lodepng_palette_add(&state.info_png.color, r,g,b,a);
-        if (!err) err = lodepng_palette_add(&state.info_raw, r,g,b,a);
-        if (err) {
-            lodepng_state_cleanup(&state);
-            free_caps(screenshot_bb);
-            display_start();
-            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("screenshot palette"));
-        }
-    }
-
-    (void)err;
-    state.info_png.color.colortype = LCT_PALETTE; 
-    state.info_png.color.bitdepth = 8;
-    state.info_raw.colortype = LCT_PALETTE;
-    state.info_raw.bitdepth = 8;
-    state.encoder.auto_convert = 0;
-
-    uint16_t y_counter = 0;
-    for(uint16_t scan_y=y;scan_y<y+h;scan_y=scan_y+FONT_HEIGHT) {
-        uint16_t rows = V_RES - scan_y;
-        if (rows > FONT_HEIGHT) rows = FONT_HEIGHT;
-        display_bounce_empty(screenshot_bb, scan_y*H_RES, H_RES*rows*BYTES_PER_PIXEL, NULL);
-        for(uint8_t ly=0;ly<rows;ly++) {
-            uint16_t x_counter = 0;
-            for(uint16_t scan_x=x;scan_x<x+w;scan_x++) {
-                if(y_counter<h) {
-                    bg_tfb[y_counter*w + x_counter++] = screenshot_bb[ly*H_RES + scan_x];
-                }
-            }
-            y_counter++;
-        }
-    }
-    // now bg_tfb has rendered sprites/tfb/etc on screen
-
-    // encode png
-    size_t outsize = 0;
-    uint8_t *out = NULL;
-    err = lodepng_encode(&out, &outsize, bg_tfb, w, h, &state);
-    lodepng_state_cleanup(&state);
-    free_caps(screenshot_bb);
-
-    // redraw the tfb
-    display_tfb_update(-1);
-    // Restart the display
-    display_start();
-    if (err || out == NULL || outsize > UINT32_MAX) {
-        free_caps(out);
-        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG encoding failed"));
-    }
-    // VFS operations can raise through NLR; always release the encoded buffer.
-    nlr_buf_t nlr;
-    if (nlr_push(&nlr) == 0) {
-        uint32_t written = write_file(screenshot_fn, out, (uint32_t)outsize, 1);
-        if (written != outsize) mp_raise_OSError(MP_EIO);
-        nlr_pop();
-        free_caps(out);
-    } else {
-        free_caps(out);
-        nlr_jump(nlr.ret_val);
-    }
-}
 
 void display_set_bg_pixel_pal(uint16_t x, uint16_t y, uint8_t pal_idx) {
     if(check_dim_xy(x,y)) {
@@ -1056,6 +972,7 @@ void lv_flush_cb_8b(lv_display_t * display, const lv_area_t * area, unsigned cha
 }
 
 
+#ifndef MODULA_NATIVE_LVGL
 // Shim for lvgl to read ticks
 uint32_t u32_ticks_ms() {
     return (uint32_t) get_ticks_ms();
@@ -1133,6 +1050,8 @@ lv_font_t lv_font_tulip_18;
 lv_indev_t * indev;
 lv_indev_t * indev_kb;
 lv_display_t * lv_display;
+
+#endif
 
 // LVGL borrows lv_buf until the display is deleted.
 #ifndef MODULA_NATIVE_LVGL

@@ -38,6 +38,8 @@
 #include "py/objstr.h"
 #include "py/stream.h"
 #include "py/mpstate.h"
+#include "py/ringbuf.h"
+#include "py/runtime.h"
 #include "py/mphal.h"
 #include "extmod/misc.h"
 #include "shared/timeutils/timeutils.h"

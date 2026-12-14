@@ -16,7 +16,6 @@
 #include <time.h>
 #include <string.h>
 #include "esp_random.h"
-#include "tulip_helpers.h"
 #include "driver/ledc.h"
 #include "tasks.h"
 #include "pins.h"
