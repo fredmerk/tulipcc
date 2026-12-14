@@ -1357,8 +1357,10 @@ STATIC mp_obj_t tulip_sprite_bitmap(size_t n_args, const mp_obj_t *args) {
         display_load_sprite_raw(mem_pos, bufinfo.len, bufinfo.buf);
         return mp_obj_new_int(bufinfo.len);
     } 
-    uint16_t mem_pos = mp_obj_get_int(args[0]);
-    uint16_t length = mp_obj_get_int(args[1]);
+    mp_int_t mem_pos = mp_obj_get_int(args[0]);
+    mp_int_t length = mp_obj_get_int(args[1]);
+    if (mem_pos < 0 || length < 0 || mem_pos > SPRITE_RAM_BYTES || length > SPRITE_RAM_BYTES - mem_pos)
+        mp_raise_ValueError(MP_ERROR_TEXT("sprite range"));
     return mp_obj_new_bytes(sprite_ram+mem_pos, length);
 }
 
