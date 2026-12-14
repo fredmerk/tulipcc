@@ -255,8 +255,9 @@ int mp_hal_stdin_rx_chr(void) {
         DWORD w = WaitForSingleObject(std_in, 20);
         if (w == WAIT_FAILED) {
             // Same result as a console read failure below. Retrying would spin, since a failed wait returns immediately.
+            DWORD error = GetLastError(); // before the GIL is reacquired
             MP_THREAD_GIL_ENTER();
-            fprintf(stderr, "Console wait failed (%lu)\n", GetLastError());
+            fprintf(stderr, "Console wait failed (%lu)\n", (unsigned long)error);
             return CHAR_CTRL_D; // EOF
         }
         if (w != WAIT_OBJECT_0) {
