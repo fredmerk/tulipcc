@@ -14,7 +14,9 @@ Record for each run: Git SHA, dirty state (`git status --short`), target, toolch
 - [ ] Native Windows Release build (`MODULA_NATIVE_LVGL=1`). **NOT EXECUTED**
 - [ ] ESP32-S3 firmware build (documented ESP-IDF path). **NOT EXECUTED**
 - [ ] Warning check on the native build for `array-bounds` and `unused-result` (relevant to Q1-A05 and Q1-A01). **NOT EXECUTED**
-- [ ] Confirm `TULIP_JUNO_VOICES <= MAX_VOICES_PER_INSTRUMENT` and `AMY_OSCS` sizing with the AMY submodule initialized (Q1-A05). **NOT EXECUTED**
+- [ ] Confirm `TULIP_JUNO_VOICES <= MAX_VOICES_PER_INSTRUMENT` and `AMY_OSCS` sizing (Q1-A05). Static check done in revision 2: 6 <= 32. Re-confirm in the build. **NOT EXECUTED** (build confirmation)
+- [ ] Compile the native Windows target with the commits listed in Q1_001_RESULTS §6 (`win_midi.c`, `main.c`, `win_mphal.c`, `juno_module.c`, `modtulip.c`). Confirm no new warnings, especially `unused` or `array-bounds`. **NOT EXECUTED**
+- [ ] Compile `modtulip.c` for ESP32-S3 (it is shared). Confirm `py/nlr.h` resolves through the existing includes and the `midi_list_to_buffer` helper compiles. **NOT EXECUTED**
 
 ## 2. Smoke and regression
 
@@ -53,12 +55,15 @@ Record for each run: Git SHA, dirty state (`git status --short`), target, toolch
 
 ## 7. Finding-specific fault injection
 
-- [ ] **Q1-A01:** Force `MsgWaitForMultipleObjectsEx` to return `WAIT_FAILED` (for example, pass an invalid handle in a test harness). Observe CPU use and session state. **NOT EXECUTED**
-- [ ] **Q1-A02:** Close or invalidate `audio_stop_event` during run. Observe whether the module unloads silently. **NOT EXECUTED**
-- [ ] **Q1-A03:** Close the console handle while the REPL is reading. Observe whether the REPL exits as EOF. **NOT EXECUTED**
-- [ ] **Q1-A04:** Make `amy_start` fail (for example, by forcing a resource failure) and observe whether startup reports it. **NOT EXECUTED**
-- [ ] **Q1-A05:** Add a test that checks `juno_has_voices` with a voice count at the limit. Use AddressSanitizer on a debug build if available. **NOT EXECUTED**
+- [ ] **Q1-A01:** Force `MsgWaitForMultipleObjectsEx` to return `WAIT_FAILED` (for example, pass an invalid handle in a test harness). Confirm the MIDI worker exits, logs once, and cleans up without CPU spin. **NOT EXECUTED**
+- [ ] **Q1-A02:** Close or invalidate `audio_stop_event` during run. Confirm the log message, shutdown, and exit code 1. **NOT EXECUTED**
+- [ ] **Q1-A03:** Force `WaitForSingleObject(std_in, 20)` to fail (invalid handle in a test harness). Confirm the REPL ends as EOF and does not spin. **NOT EXECUTED**
+- [ ] **Q1-A04:** Confirm AMY `amy_start` is `void` in the pinned revision (static check done). No runtime test is possible without an upstream change. **NOT EXECUTED**
+- [ ] **Q1-A05:** Call `juno_has_voices` before patch init (`osc_to_voice == NULL`) and confirm it returns false without a crash. Use AddressSanitizer on a debug build if available. **NOT EXECUTED**
 - [ ] **Q1-A06:** Trigger a guard violation (`check_guards`), then attempt load and activate again. Confirm CORRUPT is terminal. **NOT EXECUTED**
+- [ ] **MEM-004:** From the REPL call `tulip.bg_scroll(-1, ...)` and `tulip.bg_scroll(V_RES, ...)`. Confirm `ValueError` and no crash. Repeat with valid lines (0 and V_RES-1) and confirm normal scrolling. **NOT EXECUTED**
+- [ ] **MEM-005:** Call `sprite_bitmap` with `mem_pos` negative, `mem_pos + length > SPRITE_RAM_BYTES`, and `length` huge. Confirm `ValueError`. Confirm an in-range read returns the expected bytes. **NOT EXECUTED**
+- [ ] **MEM-007:** Call `midi_out` and `midi_local` with a list containing a non-integer element (for example, a string) repeatedly (for example, 10,000 times). Confirm `TypeError` or `ValueError` each time, and that heap use does not grow (check `gc.mem_free()` before and after). **NOT EXECUTED**
 
 ## 8. Overlapping existing findings
 
