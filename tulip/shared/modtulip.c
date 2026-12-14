@@ -5,6 +5,7 @@
 #include "polyfills.h"
 
 #include "py/runtime.h"
+#include "py/nlr.h"
 #include "py/mperrno.h"
 #include "py/mphal.h"
 #include "extmod/vfs.h"
@@ -344,19 +345,36 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_sysex_in_obj, 0, 0, tulip_sysex
 
 extern void tulip_send_midi_out(uint8_t *, uint16_t);
 
+// Converts a Python list of ints to a malloc'd byte buffer. mp_obj_get_int can
+// raise, so the buffer is released on that path before the exception continues.
+static uint8_t *midi_list_to_buffer(mp_obj_t seq, size_t *out_len) {
+    mp_obj_t *items;
+    size_t len;
+    mp_obj_get_array(seq, &len, &items);
+    uint8_t *b = malloc_caps(len ? len : 1, MALLOC_CAP_INTERNAL);
+    if (b == NULL) mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("midi buffer"));
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        for(size_t i=0;i<len;i++) {
+            b[i] = mp_obj_get_int(items[i]);
+        }
+        nlr_pop();
+    } else {
+        free_caps(b);
+        nlr_jump(nlr.ret_val);
+    }
+    *out_len = len;
+    return b;
+}
+
 STATIC mp_obj_t tulip_midi_out(size_t n_args, const mp_obj_t *args) {
     if(mp_obj_get_type(args[0]) == &mp_type_bytes) {
         mp_buffer_info_t bufinfo;
         mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
         tulip_send_midi_out((uint8_t*)bufinfo.buf, bufinfo.len);
     } else {
-        mp_obj_t *items;
         size_t len;
-        mp_obj_get_array(args[0], &len, &items);
-        uint8_t *b = malloc_caps(len, MALLOC_CAP_INTERNAL);
-        for(uint16_t i=0;i<(uint16_t)len;i++) {
-            b[i] = mp_obj_get_int(items[i]);
-        }
+        uint8_t *b = midi_list_to_buffer(args[0], &len);
         tulip_send_midi_out(b, len);
         free_caps(b);
     }
@@ -373,13 +391,8 @@ STATIC mp_obj_t tulip_midi_local(size_t n_args, const mp_obj_t *args) {
         mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
         midi_local((uint8_t*)bufinfo.buf, bufinfo.len);
     } else {
-        mp_obj_t *items;
         size_t len;
-        mp_obj_get_array(args[0], &len, &items);
-        uint8_t *b = malloc_caps(len, MALLOC_CAP_INTERNAL);
-        for(uint16_t i=0;i<(uint16_t)len;i++) {
-            b[i] = mp_obj_get_int(items[i]);
-        }
+        uint8_t *b = midi_list_to_buffer(args[0], &len);
         midi_local(b, len);
         free_caps(b);
     }
