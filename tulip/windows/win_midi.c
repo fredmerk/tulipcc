@@ -72,17 +72,15 @@ static win_midi_input pop(midi_queue *queue, win_midi_message *message) {
     if (!TryAcquireSRWLockExclusive(&queue->lock)) return WIN_MIDI_EMPTY;
     LONG direction = queue == &rx ? INPUT_ACTIVE : OUTPUT_ACTIVE;
     win_midi_input result = WIN_MIDI_EMPTY;
-    if (read_counter(&running) & direction) {
-        if (queue->input_lost) {
-            queue->head = queue->count = 0;
-            queue->input_lost = false;
-            result = WIN_MIDI_INPUT_LOST;
-        } else if (queue->count != 0) {
-            *message = queue->items[queue->head];
-            queue->head = (queue->head + 1) % QUEUE_SIZE;
-            --queue->count;
-            result = WIN_MIDI_MESSAGE;
-        }
+    if (queue->input_lost) {
+        queue->head = queue->count = 0;
+        queue->input_lost = false;
+        result = WIN_MIDI_INPUT_LOST;
+    } else if ((read_counter(&running) & direction) && queue->count != 0) {
+        *message = queue->items[queue->head];
+        queue->head = (queue->head + 1) % QUEUE_SIZE;
+        --queue->count;
+        result = WIN_MIDI_MESSAGE;
     }
     ReleaseSRWLockExclusive(&queue->lock);
     return result;
@@ -126,6 +124,18 @@ static bool checked(const char *operation, MMRESULT result) {
     return false;
 }
 
+static void report_midi_error(const char *operation, DWORD error) {
+    InterlockedIncrement(&errors);
+    fprintf(stderr, "%s failed (%lu)\n", operation, (unsigned long)error);
+}
+
+static void midi_worker_wait_failed(DWORD error) {
+    AcquireSRWLockExclusive(&rx.lock);
+    if (InterlockedExchange(&running, 0) & INPUT_ACTIVE) rx.input_lost = true;
+    ReleaseSRWLockExclusive(&rx.lock);
+    report_midi_error("MIDI worker wait", error);
+}
+
 static DWORD WINAPI run_midi_worker(void *unused) {
     (void)unused;
     HMIDIIN input = NULL;
@@ -139,9 +149,19 @@ static DWORD WINAPI run_midi_worker(void *unused) {
     }
     InterlockedExchange(&running, ok ? SESSION_READY |
         (input_id >= 0 ? INPUT_ACTIVE : 0) | (output_id >= 0 ? OUTPUT_ACTIVE : 0) : 0);
-    SetEvent(ready);
+    if (!SetEvent(ready)) {
+        DWORD error = GetLastError();
+        InterlockedExchange(&running, 0);
+        report_midi_error("MIDI worker ready signal", error);
+    }
 
-    while (ok && WaitForSingleObject(stop, 0) == WAIT_TIMEOUT) {
+    while (read_counter(&running)) {
+        DWORD wait = MsgWaitForMultipleObjectsEx(1, &stop, output ? 2 : 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (wait == WAIT_FAILED) {
+            midi_worker_wait_failed(GetLastError());
+            break;
+        }
+        if (wait == WAIT_OBJECT_0 || !read_counter(&running)) break;
         for (unsigned i = 0; i < BATCH_SIZE && PeekMessage(&event, NULL, 0, 0, PM_REMOVE); ++i) {
             if (event.message == MM_MIM_ERROR) InterlockedIncrement(&errors);
             if (event.message != MM_MIM_DATA) continue;
@@ -159,7 +179,6 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             if (midiOutShortMsg(output, packed)) InterlockedIncrement(&errors);
             else InterlockedIncrement(&output_sent);
         }
-        MsgWaitForMultipleObjectsEx(1, &stop, output ? 2 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
     if (input) {
         checked("midiInStop", midiInStop(input));
@@ -185,10 +204,16 @@ static bool start_session(int input, int output) {
     InterlockedExchange(&output_sent, 0);
     InterlockedExchange(&errors, 0);
     stop = CreateEvent(NULL, TRUE, FALSE, NULL);
-    ready = CreateEvent(NULL, TRUE, FALSE, NULL);
-    if (stop && ready) worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, NULL);
-    if (worker && WaitForSingleObject(ready, INFINITE) == WAIT_OBJECT_0 && read_counter(&running))
-        return true;
+    if (stop) ready = CreateEvent(NULL, TRUE, FALSE, NULL);
+    if (ready) worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, NULL);
+    if (worker) {
+        HANDLE startup[] = { ready, worker };
+        DWORD wait = WaitForMultipleObjects(2, startup, FALSE, INFINITE);
+        if (wait == WAIT_OBJECT_0 && read_counter(&running)) return true;
+        if (wait == WAIT_FAILED) report_midi_error("MIDI startup wait", GetLastError());
+    } else {
+        report_midi_error("MIDI startup", GetLastError());
+    }
     stop_session();
     return false;
 }
@@ -196,8 +221,12 @@ static bool start_session(int input, int output) {
 static void stop_session(void) {
     InterlockedExchange(&running, 0);
     if (worker) {
-        SetEvent(stop);
-        WaitForSingleObject(worker, INFINITE);
+        if (!SetEvent(stop)) report_midi_error("MIDI stop signal", GetLastError());
+        if (WaitForSingleObject(worker, INFINITE) != WAIT_OBJECT_0) {
+            report_midi_error("MIDI worker join", GetLastError());
+            return;
+        }
+        InterlockedExchange(&running, 0);
         CloseHandle(worker);
         worker = NULL;
     }

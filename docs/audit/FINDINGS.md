@@ -126,6 +126,57 @@ and the code does not establish race freedom under the C memory model.
 Hardware validation still needs a `TULIP4_R11` scanout stress run with
 repeated sprite registration and movement, including the right edge,
 and bounce-callback timing under representative display and audio load.
+Deferral is acceptable for native Windows. SDL still calls the shared
+compositor on the main thread, and the native runtime has no concurrent
+sprite descriptor writer. The finding remains open for the VM and firmware paths.
+
+## Q1 error-handling integration
+
+Reviewed `quality/error-handling` at `df47e218a4e286591391237110fcb01c4715ebd4`
+against `main` at `8704fa947c102f6a6fce8169e90c8bcf2aa44f9c`. The source
+audit and its revision history are under `docs/quality/` at the source SHA.
+The verified local archive `.idf/q1-integration/quality-error-handling.bundle`
+preserves the source commits and requires their shared base `f63664fa`.
+The decisions below apply to the M1-009 source layout.
+
+| Findings | Disposition |
+|---|---|
+| Q1-A01, Q1-A02, Q1-A05 | Integrated the WinMM and audio wait failures and Juno oscillator-map guard. A failed WinMM input worker reports input loss so the normal note-release path can run. On an audio wait failure the control thread requests shutdown and keeps AMY alive until the UI and any VM have quiesced. |
+| Q1-A03, Q1-A07, Q1-A11, SEC-006 | Integrated console EOF on failed wait and original WinHTTP error reporting and handle cleanup. These paths still serve Windows standard during migration. Native console attachment remains in `win_console.c`. The HTTP response-size policy remains open. |
+| CODE-001, MEM-007, MEM-008 | Serialized the MicroPython short-message observer ring on threaded ports and validated MIDI payloads before narrowing. The M1-009 native MIDI bridge and WinMM queues remain independent of the VM. |
+| Q1-A08, MEM-005, sprite portion of Q1-A10/MEM-003 | Already integrated on `main`, including sprite registration ordering, the compositor bounds, raw and PNG sprite loads, and the widened rectangle calculation. The outstanding descriptor race is described above. |
+| Q1-A09, Q1-A10, Q1-A13, MEM-003, MEM-004 | Integrated background bitmap, blit and scroll guards, background PNG decoding through the existing checked decoder, and text framebuffer bounds. Preserved destination clipping for non-alpha blits. |
+| MEM-006, Q1-A14, Q1-A15 | Integrated bounded CV maps and channel checks. Mapping bytes use atomic accesses where shared with render hooks. The source's VCV startup correction also removes the fallible SysEx assembly allocation. AMYboard, web and VCV variants were reviewed in source. |
+| GFX-002, EXC-006 | Integrated atomic claims for the VM display scheduler's pending words and retry of deferred calls when the scheduler is full. Native LVGL retains its direct delivery path. |
+| Q1-A12 | Integrated deferred-slot publication. Native Windows omits `tsequencer.c` and never installs AMY's Python sequencer hook, so the periodic callback race is outside that runtime. The standard Windows and firmware VM paths still have removal and shutdown lifetime races. The patch in `dc486fe8` can overwrite a retired callback root and pair a new callback with an old period, so it remains deferred. |
+
+- Q1-A04 Windows audio backend failures now return through Tulip shutdown with exit status 1. The Windows build applies `win_miniaudio.patch` to a generated copy of the exact pinned AMY source. Buffer, context, device and worker startup failures unwind acquired resources. Tulip then stops AMY and cleans up MIDI and display before returning. AMY core initialization remains open. Its void startup API ignores a failed `global_init()`, and the core has no general partial-initialization cleanup contract.
+- Q1-A06 retains the module's terminal corruption state.
+- The Python scheduler can still drop touch, keyboard and MIDI notifications under saturation. SysEx observers still share a single receive buffer. The CV input override still publishes its value and enable flag separately. The non-Windows desktop display allocation failure, ESP32 display-task readiness wait, and blocking I2C in the ESP32 CV render hook remain open.
+- The source's broader Python-layer findings belong to bindings and applications scheduled for removal. Pinned AMY defects and the native MIDI CC double dispatch remain recorded in the source audit and roadmap.
+
+Both Windows Debug builds passed using `Build-Desktop.ps1` with workspace GCC
+15.2.0. They report VERSION `0.0.0-dev`, revision
+`8704fa947c102f6a6fce8169e90c8bcf2aa44f9c`, `dirty=true` and target
+`windows-x86_64`. The WinMM queue regression, injected worker wait failure,
+module lifecycle and canary tests, and build-identity test passed.
+The final Windows smoke run passed 19 tests with device access. It skipped
+the opt-in physical MIDI output test. The sandboxed run could not open the
+playback device.
+
+`Build-Tulip.ps1` built ESP32-S3 `TULIP4_R11` with ESP-IDF 5.4.1 and
+project version `tulip-windows-baseline-26-g8704fa94-dirty`. The image is
+3,169,136 bytes and leaves 566,416 bytes (15%) in the smallest app partition.
+ESP32-S3 validation was build-only. `git diff --check` passed. Logs and the source archive are under
+`.idf/q1-integration/`.
+
+The residual review rebuilt both Windows Debug targets at the same version,
+revision and dirty state. All four focused startup and shutdown smoke tests
+passed. A separate sandboxed playback-open failure also reached LVGL teardown
+and returned status 1. Logs are under `.idf/q1-residual/`.
+`quality/error-handling` can be retired after human review of the integration.
+The verified source archive preserves its history, and the outstanding findings
+above remain tracked in this register.
 
 ## Additional open audit work (not counted as defect IDs)
 

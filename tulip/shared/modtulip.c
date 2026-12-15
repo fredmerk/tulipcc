@@ -142,7 +142,7 @@ STATIC mp_obj_t tulip_board(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_board_obj, 0, 0, tulip_board);
 
 #ifdef TULIP_WINDOWS_PORT
-// Windows desktop port only (NOT every _WIN32 build — the VCV Windows plugin
+// Windows desktop port only (NOT every _WIN32 build â€” the VCV Windows plugin
 // compiles this file too but links neither win_mphal.c nor win_http.c).
 // Open a debug console window at runtime (the Windows desktop build is a
 // GUI-subsystem app with no console by default). Returns True on success.
@@ -227,24 +227,28 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_0(tulip_sequencer_start_obj, tulip_sequencer_star
 #endif
 
 #if defined(ESP_PLATFORM) || defined(AMYBOARD_VCV)
-extern uint8_t * external_map;
 STATIC mp_obj_t tulip_amy_set_external_channel(size_t n_args, const mp_obj_t *args) {
-    uint16_t osc = mp_obj_get_int(args[0]);
-    uint8_t ch = mp_obj_get_int(args[1]);
-    external_map[osc] = ch;
+    // Validate in the wide type: narrowing first would let 65536 + n or 256 + n select a valid entry.
+    mp_int_t osc = mp_obj_get_int(args[0]);
+    mp_int_t ch = mp_obj_get_int(args[1]);  // 0 = clear, 1..TULIP_CV_CHANNELS = output channel + 1
+    uint16_t map_len = __atomic_load_n(&external_map_len, __ATOMIC_ACQUIRE);
+    if (map_len == 0) mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("external map unavailable"));
+    if (osc < 0 || osc >= map_len) mp_raise_ValueError(MP_ERROR_TEXT("osc"));
+    if (ch < 0 || ch > TULIP_CV_CHANNELS) mp_raise_ValueError(MP_ERROR_TEXT("channel"));
+    uint8_t *map = __atomic_load_n(&external_map, __ATOMIC_RELAXED);
+    __atomic_store_n(&map[osc], (uint8_t)ch, __ATOMIC_RELAXED);
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_amy_set_external_channel_obj, 2, 2, tulip_amy_set_external_channel);
 
 // Map a synth number to a CV output channel (1-based, 0 = clear)
-#define MAX_CV_SYNTHS 32
 extern uint8_t cv_synth_map[MAX_CV_SYNTHS];
 STATIC mp_obj_t tulip_set_cv_synth(size_t n_args, const mp_obj_t *args) {
-    uint8_t synth = mp_obj_get_int(args[0]);
-    uint8_t cv_channel = mp_obj_get_int(args[1]);  // 1 = CV1, 2 = CV2, 0 = clear
-    if (synth < MAX_CV_SYNTHS) {
-        cv_synth_map[synth] = cv_channel;
-    }
+    mp_int_t synth = mp_obj_get_int(args[0]);
+    mp_int_t cv_channel = mp_obj_get_int(args[1]);  // 1 = CV1, 2 = CV2, 0 = clear
+    if (synth < 0 || synth >= MAX_CV_SYNTHS) mp_raise_ValueError(MP_ERROR_TEXT("synth"));
+    if (cv_channel < 0 || cv_channel > TULIP_CV_CHANNELS) mp_raise_ValueError(MP_ERROR_TEXT("channel"));
+    __atomic_store_n(&cv_synth_map[synth], (uint8_t)cv_channel, __ATOMIC_RELAXED);
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_set_cv_synth_obj, 2, 2, tulip_set_cv_synth);
@@ -252,21 +256,16 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_set_cv_synth_obj, 2, 2, tulip_s
 
 #ifndef MODULA_NATIVE_LVGL
 STATIC mp_obj_t tulip_defer(size_t n_args, const mp_obj_t *args) {
-    int8_t index = -1;
-    for(uint8_t slot=0;slot<DEFER_SLOTS;slot++) {
-        if(MP_STATE_PORT(defer_callbacks)[slot]==NULL) {
-            index = slot; slot = DEFER_SLOTS+1;
+    int64_t due_ms = get_time_ms() + mp_obj_get_int(args[2]);
+    for (uint8_t slot = 0; slot < DEFER_SLOTS; slot++) {
+        if (__atomic_load_n(&MP_STATE_PORT(defer_callbacks)[slot], __ATOMIC_ACQUIRE) == MP_OBJ_NULL) {
+            MP_STATE_PORT(defer_args)[slot] = args[1];
+            defer_sysclock[slot] = due_ms;
+            __atomic_store_n(&MP_STATE_PORT(defer_callbacks)[slot], args[0], __ATOMIC_RELEASE);
+            return mp_const_none;
         }
     }
-    if(index>=0) {
-        MP_STATE_PORT(defer_callbacks)[index] = args[0];
-        MP_STATE_PORT(defer_args)[index] = args[1];
-        defer_sysclock[index] = get_time_ms() + mp_obj_get_int(args[2]);
-
-    } else {
-        mp_raise_ValueError(MP_ERROR_TEXT("No more defer slots available"));
-    }
-    return mp_const_none;
+    mp_raise_ValueError(MP_ERROR_TEXT("No more defer slots available"));
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_defer_obj, 3, 3, tulip_defer);
 
@@ -348,20 +347,47 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_sysex_in_obj, 0, 0, tulip_sysex
 
 extern void tulip_send_midi_out(uint8_t *, uint16_t);
 
+// Downstream tulip_send_midi_out and midi_local take a uint16_t length. Reject anything larger
+// before it can be truncated into a shorter, different message.
+static uint16_t midi_length_checked(size_t len) {
+    if (len > UINT16_MAX) mp_raise_ValueError(MP_ERROR_TEXT("midi too long"));
+    return (uint16_t)len;
+}
+
+// Converts a Python list of ints (each a byte, 0-255) to a malloc'd byte buffer. mp_obj_get_int can
+// raise, as does the range check, so the buffer is released on those paths before the exception continues.
+static uint8_t *midi_list_to_buffer(mp_obj_t seq, size_t *out_len) {
+    mp_obj_t *items;
+    size_t len;
+    mp_obj_get_array(seq, &len, &items);
+    midi_length_checked(len);
+    uint8_t *b = malloc_caps(len ? len : 1, MALLOC_CAP_INTERNAL);
+    if (b == NULL) mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("midi buffer"));
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        for(size_t i=0;i<len;i++) {
+            mp_int_t value = mp_obj_get_int(items[i]);
+            if (value < 0 || value > 255) mp_raise_ValueError(MP_ERROR_TEXT("midi byte"));
+            b[i] = (uint8_t)value;
+        }
+        nlr_pop();
+    } else {
+        free_caps(b);
+        nlr_jump(nlr.ret_val);
+    }
+    *out_len = len;
+    return b;
+}
+
 STATIC mp_obj_t tulip_midi_out(size_t n_args, const mp_obj_t *args) {
     if(mp_obj_get_type(args[0]) == &mp_type_bytes) {
         mp_buffer_info_t bufinfo;
         mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
-        tulip_send_midi_out((uint8_t*)bufinfo.buf, bufinfo.len);
+        tulip_send_midi_out((uint8_t*)bufinfo.buf, midi_length_checked(bufinfo.len));
     } else {
-        mp_obj_t *items;
         size_t len;
-        mp_obj_get_array(args[0], &len, &items);
-        uint8_t *b = malloc_caps(len, MALLOC_CAP_INTERNAL);
-        for(uint16_t i=0;i<(uint16_t)len;i++) {
-            b[i] = mp_obj_get_int(items[i]);
-        }
-        tulip_send_midi_out(b, len);
+        uint8_t *b = midi_list_to_buffer(args[0], &len);
+        tulip_send_midi_out(b, (uint16_t)len);
         free_caps(b);
     }
     return mp_const_none;
@@ -375,16 +401,11 @@ STATIC mp_obj_t tulip_midi_local(size_t n_args, const mp_obj_t *args) {
     if(mp_obj_get_type(args[0]) == &mp_type_bytes) {
         mp_buffer_info_t bufinfo;
         mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
-        midi_local((uint8_t*)bufinfo.buf, bufinfo.len);
+        midi_local((uint8_t*)bufinfo.buf, midi_length_checked(bufinfo.len));
     } else {
-        mp_obj_t *items;
         size_t len;
-        mp_obj_get_array(args[0], &len, &items);
-        uint8_t *b = malloc_caps(len, MALLOC_CAP_INTERNAL);
-        for(uint16_t i=0;i<(uint16_t)len;i++) {
-            b[i] = mp_obj_get_int(items[i]);
-        }
-        midi_local(b, len);
+        uint8_t *b = midi_list_to_buffer(args[0], &len);
+        midi_local(b, (uint16_t)len);
         free_caps(b);
     }
     return mp_const_none;
@@ -543,7 +564,10 @@ extern float cv_input_hook(uint16_t channel);
 #if defined(AMYBOARD_WEB)
 float cv_local_value[2] = {0, 0};
 uint8_t cv_local_override[2] = {0, 0};
+// Called by AMY's coef hook with the channel a cv_trigger names, so an out-of-range channel reads as 0
+// (as the VCV and AMYboard hooks do) instead of indexing past the array.
 float cv_input_hook(uint16_t channel) {
+    if (channel >= MP_ARRAY_SIZE(cv_local_value)) return 0;
     return cv_local_value[channel];
 }
 #endif
@@ -563,10 +587,16 @@ float cv_input_hook(uint16_t channel) {
 
 #if defined(AMYBOARD) || defined(AMYBOARD_WEB) || defined(AMYBOARD_VCV)
 STATIC mp_obj_t tulip_cv_local(size_t n_args, const mp_obj_t *args) {
-    uint8_t channel = mp_obj_get_int(args[0]);
+    // cv_local_value and cv_local_override have two entries. Validate in the wide type, before narrowing:
+    // a uint8_t conversion would wrap 256 onto channel 0 and let 2..255 index past the arrays.
+    mp_int_t index = mp_obj_get_int(args[0]);
+    if (index < 0 || index >= (mp_int_t)MP_ARRAY_SIZE(cv_local_value)) mp_raise_ValueError(MP_ERROR_TEXT("channel"));
+    uint8_t channel = (uint8_t)index;
     if(n_args>1) {
+        // Convert first (it can raise), and publish the value before the flag the audio thread tests.
+        float value = mp_obj_get_float(args[1]);
+        cv_local_value[channel] = value;
         cv_local_override[channel] = 1;
-        cv_local_value[channel] = mp_obj_get_float(args[1]);
     } else {
         cv_local_override[channel] = 0;
     }
@@ -575,8 +605,11 @@ STATIC mp_obj_t tulip_cv_local(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_cv_local_obj, 1, 2, tulip_cv_local);
 
 STATIC mp_obj_t tulip_cv_in(size_t n_args, const mp_obj_t *args) {
-    uint8_t channel = (n_args > 0) ? mp_obj_get_int(args[0]) : 0;
-    return mp_obj_new_float(cv_input_hook(channel));
+    // Validate in the wide type: a uint8_t conversion would read channel 256 as channel 0. A channel outside
+    // the inputs reads as 0, which is what cv_input_hook returns for it on every build.
+    mp_int_t channel = (n_args > 0) ? mp_obj_get_int(args[0]) : 0;
+    if (channel < 0 || channel >= (mp_int_t)MP_ARRAY_SIZE(cv_local_value)) return mp_obj_new_float(0);
+    return mp_obj_new_float(cv_input_hook((uint16_t)channel));
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_cv_in_obj, 0, 1, tulip_cv_in);
 #endif
@@ -701,7 +734,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_amyboard_start_obj, 1, 1, tulip
 
 #if defined(AMYBOARD)
 // Switch the MIDI OUT TRS standard live (Type A = pin 14, Type B = pin 15). See
-// amyboard.set_midi_type() — AMY keeps running; only the UART TX line moves.
+// amyboard.set_midi_type() â€” AMY keeps running; only the UART TX line moves.
 extern void amyboard_set_midi_out(uint8_t);
 STATIC mp_obj_t tulip_amyboard_set_midi_out(mp_obj_t pin_obj) {
     amyboard_set_midi_out((uint8_t)mp_obj_get_int(pin_obj));
@@ -950,25 +983,96 @@ STATIC mp_obj_t tulip_bg_clear(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_clear_obj, 0, 1, tulip_bg_clear);
 
 
+// Converts a Python int to a uint16_t, rejecting values that a plain narrowing would wrap into range.
+static uint16_t arg_to_u16(mp_obj_t arg) {
+    mp_int_t value = mp_obj_get_int(arg);
+    if (value < 0 || value > UINT16_MAX) mp_raise_ValueError(MP_ERROR_TEXT("value out of range"));
+    return (uint16_t)value;
+}
+
+// Reads a whole file into a SPIRAM buffer for the PNG decoder. file_size returns -1 for a missing file,
+// and read_file can raise (via VFS) or return fewer bytes than requested, so every failure raises here and
+// the buffer is released first. The caller frees the returned buffer.
+static uint8_t *read_png_file(const char *filename, size_t *out_len) {
+    int32_t fs = file_size(filename);
+    if (fs < 0) mp_raise_OSError(MP_ENOENT);
+    if (fs == 0) mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG decode failed"));
+    uint8_t *buf = malloc_caps(fs, MALLOC_CAP_SPIRAM);
+    if (buf == NULL) mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("png file buffer"));
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        if (read_file(filename, buf, fs, 1) != (uint32_t)fs) mp_raise_OSError(MP_EIO);
+        nlr_pop();
+    } else {
+        free_caps(buf);
+        nlr_jump(nlr.ret_val);
+    }
+    *out_len = (size_t)fs;
+    return buf;
+}
+
+// Decodes PNG data (a bytes object or a filename) to a malloc'd RGBA buffer, which the caller frees.
+// The header is inspected first, so an image wider or taller than the drawing API can express (UINT16_MAX)
+// or with more than max_pixels pixels is rejected before the decoder allocates for it. The decoded size is
+// checked again, because a decoded image is not assumed to fit its destination. Every failure frees the
+// input and output buffers and raises.
+static uint8_t *png_decode_checked(mp_obj_t source, uint32_t max_pixels, unsigned *width, unsigned *height) {
+    mp_buffer_info_t bufinfo;
+    bool from_file = mp_obj_get_type(source) != &mp_type_bytes;
+    if (from_file) {
+        bufinfo.buf = read_png_file(mp_obj_str_get_str(source), &bufinfo.len);
+    } else {
+        mp_get_buffer(source, &bufinfo, MP_BUFFER_READ);
+    }
+    unsigned char *image = NULL;
+    unsigned w = 0, h = 0;
+    LodePNGState state;
+    lodepng_state_init(&state);
+    unsigned error = lodepng_inspect(&w, &h, &state, (uint8_t *)bufinfo.buf, bufinfo.len);
+    lodepng_state_cleanup(&state);
+    bool fits = !error && w <= UINT16_MAX && h <= UINT16_MAX && (uint64_t)w * h <= max_pixels;
+    if (fits) {
+        error = lodepng_decode_memory(&image, width, height, (uint8_t *)bufinfo.buf, bufinfo.len, LCT_RGBA, 8);
+        fits = !error && *width == w && *height == h;
+    }
+    if (from_file) free_caps(bufinfo.buf);
+    if (!fits) {
+        // On error lodepng can still hand back an output buffer, and the dimensions are not trustworthy.
+        free_caps(image);
+        if (error) {
+            printf("error %u: %s\n", error, lodepng_error_text(error));
+            mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG decode failed"));
+        }
+        mp_raise_ValueError(MP_ERROR_TEXT("image size"));
+    }
+    return image;
+}
+
 // tulip.bg_bitmap(x, y, w, h, bitmap)  --> sets or gets bitmap to fb ram
 STATIC mp_obj_t tulip_bg_bitmap(size_t n_args, const mp_obj_t *args) {
-    uint16_t x = mp_obj_get_int(args[0]);
-    uint16_t y = mp_obj_get_int(args[1]);
-    uint16_t w = mp_obj_get_int(args[2]);
-    uint16_t h = mp_obj_get_int(args[3]);
+    uint16_t x = arg_to_u16(args[0]);
+    uint16_t y = arg_to_u16(args[1]);
+    uint16_t w = arg_to_u16(args[2]);
+    uint16_t h = arg_to_u16(args[3]);
+    // The rectangle must lie inside the background; the display functions would otherwise skip it silently.
+    if(!check_dim_xywh(x,y,w,h)) mp_raise_ValueError(MP_ERROR_TEXT("rectangle"));
+    size_t bitmap_len = (size_t)w * h * BYTES_PER_PIXEL;
     if(n_args == 5) {
         // Set the rect with bitmap pixels
         mp_buffer_info_t bufinfo;
         if (mp_obj_get_type(args[4]) == &mp_type_bytes) {
             mp_get_buffer(args[4], &bufinfo, MP_BUFFER_READ);
+            // display_set_bg_bitmap_raw reads one byte per pixel from the buffer
+            if (bufinfo.len < bitmap_len) mp_raise_ValueError(MP_ERROR_TEXT("bitmap too short"));
             display_set_bg_bitmap_raw(x, y, w, h, (uint8_t*)bufinfo.buf);
         }
         return mp_const_none; 
     } else {
-        // return a bitmap
-        uint8_t bitmap[w*h*BYTES_PER_PIXEL];  
-        display_get_bg_bitmap_raw(x,y,w,h, bitmap);
-        return mp_obj_new_bytes(bitmap, w*h*BYTES_PER_PIXEL);
+        // return a bitmap. It is built on the heap: w*h can be far larger than the stack.
+        vstr_t vstr;
+        vstr_init_len(&vstr, bitmap_len);
+        display_get_bg_bitmap_raw(x,y,w,h, (uint8_t*)vstr.buf);
+        return mp_obj_new_bytes_from_vstr(&vstr);
     }
 }
 
@@ -977,12 +1081,15 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_bitmap_obj, 4, 5, tulip_bg_b
 
 // tulip.bg_blit(x, y, w, h, x1, y1)  --> copies bitmap ram
 STATIC mp_obj_t tulip_bg_blit(size_t n_args, const mp_obj_t *args) {
-    uint16_t x = mp_obj_get_int(args[0]);
-    uint16_t y = mp_obj_get_int(args[1]);
-    uint16_t w = mp_obj_get_int(args[2]);
-    uint16_t h = mp_obj_get_int(args[3]);
-    uint16_t x1 = mp_obj_get_int(args[4]);
-    uint16_t y1 = mp_obj_get_int(args[5]);
+    uint16_t x = arg_to_u16(args[0]);
+    uint16_t y = arg_to_u16(args[1]);
+    uint16_t w = arg_to_u16(args[2]);
+    uint16_t h = arg_to_u16(args[3]);
+    uint16_t x1 = arg_to_u16(args[4]);
+    uint16_t y1 = arg_to_u16(args[5]);
+    // The display functions validate the source and clip the destination, but their uint16_t loop
+    // counters wrap, and never end, when y1+h or x1+w exceeds 65535.
+    if((uint32_t)x1 + w > UINT16_MAX || (uint32_t)y1 + h > UINT16_MAX) mp_raise_ValueError(MP_ERROR_TEXT("rectangle"));
     if(n_args > 6) {
         display_bg_bitmap_blit_alpha(x,y,w,h,x1,y1);
     } else {
@@ -998,34 +1105,24 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_blit_obj, 6, 7, tulip_bg_bli
 // tulip.bg_png(bytes, x,y)
 // tulip.bg_png(filename, x,y)
 STATIC mp_obj_t tulip_bg_png(size_t n_args, const mp_obj_t *args) {
-    unsigned error;
-    unsigned char* image;
     unsigned width, height;
-    uint16_t x = mp_obj_get_int(args[1]);
-    uint16_t y = mp_obj_get_int(args[2]);
-
-    mp_buffer_info_t bufinfo;
-    uint8_t file = 0;
-    if (mp_obj_get_type(args[0]) == &mp_type_bytes) {
-        mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
-    } else {
-        uint32_t fs = file_size(mp_obj_str_get_str(args[0]));
-        bufinfo.buf = malloc_caps(fs, MALLOC_CAP_SPIRAM);
-        bufinfo.len = fs;
-        read_file(mp_obj_str_get_str(args[0]), (uint8_t *)bufinfo.buf, -1, 1);
-        file = 1;
-    }
-    error = lodepng_decode_memory(&image, &width, &height, (uint8_t*)bufinfo.buf, bufinfo.len, LCT_RGBA, 8);
-    if(error) printf("error %u: %s\n", error, lodepng_error_text(error));
+    uint16_t x = arg_to_u16(args[1]);
+    uint16_t y = arg_to_u16(args[2]);
+    if (!check_dim_xy(x, y)) mp_raise_ValueError(MP_ERROR_TEXT("position"));
+    // An image with more pixels than the whole background cannot be useful and is not decoded.
+    uint8_t *image = png_decode_checked(args[0], (uint32_t)(H_RES + OFFSCREEN_X_PX) * (V_RES + OFFSCREEN_Y_PX), &width, &height);
     display_set_bg_bitmap_rgba(x,y,width,height,image);
     free_caps(image);
-    if(file) {
-        free_caps(bufinfo.buf);
-    }
     return mp_const_none;
 }
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_png_obj, 3, 3, tulip_bg_png);
+
+static uint16_t bg_scroll_line(mp_obj_t arg) {
+    mp_int_t line = mp_obj_get_int(arg);
+    if (line < 0 || line >= V_RES) mp_raise_ValueError(MP_ERROR_TEXT("line"));
+    return (uint16_t)line;
+}
 
 //tulip.bg_scroll(line, x_offset, y_offset, x_speed, y_speed)
 //tulip.bg_scroll() # resets
@@ -1039,7 +1136,7 @@ STATIC mp_obj_t tulip_bg_scroll(size_t n_args, const mp_obj_t *args) {
             y_speeds[line_no] = 0;
         }
     } else {
-        uint16_t line_no = mp_obj_get_int(args[0]);
+        uint16_t line_no = bg_scroll_line(args[0]);
         uint16_t x_offset = mp_obj_get_int(args[1]);
         uint16_t y_offset = mp_obj_get_int(args[2]);
         int16_t x_speed = mp_obj_get_int(args[3]);
@@ -1055,7 +1152,7 @@ STATIC mp_obj_t tulip_bg_scroll(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_obj, 0, 5, tulip_bg_scroll);
 
 STATIC mp_obj_t tulip_bg_scroll_x_speed(size_t n_args, const mp_obj_t *args) {
-    uint16_t line_no = mp_obj_get_int(args[0]);
+    uint16_t line_no = bg_scroll_line(args[0]);
     int16_t x_speed = mp_obj_get_int(args[1]);
     x_speeds[line_no] = x_speed;
     return mp_const_none;
@@ -1065,7 +1162,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_x_speed_obj, 2, 2, tu
 
 
 STATIC mp_obj_t tulip_bg_scroll_y_speed(size_t n_args, const mp_obj_t *args) {
-    uint16_t line_no = mp_obj_get_int(args[0]);
+    uint16_t line_no = bg_scroll_line(args[0]);
     int16_t y_speed = mp_obj_get_int(args[1]);
     y_speeds[line_no] = y_speed;
     return mp_const_none;
@@ -1075,7 +1172,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_y_speed_obj, 2, 2, tu
 
 
 STATIC mp_obj_t tulip_bg_scroll_x_offset(size_t n_args, const mp_obj_t *args) {
-    uint16_t line_no = mp_obj_get_int(args[0]);
+    uint16_t line_no = bg_scroll_line(args[0]);
     int16_t x_offset = mp_obj_get_int(args[1]);
     x_offsets[line_no] = x_offset;
     return mp_const_none;
@@ -1085,7 +1182,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_x_offset_obj, 2, 2, t
 
 
 STATIC mp_obj_t tulip_bg_scroll_y_offset(size_t n_args, const mp_obj_t *args) {
-    uint16_t line_no = mp_obj_get_int(args[0]);
+    uint16_t line_no = bg_scroll_line(args[0]);
     int16_t y_offset = mp_obj_get_int(args[1]);
     y_offsets[line_no] = y_offset;
     return mp_const_none;
@@ -1098,39 +1195,46 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_bg_scroll_y_offset_obj, 2, 2, t
 // tulip.tfb_str(x,y, str, [format], [fg_color], [bg_color])
 // (str, format, fg, bg) = tulip.tfb_str(x,y)
 STATIC mp_obj_t tulip_tfb_str(size_t n_args, const mp_obj_t *args) {
-    uint16_t x = mp_obj_get_int(args[0]);
-    uint16_t y = mp_obj_get_int(args[1]);
+    // TFB, TFBf, TFBfg and TFBbg each hold TFB_ROWS x TFB_COLS bytes. Validate in the wide type, before
+    // narrowing, and check the whole write against the table: a string that runs past the end of a row
+    // continues into the next row's cells (as before), but not past the end of the table.
+    mp_int_t x = mp_obj_get_int(args[0]);
+    mp_int_t y = mp_obj_get_int(args[1]);
+    if(x < 0 || x >= TFB_COLS || y < 0 || y >= TFB_ROWS) mp_raise_ValueError(MP_ERROR_TEXT("tfb position"));
+    size_t cell = (size_t)y*TFB_COLS + (size_t)x;
     uint8_t set = 0;
     if(n_args > 2) set = 1;
     if(set) {
         const char * str = mp_obj_str_get_str(args[2]);
+        size_t len = strlen(str);
+        if(len > (size_t)TFB_ROWS*TFB_COLS - cell) mp_raise_ValueError(MP_ERROR_TEXT("tfb string"));
         if(x>0) {
             // Clear the front so the redraw works
-            for(uint16_t i=0;i<x;i++) {
+            for(mp_int_t i=0;i<x;i++) {
                 if(TFB[y*TFB_COLS+i]==0) TFB[y*TFB_COLS+i] = 32;
             }
         }
-        for(uint16_t i=0;i<strlen(str);i++) {
-            TFB[y*TFB_COLS+x+i] = str[i];
+        for(size_t i=0;i<len;i++) {
+            TFB[cell+i] = str[i];
         }
         if(n_args > 3) {
             if(mp_obj_get_int(args[3])>=0) {
-                for(uint16_t i=0;i<strlen(str);i++) {
-                    TFBf[y*TFB_COLS+x+i] = mp_obj_get_int(args[3]);
+                for(size_t i=0;i<len;i++) {
+                    TFBf[cell+i] = mp_obj_get_int(args[3]);
                 }
             }
         }
         if(n_args > 4 ) {
             if(mp_obj_get_int(args[4])>=0) {
-                for(uint16_t i=0;i<strlen(str);i++) {
-                    TFBfg[y*TFB_COLS+x+i] = mp_obj_get_int(args[4]);
+                for(size_t i=0;i<len;i++) {
+                    TFBfg[cell+i] = mp_obj_get_int(args[4]);
                 }
             }
         }
         if(n_args > 5 ) {
             if(mp_obj_get_int(args[5])>=0) {
-                for(uint16_t i=0;i<strlen(str);i++) {
-                    TFBbg[y*TFB_COLS+x+i] = mp_obj_get_int(args[5]);
+                for(size_t i=0;i<len;i++) {
+                    TFBbg[cell+i] = mp_obj_get_int(args[5]);
                 }
             }
         }
@@ -1138,11 +1242,11 @@ STATIC mp_obj_t tulip_tfb_str(size_t n_args, const mp_obj_t *args) {
         return mp_const_none; 
     } else {
         mp_obj_t tuple[5];
-        tuple[0] = mp_obj_new_str((const char*)(TFB + (y*TFB_COLS+x)), 1);
-        tuple[1] = mp_obj_new_int(TFBf[y*TFB_COLS+x]);
-        tuple[2] = mp_obj_new_int(TFBfg[y*TFB_COLS+x]);
-        tuple[3] = mp_obj_new_int(TFBbg[y*TFB_COLS+x]);
-        tuple[4] = mp_obj_new_int(TFB[y*TFB_COLS+x]);
+        tuple[0] = mp_obj_new_str((const char*)(TFB + cell), 1);
+        tuple[1] = mp_obj_new_int(TFBf[cell]);
+        tuple[2] = mp_obj_new_int(TFBfg[cell]);
+        tuple[3] = mp_obj_new_int(TFBbg[cell]);
+        tuple[4] = mp_obj_new_int(TFB[cell]);
         return mp_obj_new_tuple(5,tuple);
     }
 }
@@ -1180,21 +1284,38 @@ MP_REGISTER_ROOT_POINTER(mp_obj_t ui_switch_callback);
 // Each "pending" is the get_ticks_ms() it was queued at (0 = none). A request
 // pending too long is assumed lost and queued again.
 #define SCHED_PENDING_STALE_MS 500
-volatile uint32_t lv_sched_pending = 0;
-volatile uint32_t frame_sched_pending = 0;
-volatile uint32_t touch_hold_sched_pending = 0;
+static uint32_t lv_sched_pending;
+static uint32_t frame_sched_pending;
+static uint32_t touch_hold_sched_pending;
 
-static bool sched_claim(volatile uint32_t *pending) {
+// The producer and handler can run on different cores. ESP-IDF uses a hardware compare-exchange
+// for these aligned 32-bit words in internal DRAM.
+//
+// sched_claim returns the stamp it stored (never 0), or 0 if the request is already pending.
+static uint32_t sched_claim(volatile uint32_t *pending) {
     uint32_t now = get_ticks_ms() | 1;
-    uint32_t p = *pending;
-    if(p != 0 && (now - p) < SCHED_PENDING_STALE_MS) return false;
-    *pending = now;
-    return true;
+    uint32_t p = __atomic_load_n(pending, __ATOMIC_ACQUIRE);
+    if(p != 0 && (now - p) < SCHED_PENDING_STALE_MS) return 0;
+    // One atomic claim: the display ISR and the touch task run on different cores, and a plain
+    // check-then-store lets both queue the same request. Losing the exchange means another caller
+    // just claimed it, so this one must not schedule.
+    return __atomic_compare_exchange_n(pending, &p, now, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ? now : 0;
+}
+
+// The handler clears the word when it starts, so a request made while it runs is queued again.
+static void sched_release(volatile uint32_t *pending) {
+    __atomic_store_n(pending, 0, __ATOMIC_RELEASE);
+}
+
+// Undo a claim after mp_sched_schedule refused the request. Only this caller's own stamp is cleared: a
+// stale-claim by another caller, or a newer claim, is left alone.
+static void sched_unclaim(volatile uint32_t *pending, uint32_t stamp) {
+    __atomic_compare_exchange_n(pending, &stamp, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
 }
 
 STATIC mp_obj_t mp_lv_task_handler(mp_obj_t arg)
 {  
-    lv_sched_pending = 0;
+    sched_release(&lv_sched_pending);
     lv_task_handler();
     return mp_const_none;
 }
@@ -1202,7 +1323,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mp_lv_task_handler_obj, mp_lv_task_handler);
 
 STATIC mp_obj_t mp_frame_callback_trampoline(mp_obj_t arg)
 {
-    frame_sched_pending = 0;
+    sched_release(&frame_sched_pending);
     if(MP_STATE_PORT(frame_callback) != NULL) {
         mp_call_function_1(MP_STATE_PORT(frame_callback), MP_STATE_PORT(frame_arg));
     }
@@ -1212,7 +1333,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mp_frame_callback_trampoline_obj, mp_frame_call
 
 STATIC mp_obj_t mp_touch_hold_trampoline(mp_obj_t arg)
 {
-    touch_hold_sched_pending = 0;
+    sched_release(&touch_hold_sched_pending);
     if(MP_STATE_PORT(touch_callback) != NULL) {
         mp_call_function_1(MP_STATE_PORT(touch_callback), MP_OBJ_NEW_SMALL_INT(0));
     }
@@ -1223,32 +1344,39 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_1(mp_touch_hold_trampoline_obj, mp_touch_hold_tra
 void mp_schedule_lv() {
     // schedule lvgl task
     if (!tulip_vm_callbacks_ready()) return;
-    if(!sched_claim(&lv_sched_pending)) return;
-    if(!mp_sched_schedule((mp_obj_t)&mp_lv_task_handler_obj, mp_const_none)) lv_sched_pending = 0;
+    uint32_t stamp = sched_claim(&lv_sched_pending);
+    if(stamp == 0) return;
+    if(!mp_sched_schedule((mp_obj_t)&mp_lv_task_handler_obj, mp_const_none)) sched_unclaim(&lv_sched_pending, stamp);
 }
 
 void tulip_frame_isr() {
     if (!tulip_vm_callbacks_ready()) return;
     mp_schedule_lv();
-    if(MP_STATE_PORT(frame_callback) != NULL && sched_claim(&frame_sched_pending)) {
-        // Schedule the python callback given to run asap
-        if(!mp_sched_schedule((mp_obj_t)&mp_frame_callback_trampoline_obj, mp_const_none)) frame_sched_pending = 0;
+    if(MP_STATE_PORT(frame_callback) != NULL) {
+        uint32_t stamp = sched_claim(&frame_sched_pending);
+        if(stamp != 0) {
+            // Schedule the python callback given to run asap
+            if(!mp_sched_schedule((mp_obj_t)&mp_frame_callback_trampoline_obj, mp_const_none)) sched_unclaim(&frame_sched_pending, stamp);
+        }
     }
 }
 
-// Finger down (up=0) or up (up=1): always queued, these must never be dropped
+// Finger down (up=0) or up (up=1): submit each edge to the VM scheduler.
 void tulip_touch_isr(uint8_t up) {
     if (!tulip_vm_callbacks_ready()) return;
-    if(MP_STATE_PORT(touch_callback) != NULL) {
-        mp_sched_schedule(MP_STATE_PORT(touch_callback), MP_OBJ_NEW_SMALL_INT(up));
+    // One read: the VM can clear the callback between a test and its use
+    mp_obj_t callback = MP_STATE_PORT(touch_callback);
+    if(callback != NULL) {
+        mp_sched_schedule(callback, MP_OBJ_NEW_SMALL_INT(up));
     }
 }
 
 // Finger still down (calls the callback with 0, like a down): only one in the queue at a time
 void tulip_touch_hold_isr() {
     if (!tulip_vm_callbacks_ready()) return;
-    if(MP_STATE_PORT(touch_callback) != NULL && sched_claim(&touch_hold_sched_pending)) {
-        if(!mp_sched_schedule((mp_obj_t)&mp_touch_hold_trampoline_obj, mp_const_none)) touch_hold_sched_pending = 0;
+    if(MP_STATE_PORT(touch_callback) != NULL) {
+        uint32_t stamp = sched_claim(&touch_hold_sched_pending);
+        if(stamp != 0 && !mp_sched_schedule((mp_obj_t)&mp_touch_hold_trampoline_obj, mp_const_none)) sched_unclaim(&touch_hold_sched_pending, stamp);
     }
 }
 
@@ -1316,71 +1444,6 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_ui_switch_callback_obj, 0, 1, t
 
 
 
-
-// Converts a Python int to a uint16_t, rejecting values that a plain narrowing would wrap into range.
-static uint16_t arg_to_u16(mp_obj_t arg) {
-    mp_int_t value = mp_obj_get_int(arg);
-    if (value < 0 || value > UINT16_MAX) mp_raise_ValueError(MP_ERROR_TEXT("value out of range"));
-    return (uint16_t)value;
-}
-
-// Reads a whole file into a SPIRAM buffer for the PNG decoder. file_size returns -1 for a missing file,
-// and read_file can raise (via VFS) or return fewer bytes than requested, so every failure raises here and
-// the buffer is released first. The caller frees the returned buffer.
-static uint8_t *read_png_file(const char *filename, size_t *out_len) {
-    int32_t fs = file_size(filename);
-    if (fs < 0) mp_raise_OSError(MP_ENOENT);
-    if (fs == 0) mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG decode failed"));
-    uint8_t *buf = malloc_caps(fs, MALLOC_CAP_SPIRAM);
-    if (buf == NULL) mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("png file buffer"));
-    nlr_buf_t nlr;
-    if (nlr_push(&nlr) == 0) {
-        if (read_file(filename, buf, fs, 1) != (uint32_t)fs) mp_raise_OSError(MP_EIO);
-        nlr_pop();
-    } else {
-        free_caps(buf);
-        nlr_jump(nlr.ret_val);
-    }
-    *out_len = (size_t)fs;
-    return buf;
-}
-
-// Decodes PNG data (a bytes object or a filename) to a malloc'd RGBA buffer, which the caller frees.
-// The header is inspected first, so an image wider or taller than the drawing API can express (UINT16_MAX)
-// or with more than max_pixels pixels is rejected before the decoder allocates for it. The decoded size is
-// checked again, because a decoded image is not assumed to fit its destination. Every failure frees the
-// input and output buffers and raises.
-static uint8_t *png_decode_checked(mp_obj_t source, uint32_t max_pixels, unsigned *width, unsigned *height) {
-    mp_buffer_info_t bufinfo;
-    bool from_file = mp_obj_get_type(source) != &mp_type_bytes;
-    if (from_file) {
-        bufinfo.buf = read_png_file(mp_obj_str_get_str(source), &bufinfo.len);
-    } else {
-        mp_get_buffer(source, &bufinfo, MP_BUFFER_READ);
-    }
-    unsigned char *image = NULL;
-    unsigned w = 0, h = 0;
-    LodePNGState state;
-    lodepng_state_init(&state);
-    unsigned error = lodepng_inspect(&w, &h, &state, (uint8_t *)bufinfo.buf, bufinfo.len);
-    lodepng_state_cleanup(&state);
-    bool fits = !error && w <= UINT16_MAX && h <= UINT16_MAX && (uint64_t)w * h <= max_pixels;
-    if (fits) {
-        error = lodepng_decode_memory(&image, width, height, (uint8_t *)bufinfo.buf, bufinfo.len, LCT_RGBA, 8);
-        fits = !error && *width == w && *height == h;
-    }
-    if (from_file) free_caps(bufinfo.buf);
-    if (!fits) {
-        // On error lodepng can still hand back an output buffer, and the dimensions are not trustworthy.
-        free_caps(image);
-        if (error) {
-            printf("error %u: %s\n", error, lodepng_error_text(error));
-            mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("PNG decode failed"));
-        }
-        mp_raise_ValueError(MP_ERROR_TEXT("image size"));
-    }
-    return image;
-}
 
 //(w,h,bytes) = sprite_png(pngdata, mem_pos)
 //(w,h,bytes) = sprite_png("filename.png", mem_pos)

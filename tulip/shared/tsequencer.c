@@ -21,10 +21,12 @@ void tulip_amy_sequencer_hook(uint32_t tick_count) {
         sequencer_tick_count = tick_count;
     #endif
     for(uint8_t i=0;i<DEFER_SLOTS;i++) {
-        if(MP_STATE_PORT(defer_callbacks)[i] != NULL && get_time_ms() > defer_sysclock[i]) {
-            //fprintf(stderr, "calling defer with sysclock %" PRId64 " and actual %" PRId64"\n", defer_sysclock[i], get_time_ms() );
-            mp_sched_schedule(MP_STATE_PORT(defer_callbacks)[i], MP_STATE_PORT(defer_args)[i]);
-            MP_STATE_PORT(defer_callbacks)[i] = NULL; defer_sysclock[i] = 0; MP_STATE_PORT(defer_args)[i] = NULL;
+        mp_obj_t callback = __atomic_load_n(&MP_STATE_PORT(defer_callbacks)[i], __ATOMIC_ACQUIRE);
+        if (callback != MP_OBJ_NULL && get_time_ms() > defer_sysclock[i] &&
+            mp_sched_schedule(callback, MP_STATE_PORT(defer_args)[i])) {
+            // The slot remains occupied until the VM scheduler accepts it.
+            MP_STATE_PORT(defer_args)[i] = MP_OBJ_NULL;
+            __atomic_store_n(&MP_STATE_PORT(defer_callbacks)[i], MP_OBJ_NULL, __ATOMIC_RELEASE);
         }
     }
 

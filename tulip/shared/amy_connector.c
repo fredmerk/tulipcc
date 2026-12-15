@@ -35,9 +35,20 @@
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #endif
-#ifndef MODULA_NATIVE_LVGL
+#if defined(ESP_PLATFORM) || defined(AMYBOARD_VCV)
 uint8_t * external_map;
+uint16_t external_map_len;
 
+// Publishing the length makes the initialized map visible to readers.
+static inline uint8_t cv_osc_channel(uint16_t osc) {
+    uint16_t map_len = __atomic_load_n(&external_map_len, __ATOMIC_ACQUIRE);
+    if (osc >= map_len) return 0;
+    uint8_t *map = __atomic_load_n(&external_map, __ATOMIC_RELAXED);
+    return __atomic_load_n(&map[osc], __ATOMIC_RELAXED);
+}
+#endif
+
+#ifndef MODULA_NATIVE_LVGL
 // Tulip's copy of the last received sysex, read by tulip.sysex_in(). Kept
 // separate from AMY's sysex_buffer, which AMY's MIDI parser reuses for the
 // next message.
@@ -67,19 +78,26 @@ uint8_t last_midi_len[MIDI_QUEUE_DEPTH];
 int16_t midi_queue_head;
 int16_t midi_queue_tail;
 
+// The queue has two writers of midi_queue_head: the consumer (the VM) and, on overflow, the producer
+// (AMY's MIDI/USB task or the Windows audio control thread). Both sides therefore use one atomic section,
+// which on ESP32 also excludes the other core. The web build is single threaded and defines no section.
+#ifdef __EMSCRIPTEN__
+#define MIDI_QUEUE_LOCK() ((mp_uint_t)0)
+#define MIDI_QUEUE_UNLOCK(state) ((void)(state))
+#else
+#define MIDI_QUEUE_LOCK() MICROPY_BEGIN_ATOMIC_SECTION()
+#define MIDI_QUEUE_UNLOCK(state) MICROPY_END_ATOMIC_SECTION(state)
+#endif
+
 uint8_t tulip_midi_read_short(uint8_t bytes[MAX_MIDI_BYTES_PER_MESSAGE]) {
     uint8_t len = 0;
-    #ifdef TULIP_WINDOWS_PORT
-    mp_uint_t atomic_state = MICROPY_BEGIN_ATOMIC_SECTION();
-    #endif
+    mp_uint_t atomic_state = MIDI_QUEUE_LOCK();
     if (midi_queue_head != midi_queue_tail) {
         len = last_midi_len[midi_queue_head];
         memcpy(bytes, last_midi[midi_queue_head], len);
         midi_queue_head = (midi_queue_head + 1) % MIDI_QUEUE_DEPTH;
     }
-    #ifdef TULIP_WINDOWS_PORT
-    MICROPY_END_ATOMIC_SECTION(atomic_state);
-    #endif
+    MIDI_QUEUE_UNLOCK(atomic_state);
     return len;
 }
 
@@ -112,7 +130,6 @@ void tulip_amy_overload_hook(float load) {
 
 // Maps synth number -> CV channel (0 = not mapped, 1 = CV1, 2 = CV2)
 // Set from Python via amyboard.set_cv_out(channel, synth)
-#define MAX_CV_SYNTHS 32
 uint8_t cv_synth_map[MAX_CV_SYNTHS];
 
 // Look up which synth owns this osc, return synth number or -1
@@ -120,12 +137,12 @@ static int synth_for_osc(uint16_t osc) {
     // osc_to_voice is declared in amy.h (uint16_t * as of amy#977) -- don't
     // redeclare it here, and use AMY_IS_SET so the unset sentinel follows
     // AMY's type instead of a hardcoded 255.
-    if (osc_to_voice == NULL) return -1;
+    if (osc_to_voice == NULL || osc >= AMY_OSCS) return -1;
     uint16_t voice = osc_to_voice[osc];
     if (!AMY_IS_SET(voice)) return -1;
     uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
     for (int s = 0; s < MAX_CV_SYNTHS; s++) {
-        if (cv_synth_map[s] == 0) continue;  // skip unmapped synths
+        if (__atomic_load_n(&cv_synth_map[s], __ATOMIC_RELAXED) == 0) continue;  // skip unmapped synths
         int nv = instrument_get_num_voices(s, voices);
         for (int v = 0; v < nv; v++) {
             if (voices[v] == voice) return s;
@@ -136,9 +153,11 @@ static int synth_for_osc(uint16_t osc) {
 
 // AMY render hook: route osc audio to CV DAC if its synth is mapped
 uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
+    // Use the same mapping value for the routing decision and channel arithmetic.
+    uint8_t osc_channel = cv_osc_channel(osc);
     // First check old per-osc map for backward compat
-    if(external_map[osc]>0) {
-        uint8_t cv_channel = external_map[osc] - 1;
+    if(osc_channel > 0) {
+        uint8_t cv_channel = osc_channel - 1;
 #ifdef AMYBOARD
         // AMYboard GP8413 DAC at address 88, channels 0x02/0x04
         // Sample range [-1,1] -> volts [-10,+10] -> DAC [0x0000, 0x7FFF]
@@ -167,9 +186,10 @@ uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
     }
     // Check synth-based CV map
     int s = synth_for_osc(osc);
-    if (s >= 0 && s < MAX_CV_SYNTHS && cv_synth_map[s] > 0) {
-        uint8_t cv_channel = cv_synth_map[s] - 1;
+    uint8_t synth_channel = (s >= 0 && s < MAX_CV_SYNTHS) ? __atomic_load_n(&cv_synth_map[s], __ATOMIC_RELAXED) : 0;
+    if (synth_channel > 0) {
 #ifdef AMYBOARD
+        uint8_t cv_channel = synth_channel - 1;
         float volts = S2F(buf[0]) * 10.0f;
         uint16_t value_int = (uint16_t)(((volts + 10.0f) / 20.0f) * 0x8000);
         if (value_int > 0x7FFF) value_int = 0x7FFF;
@@ -188,7 +208,6 @@ uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
 // AMYboard-in-VCV-Rack: same CV-output routing as the hardware (per-osc
 // external_map + synth-based cv_synth_map), but instead of an I2C DAC the
 // volts land in amyboard_vcv_cv_out[] for the Rack module to put on jacks.
-#define MAX_CV_SYNTHS 32
 uint8_t cv_synth_map[MAX_CV_SYNTHS];
 float amyboard_vcv_cv_out[2] = {0, 0};
 
@@ -197,12 +216,12 @@ static int synth_for_osc(uint16_t osc) {
     // osc_to_voice is declared in amy.h (uint16_t * as of amy#977) -- don't
     // redeclare it here, and use AMY_IS_SET so the unset sentinel follows
     // AMY's type instead of a hardcoded 255.
-    if (osc_to_voice == NULL) return -1;
+    if (osc_to_voice == NULL || osc >= AMY_OSCS) return -1;
     uint16_t voice = osc_to_voice[osc];
     if (!AMY_IS_SET(voice)) return -1;
     uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
     for (int s = 0; s < MAX_CV_SYNTHS; s++) {
-        if (cv_synth_map[s] == 0) continue;  // skip unmapped synths
+        if (__atomic_load_n(&cv_synth_map[s], __ATOMIC_RELAXED) == 0) continue;  // skip unmapped synths
         int nv = instrument_get_num_voices(s, voices);
         for (int v = 0; v < nv; v++) {
             if (voices[v] == voice) return s;
@@ -213,12 +232,14 @@ static int synth_for_osc(uint16_t osc) {
 
 uint8_t external_cv_render(uint16_t osc, SAMPLE * buf, uint16_t len) {
     uint8_t cv_channel = 255;
-    if (external_map[osc] > 0) {
-        cv_channel = external_map[osc] - 1;
+    uint8_t osc_channel = cv_osc_channel(osc);
+    if (osc_channel > 0) {
+        cv_channel = osc_channel - 1;
     } else {
         int s = synth_for_osc(osc);
-        if (s >= 0 && s < MAX_CV_SYNTHS && cv_synth_map[s] > 0)
-            cv_channel = cv_synth_map[s] - 1;
+        uint8_t synth_channel = (s >= 0 && s < MAX_CV_SYNTHS) ? __atomic_load_n(&cv_synth_map[s], __ATOMIC_RELAXED) : 0;
+        if (synth_channel > 0)
+            cv_channel = synth_channel - 1;
     }
     if (cv_channel > 1) return 0;
     // Sample range [-1,1] -> volts [-10,+10], same scaling as the GP8413 path
@@ -269,9 +290,7 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
         tulip_sysex_len = c;
         if(MP_STATE_PORT(midi_callback)!=NULL) mp_sched_schedule(MP_STATE_PORT(midi_callback), mp_const_true);
     } else {
-        #ifdef TULIP_WINDOWS_PORT
-        mp_uint_t atomic_state = MICROPY_BEGIN_ATOMIC_SECTION();
-        #endif
+        mp_uint_t atomic_state = MIDI_QUEUE_LOCK();
         memcpy(last_midi[midi_queue_tail], data, len);
         last_midi_len[midi_queue_tail] = len;
         midi_queue_tail = (midi_queue_tail + 1) % MIDI_QUEUE_DEPTH;
@@ -279,8 +298,8 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
             // Loss here only affects Python observers, after native routing.
             midi_queue_head = (midi_queue_head + 1) % MIDI_QUEUE_DEPTH;
         }
+        MIDI_QUEUE_UNLOCK(atomic_state);
         #ifdef TULIP_WINDOWS_PORT
-        MICROPY_END_ATOMIC_SECTION(atomic_state);
         mp_sched_schedule_node(&midi_notify_node, notify_midi_vm);
         #else
         if (MP_STATE_PORT(midi_callback) != MP_OBJ_NULL) {
@@ -603,11 +622,23 @@ int run_amy(uint8_t midi_out_pin) {
     amy_config.i2s_mclk = CONFIG_I2S_MCLK;
     amy_config.midi_out = midi_out_pin;
     amy_config.midi_in = MIDI_IN_PIN;
-    uint8_t *map = malloc_caps(amy_config.max_oscs, MALLOC_CAP_INTERNAL);
-    if (!map) return -1;
-    memset(map, 0, amy_config.max_oscs);
-    external_map = map;
-    memset(cv_synth_map, 0, sizeof(cv_synth_map));
+    // external_map is kept across an amy_stop/run_amy cycle: AMY's render task may still read it, so it is never
+    // freed or resized, only cleared. max_oscs is the size AMY will use (amy_global.config is a copy of this config).
+    // A new map is cleared before it is published (pointer first, then length, both release stores).
+    if (external_map == NULL) {
+        uint8_t *map = malloc_caps(amy_config.max_oscs, MALLOC_CAP_INTERNAL);
+        if (!map) return -1;
+        memset(map, 0, amy_config.max_oscs);
+        __atomic_store_n(&external_map, map, __ATOMIC_RELEASE);
+        __atomic_store_n(&external_map_len, amy_config.max_oscs, __ATOMIC_RELEASE);
+    } else if (external_map_len < amy_config.max_oscs) {
+        return -1;
+    } else {
+        for (uint16_t osc = 0; osc < external_map_len; ++osc) {
+            __atomic_store_n(&external_map[osc], 0, __ATOMIC_RELAXED);
+        }
+    }
+    for (uint8_t i = 0; i < MAX_CV_SYNTHS; ++i) __atomic_store_n(&cv_synth_map[i], 0, __ATOMIC_RELAXED);
 #ifndef AMYBOARD
     amy_config.features.startup_bleep = 1;
 #endif
@@ -720,6 +751,31 @@ void run_amy(void) {
         amy_set_gamma9001_pcm(gamma9001_pcm_data);
     }
 #endif
+    // The CV oscillator map is optional: without it only the synth-based CV routing works, and
+    // tulip.amy_set_external_channel() reports the missing map. Allocate before amy_start so the
+    // render hook never sees a half-set map, and keep an existing map across a restart.
+    if (external_map == NULL) {
+        uint8_t *map = malloc(amy_config.max_oscs);
+        if (map != NULL) {
+            memset(map, 0, amy_config.max_oscs);
+            __atomic_store_n(&external_map, map, __ATOMIC_RELEASE);
+            __atomic_store_n(&external_map_len, amy_config.max_oscs, __ATOMIC_RELEASE);
+        } else {
+            fprintf(stderr, "AMYboard VCV: unable to allocate the CV oscillator map\n");
+        }
+    } else {
+        for (uint16_t osc = 0; osc < external_map_len; ++osc) {
+            __atomic_store_n(&external_map[osc], 0, __ATOMIC_RELAXED);
+        }
+    }
+    for (uint8_t i = 0; i < MAX_CV_SYNTHS; ++i) __atomic_store_n(&cv_synth_map[i], 0, __ATOMIC_RELAXED);
+    // AMY's MIDI parser writes into sysex_buffer on any 0xF0 with no NULL check, and run_amy cannot report a
+    // failure, so the buffer must not be able to fail to exist. It is static storage. AMY's stop_midi is a no-op
+    // in this build (vcvrack/src/amy_stubs.c), so nothing frees it, and the parser's own bound is
+    // MAX_SYSEX_BYTES - 1 (amy_midi.c: "sysex_len < MAX_SYSEX_BYTES - 1"). It is assigned before amy_start so
+    // MIDI fed by the host after run_amy returns always finds it.
+    static uint8_t vcv_sysex_storage[MAX_SYSEX_BYTES];
+    sysex_buffer = vcv_sysex_storage;
     amy_start(amy_config);
     // amy_start -> transfer_init() force-installs posix file hooks on any
     // _POSIX_VERSION host, clobbering the ones set above. Re-install ours so
@@ -730,12 +786,6 @@ void run_amy(void) {
     amy_global.config.amy_external_fwrite_hook = mp_fwrite_hook;
     amy_global.config.amy_external_fclose_hook = mp_fclose_hook;
     amy_global.config.amy_external_fseek_hook = mp_fseek_hook;
-    external_map = malloc(amy_config.max_oscs);
-    for (uint16_t i = 0; i < amy_config.max_oscs; i++) external_map[i] = 0;
-    for (uint8_t i = 0; i < MAX_CV_SYNTHS; i++) cv_synth_map[i] = 0;
-    // AMY's sysex assembly buffer -- normally allocated by the platform MIDI
-    // layer, which doesn't run here (Rack owns MIDI).
-    sysex_buffer = malloc(MAX_SYSEX_BYTES);
 }
 
 #endif

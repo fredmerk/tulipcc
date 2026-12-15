@@ -1,0 +1,100 @@
+--- a/win_miniaudio.c.next
++++ b/win_miniaudio.c.next
+@@ -224 +224 @@
+-amy_err_t miniaudio_init() {
++amy_err_t miniaudio_init(void) {
+@@ -225,0 +226,4 @@
++    if (!leftover_buf) {
++        fprintf(stderr, "Failed to allocate the audio buffer.\n");
++        return MA_OUT_OF_MEMORY;
++    }
+@@ -235 +239 @@
+-    if (ma_context_init(win_backends, 3, NULL, &context) != MA_SUCCESS) {
++    ma_result result = ma_context_init(win_backends, 3, NULL, &context);
+@@ -237,20 +241,18 @@
+-    if (ma_context_init(NULL, 0, NULL, &context) != MA_SUCCESS) {
+-#endif
+-        printf("Failed to setup context for device list.\n");
+-        exit(1);
+-    }
+-    if (ma_context_get_devices(&context, &pPlaybackInfos, &playbackCount, &pCaptureInfos, &captureCount) != MA_SUCCESS) {
+-        printf("Failed to get device list.\n");
+-        exit(1);
+-    }
+-
+-    if(AMY_HAS_AUDIO_IN) {
+-        if (amy_global.config.playback_device_id >= (int32_t)playbackCount || amy_global.config.capture_device_id >= (int32_t)captureCount) {
+-            printf("invalid device\n");
+-            exit(1);
+-        }
+-    } else {
+-        if (amy_global.config.playback_device_id >= (int32_t)playbackCount) {
+-            printf("invalid device\n");
+-            exit(1);
+-        }
++    ma_result result = ma_context_init(NULL, 0, NULL, &context);
++#endif
++    if (result != MA_SUCCESS) {
++        fprintf(stderr, "Failed to set up the audio context (%d).\n", result);
++        goto free_buffer;
++    }
++    result = ma_context_get_devices(&context, &pPlaybackInfos, &playbackCount, &pCaptureInfos, &captureCount);
++    if (result != MA_SUCCESS) {
++        fprintf(stderr, "Failed to get the audio device list (%d).\n", result);
++        goto uninit_context;
++    }
++
++    if (amy_global.config.playback_device_id >= (int32_t)playbackCount ||
++        (AMY_HAS_AUDIO_IN && amy_global.config.capture_device_id >= (int32_t)captureCount)) {
++        fprintf(stderr, "Invalid audio device (playback %d, capture %d).\n",
++            amy_global.config.playback_device_id, amy_global.config.capture_device_id);
++        result = MA_INVALID_ARGS;
++        goto uninit_context;
+@@ -299,3 +301,4 @@
+-    if (ma_device_init(&context, &deviceConfig, &device) != MA_SUCCESS) {
+-        printf("Failed to open playback device.\n");
+-        exit(1);
++    result = ma_device_init(&context, &deviceConfig, &device);
++    if (result != MA_SUCCESS) {
++        fprintf(stderr, "Failed to open playback device (%d).\n", result);
++        goto uninit_context;
+@@ -325,2 +328,3 @@
+-    if (ma_device_start(&device) != MA_SUCCESS) {
+-        printf("Failed to start playback device.\n");
++    result = ma_device_start(&device);
++    if (result != MA_SUCCESS) {
++        fprintf(stderr, "Failed to start playback device (%d).\n", result);
+@@ -328 +332 @@
+-        exit(1);
++        goto uninit_context;
+@@ -330,0 +335,7 @@
++
++uninit_context:
++    ma_context_uninit(&context);
++free_buffer:
++    free(leftover_buf);
++    leftover_buf = NULL;
++    return result;
+@@ -336,0 +348 @@
++    leftover_buf = NULL;
+@@ -352 +364 @@
+-    miniaudio_init();
++    if (miniaudio_init() != AMY_OK) return;
+@@ -354,0 +367,6 @@
++    if (!amy_live_thread_handle) {
++        DWORD error = GetLastError();
++        fprintf(stderr, "Failed to create the audio worker (%lu).\n", (unsigned long)error);
++        amy_global.running = 0;
++        miniaudio_deinit();
++    }
+@@ -357,0 +376 @@
++    if (!amy_live_thread_handle) return;
+@@ -359,5 +378,3 @@
+-    if (amy_live_thread_handle) {
+-        WaitForSingleObject(amy_live_thread_handle, 2000);
+-        CloseHandle(amy_live_thread_handle);
+-        amy_live_thread_handle = NULL;
+-    }
++    WaitForSingleObject(amy_live_thread_handle, 2000);
++    CloseHandle(amy_live_thread_handle);
++    amy_live_thread_handle = NULL;

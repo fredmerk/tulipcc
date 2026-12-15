@@ -159,7 +159,6 @@ SRC_C += \
 	win_midi.c \
 	win_midi_bridge.c \
 	win_http.c \
-	../../amy/src/libminiaudio-audio.c \
 	$(MICROPY_PORT_DIR)/gccollect.c \
 	$(MICROPY_PORT_DIR)/input.c \
 	$(WINDOWS_PORT_DIR)/realpath.c \
@@ -180,6 +179,7 @@ OBJ += $(addprefix $(BUILD)/, $(SRC_C:.c=.o))
 OBJ += $(addprefix $(BUILD)/, $(SHARED_SRC_C:.c=.o))
 OBJ += $(addprefix $(BUILD)/, $(EXTMOD_SRC_C:.c=.o))
 OBJ += $(addprefix $(BUILD)/, $(LIB_SRC_C:.c=.o))
+OBJ += $(BUILD)/win_miniaudio.o
 
 # List of sources for qstr extraction
 SRC_QSTR += $(SRC_C) $(SHARED_SRC_C) $(EXTMOD_SRC_C)
@@ -206,6 +206,14 @@ LIB += -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
 LIB += -static-libgcc
 
 include $(TOP)/py/mkrules.mk
+
+# Apply the Windows startup fix to a build-local copy of the pinned AMY source.
+$(BUILD)/win_miniaudio.c: ../../amy/src/libminiaudio-audio.c win_miniaudio.patch
+	$(Q)test "$$(git -C ../../amy hash-object src/libminiaudio-audio.c)" = 869555a144eebeba646029bab755fdd34607d447 || { echo "Windows audio patch requires the pinned AMY source"; exit 1; }
+	$(Q)mkdir -p "$(dir $@)"
+	$(Q)$(CP) "$<" "$@.next"
+	$(Q)git -C ../.. apply --unidiff-zero --ignore-space-change --directory="$(patsubst $(abspath ../..)/%,%,$(abspath $(dir $@)))" tulip/windows/win_miniaudio.patch
+	$(Q)mv -f "$@.next" "$@"
 
 # Always inspect Git, but only recompile main when identity actually changes.
 # Shared by native.mk and the historical cross-build entry point.

@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "py/runtime.h"
+#include "py/nlr.h"
 #include "py/mphal.h"
 
 static wchar_t *u8_to_wide(const char *s) {
@@ -28,9 +29,9 @@ static wchar_t *u8_to_wide(const char *s) {
     return w;
 }
 
-static void raise_http_os_error(const char *what) {
+static void raise_http_os_error(const char *what, DWORD error) {
     mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s failed (winhttp err %u)"),
-        what, (unsigned)GetLastError());
+        what, (unsigned)error);
 }
 
 mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
@@ -44,6 +45,9 @@ mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
     }
 
     wchar_t *wurl = u8_to_wide(url);
+    // These conversions can raise MemoryError, so they happen before any WinHTTP handle exists.
+    wchar_t *wmethod = u8_to_wide(method);
+    wchar_t *wheaders = headers ? u8_to_wide(headers) : NULL;
     wchar_t whost[256] = {0};
     wchar_t wpath[2048] = {0};
     URL_COMPONENTSW uc = {0};
@@ -53,30 +57,32 @@ mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
     uc.lpszUrlPath = wpath;
     uc.dwUrlPathLength = sizeof(wpath) / sizeof(wpath[0]);
     if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) {
-        raise_http_os_error("parse url");
+        raise_http_os_error("parse url", GetLastError());
     }
     bool secure = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+    vstr_t vstr;
+    vstr_init(&vstr, 4096);
 
     HINTERNET ses = WinHttpOpen(L"TulipDesktop/1.0",
         WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) {
-        raise_http_os_error("open session");
+        raise_http_os_error("open session", GetLastError());
     }
     HINTERNET conn = WinHttpConnect(ses, whost, uc.nPort, 0);
     if (!conn) {
+        DWORD error = GetLastError(); // before the close below can replace it
         WinHttpCloseHandle(ses);
-        raise_http_os_error("connect");
+        raise_http_os_error("connect", error);
     }
-    wchar_t *wmethod = u8_to_wide(method);
     HINTERNET req = WinHttpOpenRequest(conn, wmethod, wpath, NULL,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0);
     if (!req) {
+        DWORD error = GetLastError(); // before the closes below can replace it
         WinHttpCloseHandle(conn);
         WinHttpCloseHandle(ses);
-        raise_http_os_error("open request");
+        raise_http_os_error("open request", error);
     }
 
-    wchar_t *wheaders = headers ? u8_to_wide(headers) : NULL;
     BOOL ok = WinHttpSendRequest(req,
         wheaders ? wheaders : WINHTTP_NO_ADDITIONAL_HEADERS, wheaders ? (DWORD)-1 : 0,
         body.len ? (LPVOID)body.buf : WINHTTP_NO_REQUEST_DATA, (DWORD)body.len,
@@ -91,24 +97,32 @@ mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
             WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
     }
 
-    vstr_t vstr;
-    vstr_init(&vstr, 4096);
-    while (ok) {
-        DWORD avail = 0;
-        if (!WinHttpQueryDataAvailable(req, &avail)) {
-            ok = FALSE;
-            break;
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        while (ok) {
+            DWORD avail = 0;
+            if (!WinHttpQueryDataAvailable(req, &avail)) {
+                ok = FALSE;
+                break;
+            }
+            if (avail == 0) {
+                break; // done
+            }
+            char *dst = vstr_add_len(&vstr, avail);
+            DWORD got = 0;
+            if (!WinHttpReadData(req, dst, avail, &got)) {
+                ok = FALSE;
+                break;
+            }
+            vstr.len -= (avail - got); // trim short read
         }
-        if (avail == 0) {
-            break; // done
-        }
-        char *dst = vstr_add_len(&vstr, avail);
-        DWORD got = 0;
-        if (!WinHttpReadData(req, dst, avail, &got)) {
-            ok = FALSE;
-            break;
-        }
-        vstr.len -= (avail - got); // trim short read
+        nlr_pop();
+    } else {
+        // vstr_add_len raises MemoryError when the response outgrows the heap; release the handles first.
+        WinHttpCloseHandle(req);
+        WinHttpCloseHandle(conn);
+        WinHttpCloseHandle(ses);
+        nlr_jump(nlr.ret_val);
     }
 
     DWORD err = ok ? 0 : GetLastError();
@@ -123,9 +137,8 @@ mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args) {
 
     mp_obj_t items[2] = {
         MP_OBJ_NEW_SMALL_INT(status),
-        mp_obj_new_bytes((const byte *)vstr.buf, vstr.len),
+        mp_obj_new_bytes_from_vstr(&vstr),
     };
-    vstr_clear(&vstr);
     return mp_obj_new_tuple(2, items);
 }
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_win_http_fetch_obj, 4, 4, tulip_win_http_fetch);

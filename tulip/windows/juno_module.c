@@ -13,6 +13,8 @@ static bool juno_init(unsigned char *state) {
 static bool juno_has_voices(uint8_t channel) {
     uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
     if (instrument_get_num_voices(channel, voices) != TULIP_JUNO_VOICES) return false;
+    // osc_to_voice is allocated by AMY's patch init and cleared on its deinit.
+    if (osc_to_voice == NULL) return false;
 
     // AMY can register a voice even when no oscillator block was available for it.
     for (size_t voice = 0; voice < TULIP_JUNO_VOICES; ++voice) {

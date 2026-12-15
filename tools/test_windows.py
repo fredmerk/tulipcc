@@ -276,6 +276,57 @@ for data, offset, exception in (
 assert tulip.sprite_bitmap(last_byte, 1) == pixel
 """)
 
+    def test_background_and_text_bounds(self):
+        self.run_code(r"""
+import tulip
+
+def rejects(exception, function, *args):
+    try:
+        function(*args)
+    except exception:
+        return
+    raise AssertionError((function, args))
+
+width, height = tulip.screen_size()
+tulip.bg_bitmap(0, 0, 2, 1, b'\x03\x04')
+assert tulip.bg_bitmap(0, 0, 2, 1) == b'\x03\x04'
+assert len(tulip.bg_bitmap(0, 0, width, height)) == width * height
+rejects(ValueError, tulip.bg_bitmap, 0, 0, 2, 1, b'x')
+rejects(ValueError, tulip.bg_bitmap, 65536, 0, 1, 1)
+rejects(ValueError, tulip.bg_blit, 0, 0, 2, 1, 65535, 0)
+rejects(RuntimeError, tulip.bg_png, b'bad PNG', 0, 0)
+
+for line in (-1, height, 65536):
+    rejects(ValueError, tulip.bg_scroll, line, 0, 0, 0, 0)
+    rejects(ValueError, tulip.bg_scroll_x_speed, line, 0)
+    rejects(ValueError, tulip.bg_scroll_y_speed, line, 0)
+    rejects(ValueError, tulip.bg_scroll_x_offset, line, 0)
+    rejects(ValueError, tulip.bg_scroll_y_offset, line, 0)
+
+tulip.tfb_str(0, 0, 'Q')
+assert tulip.tfb_str(0, 0)[0] == 'Q'
+rejects(ValueError, tulip.tfb_str, -1, 0)
+rejects(ValueError, tulip.tfb_str, 0, 65536)
+rejects(ValueError, tulip.tfb_str, 0, 0, 'x' * 65536)
+""")
+
+    def test_midi_binding_rejects_before_narrowing(self):
+        self.run_code("""
+import tulip
+
+for send in (tulip.midi_out, tulip.midi_local):
+    for message, expected in (([-1], ValueError), ([256], ValueError),
+                              ([0x90, 'x'], TypeError), (bytes(65536), ValueError),
+                              ([0] * 65536, ValueError)):
+        try:
+            send(message)
+        except expected:
+            pass
+        else:
+            raise AssertionError((send, expected))
+    send([0x90, 60, 64])
+""")
+
     def test_screenshots(self):
         code = """
 import tulip
@@ -378,6 +429,17 @@ class NativeLvglSmoke(unittest.TestCase):
                                     capture_output=True, timeout=15)
             self.assertEqual(result.returncode, status, result.stdout + result.stderr)
             self.assertIn(message, result.stderr)
+
+    def test_audio_start_failure_reaches_shutdown(self):
+        result = subprocess.run([str(NATIVE_EXE), "-d", "127", "-C", "-1", "--native-midi-test"],
+                                cwd=NATIVE_EXE.parent, env=ENV,
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(b"Invalid audio device", result.stderr)
+        self.assertIn(b"Unable to start native audio", result.stderr)
+        self.assertIn(b"Native LVGL stopped", result.stdout)
+        self.assertNotIn(b"Native instrument juno active", result.stdout)
+        self.assertNotIn(b"Native MIDI ready", result.stdout)
 
     def test_midi_with_native_lvgl(self):
         result = subprocess.run([str(NATIVE_EXE), *DEVICE_ARGS, "--native-midi-test"],

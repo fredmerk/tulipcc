@@ -1,6 +1,20 @@
 /* SPDX-License-Identifier: MIT */
 /* Native queue/codec regression, without a device or MicroPython. */
+#include <windows.h>
+
+static volatile LONG fail_worker_wait;
+
+static DWORD test_worker_wait(DWORD count, const HANDLE *handles, DWORD timeout, DWORD mask, DWORD flags) {
+    if (InterlockedExchange(&fail_worker_wait, 0)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return WAIT_FAILED;
+    }
+    return MsgWaitForMultipleObjectsEx(count, handles, timeout, mask, flags);
+}
+
+#define MsgWaitForMultipleObjectsEx test_worker_wait
 #include "../tulip/windows/win_midi.c"
+#undef MsgWaitForMultipleObjectsEx
 #include <assert.h>
 
 static DWORD WINAPI producer(void *arg) {
@@ -126,5 +140,21 @@ int main(void) {
     assert(WaitForSingleObject(flood, 5000) == WAIT_OBJECT_0);
     CloseHandle(flood);
     assert(!win_midi_receive(&message));
-    puts("PASS: channel messages, copy, wraparound, overflow recovery and shutdown under input");
+    stop = CreateEvent(NULL, TRUE, FALSE, NULL);
+    ready = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(stop && ready);
+    worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, NULL);
+    assert(worker && WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0);
+    InterlockedOr(&running, INPUT_ACTIVE);
+    assert(push(&rx, &note_on));
+    unsigned previous_errors = win_midi_get_stats().driver_errors;
+    InterlockedExchange(&fail_worker_wait, 1);
+    assert(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0);
+    assert(read_counter(&running) == 0);
+    assert(win_midi_get_stats().driver_errors == previous_errors + 1);
+    assert(win_midi_receive(&message) == WIN_MIDI_INPUT_LOST);
+    assert(win_midi_receive(&message) == WIN_MIDI_EMPTY);
+    win_midi_stop();
+    assert(!worker && !stop && !ready);
+    puts("PASS: MIDI messages, overflow recovery, shutdown and worker wait failure");
 }
