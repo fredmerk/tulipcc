@@ -379,17 +379,22 @@ static uint8_t *midi_list_to_buffer(mp_obj_t seq, size_t *out_len) {
     return b;
 }
 
-STATIC mp_obj_t tulip_midi_out(size_t n_args, const mp_obj_t *args) {
-    if(mp_obj_get_type(args[0]) == &mp_type_bytes) {
+// Passes the contents of a bytes object, or a list of ints, to send(bytes, length) after the checks above.
+static void midi_send_arg(mp_obj_t arg, void (*send)(uint8_t *, uint16_t)) {
+    if(mp_obj_get_type(arg) == &mp_type_bytes) {
         mp_buffer_info_t bufinfo;
-        mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
-        tulip_send_midi_out((uint8_t*)bufinfo.buf, midi_length_checked(bufinfo.len));
+        mp_get_buffer(arg, &bufinfo, MP_BUFFER_READ);
+        send((uint8_t*)bufinfo.buf, midi_length_checked(bufinfo.len));
     } else {
         size_t len;
-        uint8_t *b = midi_list_to_buffer(args[0], &len);
-        tulip_send_midi_out(b, (uint16_t)len);
+        uint8_t *b = midi_list_to_buffer(arg, &len);
+        send(b, (uint16_t)len);
         free_caps(b);
     }
+}
+
+STATIC mp_obj_t tulip_midi_out(size_t n_args, const mp_obj_t *args) {
+    midi_send_arg(args[0], tulip_send_midi_out);
     return mp_const_none;
 }
 
@@ -398,16 +403,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_midi_out_obj, 1, 1, tulip_midi_
 
 // Send a message on the "local bus", as if it was received from physical midi in
 STATIC mp_obj_t tulip_midi_local(size_t n_args, const mp_obj_t *args) {
-    if(mp_obj_get_type(args[0]) == &mp_type_bytes) {
-        mp_buffer_info_t bufinfo;
-        mp_get_buffer(args[0], &bufinfo, MP_BUFFER_READ);
-        midi_local((uint8_t*)bufinfo.buf, midi_length_checked(bufinfo.len));
-    } else {
-        size_t len;
-        uint8_t *b = midi_list_to_buffer(args[0], &len);
-        midi_local(b, (uint16_t)len);
-        free_caps(b);
-    }
+    midi_send_arg(args[0], midi_local);
     return mp_const_none;
 }
 

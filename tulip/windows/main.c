@@ -89,6 +89,11 @@ static volatile LONG audio_status = AUDIO_STARTING;
 static HANDLE audio_stop_event;
 static volatile LONG audio_stop_requested;
 static volatile LONG shutdown_requested = 0;
+
+static LONG audio_status_get(void) {
+    return InterlockedCompareExchange(&audio_status, AUDIO_STARTING, AUDIO_STARTING);
+}
+
 int tulip_win_shutdown_requested(void) {
     return InterlockedCompareExchange(&shutdown_requested, 0, 0) != 0;
 }
@@ -179,7 +184,7 @@ static void *run_native_audio(void *unused) {
         InterlockedExchange(&shutdown_requested, 1);
     }
     DWORD wait_ms = midi_input_id >= 0 ? MIDI_POLL_MS : 100;
-    if (InterlockedCompareExchange(&audio_status, 0, 0) != AUDIO_FAILED) {
+    if (audio_status_get() != AUDIO_FAILED) {
         while (wait_audio_stop(wait_ms) == WAIT_TIMEOUT) {
             if (midi_input_id >= 0) tulip_win_midi_poll();
         }
@@ -621,13 +626,13 @@ int main(int argc, char **argv) {
         win_midi_stop();
         goto display_exit;
     }
-    while (InterlockedCompareExchange(&audio_status, AUDIO_STARTING, AUDIO_STARTING) == AUDIO_STARTING) Sleep(1);
+    while (audio_status_get() == AUDIO_STARTING) Sleep(1);
 
 #ifndef MODULA_NATIVE_LVGL
     pthread_t mp_thread_id;
     bool vm_started = false;
 #endif
-    if (InterlockedCompareExchange(&audio_status, AUDIO_STARTING, AUDIO_STARTING) == AUDIO_FAILED) goto audio_exit;
+    if (audio_status_get() == AUDIO_FAILED) goto audio_exit;
 #ifndef MODULA_NATIVE_LVGL
     if (run_mode == RUN_VM) vm_started = pthread_create(&mp_thread_id, NULL, run_vm, NULL) == 0;
 #endif
@@ -682,7 +687,7 @@ audio_exit:
         pthread_join(mp_thread_id, NULL);
     }
 #endif
-    if (InterlockedCompareExchange(&audio_status, AUDIO_STARTING, AUDIO_STARTING) == AUDIO_FAILED) win_exit_code = 1;
+    if (audio_status_get() == AUDIO_FAILED) win_exit_code = 1;
 
     if (midi_input_id >= 0 || midi_output_id >= 0) {
         win_midi_stats stats = win_midi_get_stats();

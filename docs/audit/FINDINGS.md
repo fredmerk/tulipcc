@@ -178,6 +178,33 @@ and returned status 1. Logs are under `.idf/q1-residual/`.
 The verified source archive preserves its history, and the outstanding findings
 above remain tracked in this register.
 
+## Q1-002 simplification integration
+
+Reviewed the six commits in `df47e218..origin/quality/simplification` at
+`2eea2a17f9cd267fc1b2abd4096304f7f5401f43`. The verified local bundle
+`.idf/q1-002/quality-simplification.bundle` preserves those commits and the
+original audit, results and validation checklist. It requires base `93b839b7`.
+
+| Source | Decision |
+|---|---|
+| A-01 `8ba24284` | Shared the ESP32/VCV synth lookup and AMYboard DAC write. Preserved atomic CV map reads, the oscillator bounds check, and the existing DAC channel and conversion behavior. |
+| A-02 `4a79fd38` | Named background pixel addressing and removed dead branches and the unreferenced palette helper. Retained the background bounds and blit clipping. |
+| A-03 `2e89f8b3` | Shared the bytes and list input handling for the two Python MIDI send bindings. Retained length and byte validation and buffer cleanup on conversion errors. |
+| A-04 `916d3600` | Used one interlocked audio-status reader at all four current Windows call sites. Startup and shutdown continue through the Q1 error-handling paths. |
+| A-05 `4b8042fe` | Already covered by the shared `bg_scroll_line()` check on all five bindings in `main`. |
+| `2eea2a17` | Preserved in the source archive. The older checklist and proposed follow-ups remain historical evidence. The text and CV input bounds fixes identified there are already in the Q1 integration. |
+
+Windows native and standard Debug builds passed with GCC 15.2.0. Both report
+VERSION `0.0.0-dev`, revision `6747059bd2f9e0ef03b7cbf31126ba62b9d2e8a6`,
+`dirty=true` and target `windows-x86_64`. Nine focused display, MIDI and audio
+smoke tests passed with device access. ESP32-S3 `TULIP4_R11` built with ESP-IDF
+5.4.1 as `tulip-windows-baseline-27-g6747059b-dirty`. The two existing
+unknown Kconfig symbol warnings recurred. The changed AMYboard and VCV CV
+routing blocks passed syntax-only compilation. Hardware CV and physical MIDI
+were outside this validation. `git diff --check` passed.
+Logs are under `.idf/q1-002/`. The source branch can be retired after human
+review of this integration.
+
 ## Additional open audit work (not counted as defect IDs)
 
 - [TARGET_DEPENDENCIES.md](TARGET_DEPENDENCIES.md): fresh minimal checkout validation, TinyUSB retained sections, large esp_app_desc data and Windows transitive runtime dependencies.

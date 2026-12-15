@@ -47,6 +47,9 @@ uint32_t *sprite_mem;//[SPRITES];
 uint8_t * lv_buf;
 #define LV_BUF_BYTES (((H_RES+OFFSCREEN_X_PX)*(V_RES+OFFSCREEN_Y_PX)*BYTES_PER_PIXEL)/10)
 
+// The background pixel at (x, y). Rows are (H_RES+OFFSCREEN_X_PX) pixels wide; callers check the bounds.
+#define BG_PIXEL(x, y) bg[(((y)*(H_RES+OFFSCREEN_X_PX) + (x))*BYTES_PER_PIXEL)]
+
 uint8_t *TFB;//[TFB_ROWS][TFB_COLS];
 uint8_t *TFBfg;//[TFB_ROWS][TFB_COLS];
 uint8_t *TFBbg;//[TFB_ROWS][TFB_COLS];
@@ -149,11 +152,6 @@ void unpack_rgb_332_repeat(uint8_t px0, uint8_t *r, uint8_t *g, uint8_t *b) {
 
 // Given a single uint (0-255 for RGB332, 0-65535 for RGB565), return r, g, b
 void unpack_pal_idx(uint16_t pal_idx, uint8_t *r, uint8_t *g, uint8_t *b) {
-    unpack_rgb_332_repeat(pal_idx & 0xff, r, g, b);
-}
-
-// Given a single uint (0-255 for RGB332, 0-65535 for RGB565), return r, g, b
-void unpack_pal_idx_wide(uint16_t pal_idx, uint8_t *r, uint8_t *g, uint8_t *b) {
     unpack_rgb_332_repeat(pal_idx & 0xff, r, g, b);
 }
 
@@ -446,32 +444,26 @@ void display_invert_bg(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
         for (int j = y; j < y+h; j++) {
             for (int i = x; i < x+w; i++) {
                 if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
-                    (bg)[(((j*(H_RES+OFFSCREEN_X_PX) + i)*BYTES_PER_PIXEL) + 0)] = 255 - (bg)[(((j*(H_RES+OFFSCREEN_X_PX) + i)*BYTES_PER_PIXEL) + 0)];
+                    BG_PIXEL(i, j) = 255 - BG_PIXEL(i, j);
                 }
             }
         }
-    } else { 
-        //fprintf(stderr, "invert_bg %d %d %d %d\n", x,y,w,h); 
     }
 }
 
 void display_set_bg_bitmap_rgba(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t* data) {
-    if(1) { // check_dim_xywh(x,y,w,h)) {
-        for (int j = y; j < y+h; j++) {
-            for (int i = x; i < x+w; i++) {
-                uint8_t r = *data++;
-                uint8_t g = *data++;
-                uint8_t b = *data++;
-                uint8_t a = *data++; 
-                if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
-                    if(a!=0) {
-                        (bg)[(((j*(H_RES+OFFSCREEN_X_PX) + i)*BYTES_PER_PIXEL))] = color_332(r,g,b);
-                    }
+    for (int j = y; j < y+h; j++) {
+        for (int i = x; i < x+w; i++) {
+            uint8_t r = *data++;
+            uint8_t g = *data++;
+            uint8_t b = *data++;
+            uint8_t a = *data++;
+            if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
+                if(a!=0) {
+                    BG_PIXEL(i, j) = color_332(r,g,b);
                 }
             }
         }
-    } else { 
-        //fprintf(stderr, "bg_bitmap_rgba %d %d %d %d\n", x,y,w,h); 
     }
 }
 
@@ -483,13 +475,11 @@ void display_set_bg_bitmap_raw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, u
                 uint8_t pixel = data[c++];
                 if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
                     if(pixel != ALPHA) {
-                        (bg)[(((j*(H_RES+OFFSCREEN_X_PX) + i)*BYTES_PER_PIXEL) + 0)] = pixel;
+                        BG_PIXEL(i, j) = pixel;
                     }
                 }
             }
         }
-    } else { 
-        //fprintf(stderr, "bg_bitmap_raw %d %d %d %d\n", x,y,w,h); 
     }
 }
 
@@ -498,11 +488,9 @@ void display_get_bg_bitmap_raw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, u
         uint32_t c = 0;
         for (int j = y; j < y+h; j++) {
             for (int i = x; i < x+w; i++) {
-                data[c++] = (bg)[(((j*(H_RES+OFFSCREEN_X_PX) + i)*BYTES_PER_PIXEL) + 0)];
+                data[c++] = BG_PIXEL(i, j);
             }
         }
-    } else { 
-        //fprintf(stderr, "get_bitmap_raw %d %d %d %d\n", x,y,w,h); 
     }
 }
 
@@ -513,12 +501,10 @@ void display_bg_bitmap_blit(uint16_t x,uint16_t y,uint16_t w,uint16_t h,uint16_t
                 uint16_t src_y = y+(j-y1);
                 uint16_t src_x = x+(i-x1);
                 if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
-                    (bg)[(((j*(H_RES+OFFSCREEN_X_PX) + i)*BYTES_PER_PIXEL) + 0)] = (bg)[(((src_y*(H_RES+OFFSCREEN_X_PX) + src_x)*BYTES_PER_PIXEL) + 0)];
+                    BG_PIXEL(i, j) = BG_PIXEL(src_x, src_y);
                 }
             }
         }    
-    } else { 
-     //fprintf(stderr, "bg_bitmap_blit %d %d %d %d %d %d\n", x,y,w,h, x1, y1); 
     }
 }
 
@@ -529,15 +515,13 @@ void display_bg_bitmap_blit_alpha(uint16_t x,uint16_t y,uint16_t w,uint16_t h,ui
                 uint16_t src_y = y+(j-y1);
                 uint16_t src_x = x+(i-x1);
                 if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
-                    uint8_t c = (bg)[(((src_y*(H_RES+OFFSCREEN_X_PX) + src_x)*BYTES_PER_PIXEL) + 0)];
+                    uint8_t c = BG_PIXEL(src_x, src_y);
                     if(c != ALPHA) {
-                        (bg)[(((j*(H_RES+OFFSCREEN_X_PX) + i)*BYTES_PER_PIXEL) + 0)] = (bg)[(((src_y*(H_RES+OFFSCREEN_X_PX) + src_x)*BYTES_PER_PIXEL) + 0)];
+                        BG_PIXEL(i, j) = c;
                     }
                 }
             }
         }    
-    } else { 
-        //fprintf(stderr, "bg_bitmap_blit_alpha %d %d %d %d %d %d\n", x,y,w,h, x1, y1); 
     }
 }
 
@@ -625,20 +609,20 @@ void disable_mouse_pointer() {
 
 void display_set_bg_pixel_pal(uint16_t x, uint16_t y, uint8_t pal_idx) {
     if(check_dim_xy(x,y)) {
-        bg[y*(H_RES+OFFSCREEN_X_PX)*BYTES_PER_PIXEL + x*BYTES_PER_PIXEL] = pal_idx;    
+        BG_PIXEL(x, y) = pal_idx;
     }
 }
 
 void display_set_bg_pixel(uint16_t x, uint16_t y, uint8_t r, uint8_t g, uint8_t b) {
     if(check_dim_xy(x,y)) {
-        bg[y*(H_RES+OFFSCREEN_X_PX)*BYTES_PER_PIXEL + x*BYTES_PER_PIXEL] = color_332(r,g,b);
+        BG_PIXEL(x, y) = color_332(r,g,b);
     }
 }
 
 
 void display_get_bg_pixel(uint16_t x, uint16_t y, uint8_t *r, uint8_t *g, uint8_t *b) {
     if(check_dim_xy(x,y)) {
-        uint8_t px0 = bg[y*(H_RES+OFFSCREEN_X_PX)*BYTES_PER_PIXEL + x*BYTES_PER_PIXEL + 0];
+        uint8_t px0 = BG_PIXEL(x, y);
         unpack_rgb_332_repeat(px0, r, g, b);
     } else {
         *r = 0; *g =0; *b = 0;
@@ -647,7 +631,7 @@ void display_get_bg_pixel(uint16_t x, uint16_t y, uint8_t *r, uint8_t *g, uint8_
 
 uint8_t display_get_bg_pixel_pal(uint16_t x, uint16_t y) {
     if(check_dim_xy(x,y)) {
-        return bg[y*(H_RES+OFFSCREEN_X_PX)*BYTES_PER_PIXEL + x*BYTES_PER_PIXEL + 0];
+        return BG_PIXEL(x, y);
     }
     return 0;
 }

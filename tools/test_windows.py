@@ -291,6 +291,13 @@ width, height = tulip.screen_size()
 tulip.bg_bitmap(0, 0, 2, 1, b'\x03\x04')
 assert tulip.bg_bitmap(0, 0, 2, 1) == b'\x03\x04'
 assert len(tulip.bg_bitmap(0, 0, width, height)) == width * height
+tulip.bg_pixel(1, 0, 0x55)
+tulip.bg_bitmap(0, 1, 2, 1, b'\x06\x07')
+tulip.bg_blit(0, 0, 2, 1, 0, 1, True)
+assert tulip.bg_bitmap(0, 1, 2, 1) == b'\x03\x07'
+right_edge = width + 127
+tulip.bg_blit(0, 0, 2, 1, right_edge, 1)
+assert tulip.bg_pixel(right_edge, 1) == 3
 rejects(ValueError, tulip.bg_bitmap, 0, 0, 2, 1, b'x')
 rejects(ValueError, tulip.bg_bitmap, 65536, 0, 1, 1)
 rejects(ValueError, tulip.bg_blit, 0, 0, 2, 1, 65535, 0)
@@ -325,6 +332,7 @@ for send in (tulip.midi_out, tulip.midi_local):
         else:
             raise AssertionError((send, expected))
     send([0x90, 60, 64])
+    send(bytes([0x80, 60, 0]))
 """)
 
     def test_screenshots(self):
