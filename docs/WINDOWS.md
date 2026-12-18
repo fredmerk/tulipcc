@@ -1,6 +1,6 @@
 # Native Windows foundation
 
-`ROADMAP.md` is the active plan. The Windows simulator retains MicroPython. M1-001 removed runtime C compilation, and M1-003 removed embedded ULab. No WSL, Docker, global environment edits, release or flash
+`ROADMAP.md` is the active plan. The standard Windows simulator retains MicroPython. The native LVGL target builds from C without the MicroPython runtime or build rules. M1-001 removed runtime C compilation, and M1-003 removed embedded ULab. No WSL, Docker, global environment edits, release or flash
 is needed for this build. The executable retains its historical `tulip.exe` name.
 
 ## Prerequisites
@@ -32,13 +32,13 @@ git submodule status --recursive
 ```
 
 Do not use `--remote`. In an existing checkout, inspect and preserve all local
-submodule changes before initialization. The build checks pins and refuses
-missing/mismatched submodules; it does not fetch, reset, or run the historical
+submodule changes before initialization. The standard build checks all recursive pins; the native LVGL build checks AMY and its recursive pins. Both refuse
+missing/mismatched required submodules. Neither fetches, resets, or runs the historical
 bootstrap that patches MicroPython for Apple Clang. Existing bootstrap changes
 are preserved and make the build identity dirty. Gitlinks are the dependency
 lock; the recursive list is captured with test evidence.
 
-GCC 15 diagnoses intentionally fixed-width register-name tables in the pinned
+For the standard build, GCC 15 diagnoses intentionally fixed-width register-name tables in the pinned
 `mpy-cross` source as `unterminated-string-initialization`. The Windows wrapper
 passes `CFLAGS_EXTRA=-Wno-error=unterminated-string-initialization` for this host
 tool only: the warning stays visible, other `-Werror` checks remain enabled,
@@ -87,6 +87,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Desktop.ps
 
 Add `-Configuration Release` to build Release. This configuration uses
 `tulip/windows/build-standard/native/tulip.exe` and has its own build identity.
+The native build uses AMY, SDL2, LVGL C sources and the Modula C runtime.
+It skips MicroPython QSTR generation and `mpy-cross`. When moving from the
+pre-M1-010A native build, rename both native configuration directories
+(`build-standard/native/debug` and `release`) before rebuilding so the
+previous VM objects and generated headers are archived separately.
+Host Python still generates the build identity and AMY assets as needed.
 It starts the LVGL screen by default and accepts the M1-005 audio and MIDI
 options. Use `--midi-in N` to play from a WinMM input device. The slider controls
 AMY's master bus volume, and the button restores it to 100%. Close the SDL window

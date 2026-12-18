@@ -1,5 +1,7 @@
 # Native Windows build with w64devkit and Git Bash (no Docker required).
 include Makefile
+
+ifneq ($(MODULA_NATIVE_LVGL),1)
 empty :=
 space := $(empty) $(empty)
 
@@ -24,3 +26,4 @@ $(BUILD)/$(PROG): $(OBJ)
 $(BUILD)/frozen_content.c: FORCE $(BUILD)/genhdr/qstrdefs.generated.h $(BUILD)/genhdr/root_pointers.h | $(MICROPY_MPYCROSS_DEPENDENCY)
 	$(Q)$(PYTHON) -c "from pathlib import Path; p=Path('$@'); h=Path('$(HEADER_BUILD)/qstrdefs.generated.h'); p.unlink() if p.exists() and h.stat().st_mtime > p.stat().st_mtime else None"
 	$(Q)$(MAKE_MANIFEST) -o $@ $(MANIFEST_VARIABLES) -b "$(BUILD)" $(if $(MPY_CROSS_FLAGS),-f"$(MPY_CROSS_FLAGS)",) --mpy-tool-flags="$(MPY_TOOL_FLAGS)" $(FROZEN_MANIFEST)
+endif

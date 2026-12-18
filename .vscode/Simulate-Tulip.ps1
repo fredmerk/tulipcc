@@ -34,18 +34,24 @@ if (-not $SkipBuild) {
         if (-not (Test-Path -LiteralPath $tulipRequired)) { throw "Prerequis manquant : $tulipRequired" }
     }
     # Building must not fetch, change pins, or patch submodule worktrees.
-    $tulipSubmodules = & git -C $tulipRoot submodule status --recursive
+    $tulipSubmodules = if ($NativeLvgl) {
+        & git -C $tulipRoot submodule status --recursive -- amy
+    } else {
+        & git -C $tulipRoot submodule status --recursive
+    }
     if ($LASTEXITCODE -ne 0 -or ($tulipSubmodules | Where-Object { $_ -match '^[-+U]' })) {
         throw 'Submodules must be initialized at recorded pins. See docs/WINDOWS.md.'
     }
-    $ErrorActionPreference = 'Continue' # PS 5 treats native stderr warnings as errors when redirected.
-    & "$tulipTools/make.exe" -C "$tulipRoot/micropython/mpy-cross" `
-        "BUILD=$($tulipRoot.Replace('\', '/'))/.idf/mpy-cross" "PYTHON=$tulipPython" `
-        'CFLAGS_EXTRA=-Wno-error=unterminated-string-initialization' -j4
-    $ErrorActionPreference = 'Stop'
-    if ($LASTEXITCODE -ne 0) { throw 'Compilation de mpy-cross impossible.' }
-    $env:MICROPY_MPYCROSS = (Join-Path $tulipRoot '.idf/mpy-cross/mpy-cross.exe').Replace('\', '/')
-    $env:MICROPY_MPYCROSS_DEPENDENCY = $env:MICROPY_MPYCROSS
+    if (-not $NativeLvgl) {
+        $ErrorActionPreference = 'Continue' # PS 5 treats native stderr warnings as errors when redirected.
+        & "$tulipTools/make.exe" -C "$tulipRoot/micropython/mpy-cross" `
+            "BUILD=$($tulipRoot.Replace('\', '/'))/.idf/mpy-cross" "PYTHON=$tulipPython" `
+            'CFLAGS_EXTRA=-Wno-error=unterminated-string-initialization' -j4
+        $ErrorActionPreference = 'Stop'
+        if ($LASTEXITCODE -ne 0) { throw 'Compilation de mpy-cross impossible.' }
+        $env:MICROPY_MPYCROSS = (Join-Path $tulipRoot '.idf/mpy-cross/mpy-cross.exe').Replace('\', '/')
+        $env:MICROPY_MPYCROSS_DEPENDENCY = $env:MICROPY_MPYCROSS
+    }
     if (-not (Test-Path "$tulipRoot/amy/build/drums_bin.c")) {
         # Preserve the committed header; the generator changes its path comments.
         $tulipHeader = Join-Path $tulipRoot 'amy/src/pcm_samples_gamma808.h'

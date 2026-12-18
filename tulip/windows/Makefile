@@ -21,6 +21,10 @@ MAKEFLAGS += --jobs=4
 
 BUILD ?= build-$(VARIANT)/$(if $(filter 1,$(MODULA_NATIVE_LVGL)),native/)tulip/obj
 
+ifeq ($(MODULA_NATIVE_LVGL),1)
+include standalone.mk
+else
+
 TOP = ../../micropython
 
 # Under the rack-plugin-toolchain the cross compiler arrives as env CC
@@ -53,9 +57,7 @@ MICROPY_VFS_FAT := 0
 MICROPY_VFS_LFS1 := 0
 MICROPY_VFS_LFS2 := 0
 
-ifneq ($(MODULA_NATIVE_LVGL),1)
 FROZEN_MANIFEST ?= variants/manifest.py
-endif
 
 PROG = tulip
 
@@ -80,14 +82,8 @@ ALL_LVGL_SRC = $(call rwildcard,$(LVGL_DIR)/,*)
 LVGL_PP = $(BUILD)/lvgl/lvgl.pp.c
 LVGL_MPY = $(BUILD)/lvgl/lv_mpy.c
 LVGL_MPY_METADATA = $(BUILD)/lvgl/lv_mpy.json
-ifeq ($(MODULA_NATIVE_LVGL),1)
-CFLAGS += -DMODULA_NATIVE_LVGL
-SRC_C += native_lvgl.c native_storage.c juno_module.c
-SRC_C += ../shared/modula/module.c ../shared/modula/module_registry.c
-else
 QSTR_GLOBAL_DEPENDENCIES += $(LVGL_MPY)
 SRC_C += $(LVGL_MPY)
-endif
 CFLAGS_MOD += $(LV_CFLAGS)
 SRC_C += $(call rwildcard,$(LVGL_DIR)/src/,*.c)
 CFLAGS += -DLV_CONF_INCLUDE_SIMPLE
@@ -206,6 +202,9 @@ LIB += -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
 LIB += -static-libgcc
 
 include $(TOP)/py/mkrules.mk
+MAIN_OBJ = $(BUILD)/main.o
+$(HEADER_BUILD)/qstr.i.last: | $(HEADER_BUILD)/build_identity.h
+endif
 
 # Apply the Windows startup fix to a build-local copy of the pinned AMY source.
 $(BUILD)/win_miniaudio.c: ../../amy/src/libminiaudio-audio.c win_miniaudio.patch
@@ -223,5 +222,4 @@ modula_identity_force:
 $(HEADER_BUILD)/build_identity.h: modula_identity_force
 	$(Q)$(PYTHON) ../../tools/build_identity.py --output $(HEADER_BUILD) --configuration $(if $(filter 1,$(DEBUG)),Debug,Release)
 
-$(BUILD)/main.o: $(HEADER_BUILD)/build_identity.h
-$(HEADER_BUILD)/qstr.i.last: | $(HEADER_BUILD)/build_identity.h
+$(MAIN_OBJ): $(HEADER_BUILD)/build_identity.h
