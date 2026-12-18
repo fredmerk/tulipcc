@@ -88,6 +88,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Desktop.ps
 Add `-Configuration Release` to build Release. This configuration uses
 `tulip/windows/build-standard/native/tulip.exe` and has its own build identity.
 The native build uses AMY, SDL2, LVGL C sources and the Modula C runtime.
+CPython 3.11.9 and NumPy 2.4.6 were validated from a fresh checkout. NumPy
+is needed when the generated AMY drum source is absent.
 It skips MicroPython QSTR generation and `mpy-cross`. When moving from the
 pre-M1-010A native build, rename both native configuration directories
 (`build-standard/native/debug` and `release`) before rebuilding so the
