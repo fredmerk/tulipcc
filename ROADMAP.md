@@ -29,7 +29,7 @@ Native Windows build, simulator, audio/MIDI/UI smoke tests and revision identifi
 ## M2 — Simple architecture and robustness
 
 - [M2-001A execution model](docs/architecture/EXECUTION_MODEL.md) maps Windows and ESP32-S3 contexts, queues and deadlines and proposes a minimal model with AMY and one active instrument. Analysis only.
-- M2-001B: measure Windows MIDI/control and render baseline, including queue losses, latency and wake counts.
+- [M2-001B Windows MIDI baseline](docs/M2_001B_RESULTS.md) completed with synthetic RX/TX and real WinMM TX runs, queue losses, latency and polling wake counts. Control polling measured with a harness stand-in. Physical RX traffic and render deadlines remain unmeasured. Native Debug and MIDI queue tests passed.
 - M2-001C: implement and validate event-driven Windows MIDI RX with recovery and shutdown ordering.
 - M2-001D: implement and validate event-driven Windows MIDI TX with bounded, nonblocking producers.
 - M2-001E: review lifecycle failure handling and measure UI waits before changing frame scheduling.

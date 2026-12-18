@@ -1,6 +1,39 @@
 /* SPDX-License-Identifier: MIT */
 /* Native queue/codec regression, without a device or MicroPython. */
 #include <windows.h>
+#include <mmsystem.h>
+#include <stdbool.h>
+
+#ifdef WIN_MIDI_BASELINE
+static bool use_real_driver;
+/* A successful no-op driver boundary, so the real worker uses its 2 ms TX
+ * polling path even on a machine without a MIDI device. */
+static MMRESULT WINAPI baseline_open(LPHMIDIOUT output, UINT id, DWORD_PTR callback,
+                                      DWORD_PTR instance, DWORD flags) {
+    if (use_real_driver) return midiOutOpen(output, id, callback, instance, flags);
+    (void)id; (void)callback; (void)instance; (void)flags;
+    *output = (HMIDIOUT)(UINT_PTR)1;
+    return MMSYSERR_NOERROR;
+}
+static MMRESULT WINAPI baseline_send(HMIDIOUT output, DWORD message) {
+    if (use_real_driver) return midiOutShortMsg(output, message);
+    (void)output; (void)message;
+    return MMSYSERR_NOERROR;
+}
+static MMRESULT WINAPI baseline_close(HMIDIOUT output) {
+    if (use_real_driver) return midiOutClose(output);
+    (void)output;
+    return MMSYSERR_NOERROR;
+}
+static MMRESULT WINAPI baseline_reset(HMIDIOUT output) {
+    if (use_real_driver) return midiOutReset(output);
+    return MMSYSERR_NOERROR;
+}
+#define midiOutOpen baseline_open
+#define midiOutShortMsg baseline_send
+#define midiOutReset baseline_reset
+#define midiOutClose baseline_close
+#endif
 
 static volatile LONG fail_worker_wait;
 
@@ -16,6 +49,106 @@ static DWORD test_worker_wait(DWORD count, const HANDLE *handles, DWORD timeout,
 #include "../tulip/windows/win_midi.c"
 #undef MsgWaitForMultipleObjectsEx
 #include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef WIN_MIDI_BASELINE
+static unsigned control_wakes;
+static DWORD WINAPI baseline_control(void *event) {
+    win_midi_message message;
+    while (WaitForSingleObject(event, 2) == WAIT_TIMEOUT) {
+        ++control_wakes;
+        /* Same drain budget as tulip_win_midi_poll, without AMY routing. */
+        for (unsigned i = 0; i < 64; ++i)
+            if (win_midi_receive(&message) == WIN_MIDI_EMPTY) break;
+    }
+    return 0;
+}
+
+static int compare_ticks(const void *a, const void *b) {
+    int64_t left = *(const int64_t *)a, right = *(const int64_t *)b;
+    return (left > right) - (left < right);
+}
+
+static void print_latency(const char *name, int64_t *samples, unsigned count, double ticks_per_ms) {
+    if (!count) {
+        printf("%s samples=0 latency=N/A\n", name);
+        return;
+    }
+    qsort(samples, count, sizeof(*samples), compare_ticks);
+    double median = (samples[(count - 1) / 2] / 2.0 + samples[count / 2] / 2.0) / ticks_per_ms;
+    printf("%s samples=%u median=%.3f p95=%.3f max=%.3f ms\n", name, count, median,
+           samples[(count * 95 + 99) / 100 - 1] / ticks_per_ms, samples[count - 1] / ticks_per_ms);
+}
+
+static uint64_t process_cpu(void) {
+    FILETIME creation, exit, kernel, user;
+    assert(GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user));
+    return (((uint64_t)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) +
+           (((uint64_t)user.dwHighDateTime << 32) | user.dwLowDateTime);
+}
+
+static void baseline_run(const char *name, unsigned batch, DWORD interval, int input, int output) {
+    memset(&rx_baseline, 0, sizeof(rx_baseline));
+    memset(&tx_baseline, 0, sizeof(tx_baseline));
+    worker_wakes = control_wakes = 0;
+    LARGE_INTEGER frequency;
+    assert(QueryPerformanceFrequency(&frequency));
+    int64_t start = baseline_now();
+    uint64_t cpu = process_cpu();
+    assert(win_midi_start(input, output));
+    if (!use_real_driver) InterlockedOr(&running, INPUT_ACTIVE);
+    DWORD id = GetThreadId(worker);
+    HANDLE event = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(event);
+    HANDLE control = CreateThread(NULL, 0, baseline_control, event, 0, NULL);
+    assert(control);
+    unsigned offered = 0;
+    unsigned iteration = 0;
+    const DWORD packed[] = {0x00403c90, 0x004001b0, 0x00003c80};
+    while (baseline_now() - start < 3 * frequency.QuadPart) {
+        /* Alternate a drainable burst and an overload burst. */
+        unsigned messages = batch == 320 && iteration++ % 2 == 0 ? 128 : batch;
+        for (unsigned i = 0; i < messages; ++i) {
+            DWORD value = packed[offered++ % 3];
+            uint8_t bytes[] = {value & 255, (value >> 8) & 255, (value >> 16) & 255};
+            if (!use_real_driver) assert(PostThreadMessage(id, MM_MIM_DATA, 0, value));
+            win_midi_send(bytes, sizeof(bytes));
+        }
+        Sleep(interval);
+    }
+    /* Allow the existing bounded polls to drain the last batch. */
+    Sleep(150);
+    if (use_real_driver && batch) {
+        const uint8_t off[] = {0x80, 60, 0};
+        ++offered;
+        win_midi_send(off, sizeof(off));
+        Sleep(150);
+    }
+    SetEvent(event);
+    assert(WaitForSingleObject(control, 5000) == WAIT_OBJECT_0);
+    CloseHandle(control);
+    CloseHandle(event);
+    win_midi_stop();
+    double seconds = (double)(baseline_now() - start) / frequency.QuadPart;
+    double cpu_ms = (process_cpu() - cpu) / 10000.0;
+    win_midi_stats stats = win_midi_get_stats();
+    assert(!rx_baseline.excess && !tx_baseline.excess);
+    assert(tx_baseline.accepted + stats.output_dropped == offered);
+    printf("%s seconds=%.3f synthetic_RX_offered=%u TX_offered=%u worker_wakes=%u (%.2f/s) control_wakes=%u (%.2f/s) cpu=%.2f%% one-core\n",
+           name, seconds, use_real_driver ? 0 : offered, offered, worker_wakes, worker_wakes / seconds, control_wakes, control_wakes / seconds,
+           cpu_ms / (seconds * 10));
+    printf("RX accepted=%u high_water=%u dropped=%u recovery_discarded=%u outstanding=%u\n",
+           rx_baseline.accepted, rx_baseline.high_water, stats.input_dropped, rx_baseline.discarded,
+           rx_baseline.accepted - rx_baseline.count - rx_baseline.discarded);
+    printf("TX accepted=%u high_water=%u dropped=%u submitted=%u outstanding=%u errors=%u\n",
+           tx_baseline.accepted, tx_baseline.high_water, stats.output_dropped, stats.output_sent,
+           tx_baseline.accepted - tx_baseline.count, stats.driver_errors);
+    print_latency("RX", rx_baseline.ticks, rx_baseline.count, frequency.QuadPart / 1000.0);
+    print_latency(use_real_driver ? "TX WinMM submission" : "TX mock submission",
+                  tx_baseline.ticks, tx_baseline.count, frequency.QuadPart / 1000.0);
+}
+#endif
 
 static DWORD WINAPI producer(void *arg) {
     unsigned *accepted = arg;
@@ -35,7 +168,27 @@ static DWORD WINAPI post_input(void *arg) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+#ifdef WIN_MIDI_BASELINE
+    if (argc == 2 && strcmp(argv[1], "--baseline") == 0) {
+        baseline_run("idle", 0, 20, -1, 0);
+        baseline_run("normal", 1, 20, -1, 0);
+        baseline_run("burst", 320, 300, -1, 0);
+        return 0;
+    }
+    if (argc == 4 && strcmp(argv[1], "--baseline-device") == 0) {
+        int input = atoi(argv[2]), output = atoi(argv[3]);
+        assert(input >= 0 && (unsigned)input < win_midi_device_count(true));
+        assert(output >= 0 && (unsigned)output < win_midi_device_count(false));
+        use_real_driver = true;
+        baseline_run("device idle", 0, 20, input, output);
+        baseline_run("device normal TX", 1, 20, input, output);
+        baseline_run("device burst TX", 320, 300, input, output);
+        return 0;
+    }
+#else
+    (void)argc; (void)argv;
+#endif
     const uint8_t lengths[] = {3, 3, 3, 3, 2, 2, 3};
     for (unsigned family = 0; family < sizeof(lengths); ++family) {
         for (unsigned channel = 0; channel < 16; ++channel) {

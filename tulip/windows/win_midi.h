@@ -10,6 +10,9 @@ typedef struct {
     uint32_t timestamp_ms; /* Windows message-post time, modulo 2^32 */
     uint8_t bytes[3];
     uint8_t length;
+#ifdef WIN_MIDI_BASELINE
+    int64_t enqueue_ticks;
+#endif
 } win_midi_message;
 
 typedef struct {

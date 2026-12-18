@@ -20,6 +20,29 @@ static HANDLE worker, ready, stop;
 static int input_id, output_id;
 static volatile LONG running, input_dropped, output_dropped, output_sent, errors;
 
+#ifdef WIN_MIDI_BASELINE
+/* Harness-only instrumentation. Each sample buffer has one consumer. */
+enum { BASELINE_SAMPLES = 8192 };
+typedef struct {
+    unsigned high_water, accepted, discarded, count, excess;
+    int64_t ticks[BASELINE_SAMPLES];
+} midi_baseline;
+static midi_baseline rx_baseline, tx_baseline;
+static unsigned worker_wakes;
+
+static int64_t baseline_now(void) {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+}
+
+static void baseline_sample(midi_baseline *stats, int64_t enqueue_ticks) {
+    if (stats->count < BASELINE_SAMPLES)
+        stats->ticks[stats->count++] = baseline_now() - enqueue_ticks;
+    else ++stats->excess;
+}
+#endif
+
 static LONG read_counter(volatile LONG *counter) {
     return InterlockedCompareExchange(counter, 0, 0);
 }
@@ -59,7 +82,15 @@ static bool push(midi_queue *queue, const win_midi_message *message) {
     bool accepted = active && queue->count < QUEUE_SIZE;
     if (accepted) {
         queue->items[(queue->head + queue->count) % QUEUE_SIZE] = *message;
+#ifdef WIN_MIDI_BASELINE
+        queue->items[(queue->head + queue->count) % QUEUE_SIZE].enqueue_ticks = baseline_now();
+#endif
         ++queue->count;
+#ifdef WIN_MIDI_BASELINE
+        midi_baseline *stats = receiving ? &rx_baseline : &tx_baseline;
+        ++stats->accepted;
+        if (queue->count > stats->high_water) stats->high_water = queue->count;
+#endif
     } else if (receiving && active) {
         queue->input_lost = true;
         InterlockedIncrement(&input_dropped);
@@ -73,6 +104,9 @@ static win_midi_input pop(midi_queue *queue, win_midi_message *message) {
     LONG direction = queue == &rx ? INPUT_ACTIVE : OUTPUT_ACTIVE;
     win_midi_input result = WIN_MIDI_EMPTY;
     if (queue->input_lost) {
+#ifdef WIN_MIDI_BASELINE
+        rx_baseline.discarded += queue->count;
+#endif
         queue->head = queue->count = 0;
         queue->input_lost = false;
         result = WIN_MIDI_INPUT_LOST;
@@ -80,6 +114,9 @@ static win_midi_input pop(midi_queue *queue, win_midi_message *message) {
         *message = queue->items[queue->head];
         queue->head = (queue->head + 1) % QUEUE_SIZE;
         --queue->count;
+#ifdef WIN_MIDI_BASELINE
+        if (queue == &rx) baseline_sample(&rx_baseline, message->enqueue_ticks);
+#endif
         result = WIN_MIDI_MESSAGE;
     }
     ReleaseSRWLockExclusive(&queue->lock);
@@ -162,6 +199,9 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             break;
         }
         if (wait == WAIT_OBJECT_0 || !read_counter(&running)) break;
+#ifdef WIN_MIDI_BASELINE
+        ++worker_wakes;
+#endif
         for (unsigned i = 0; i < BATCH_SIZE && PeekMessage(&event, NULL, 0, 0, PM_REMOVE); ++i) {
             if (event.message == MM_MIM_ERROR) InterlockedIncrement(&errors);
             if (event.message != MM_MIM_DATA) continue;
@@ -176,6 +216,9 @@ static DWORD WINAPI run_midi_worker(void *unused) {
         win_midi_message message;
         for (unsigned i = 0; i < BATCH_SIZE && output && pop(&tx, &message) == WIN_MIDI_MESSAGE; ++i) {
             DWORD packed = message.bytes[0] | ((DWORD)message.bytes[1] << 8) | ((DWORD)message.bytes[2] << 16);
+#ifdef WIN_MIDI_BASELINE
+            baseline_sample(&tx_baseline, message.enqueue_ticks);
+#endif
             if (midiOutShortMsg(output, packed)) InterlockedIncrement(&errors);
             else InterlockedIncrement(&output_sent);
         }
