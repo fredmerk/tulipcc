@@ -48,17 +48,3 @@ void tulip_win_midi_release_notes(void) {
     }
     tulip_win_amy_control_unlock();
 }
-
-void tulip_win_midi_poll(void) {
-    enum { INPUT_BATCH_SIZE = 64 };
-    win_midi_message message;
-    for (unsigned i = 0; i < INPUT_BATCH_SIZE; ++i) {
-        win_midi_input input = win_midi_receive(&message);
-        if (input == WIN_MIDI_EMPTY) return;
-        if (input == WIN_MIDI_INPUT_LOST) {
-            tulip_win_midi_release_notes();
-        } else {
-            tulip_win_midi_route(message.bytes, message.length);
-        }
-    }
-}

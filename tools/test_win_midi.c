@@ -4,8 +4,32 @@
 #include <mmsystem.h>
 #include <stdbool.h>
 
-#ifdef WIN_MIDI_BASELINE
 static bool use_real_driver;
+static MMRESULT WINAPI test_input_open(LPHMIDIIN input, UINT id, DWORD_PTR callback,
+                                       DWORD_PTR instance, DWORD flags) {
+    if (use_real_driver) return midiInOpen(input, id, callback, instance, flags);
+    *input = (HMIDIIN)(UINT_PTR)1;
+    return MMSYSERR_NOERROR;
+}
+static MMRESULT WINAPI test_input_start(HMIDIIN input) {
+    return use_real_driver ? midiInStart(input) : MMSYSERR_NOERROR;
+}
+static MMRESULT WINAPI test_input_stop(HMIDIIN input) {
+    return use_real_driver ? midiInStop(input) : MMSYSERR_NOERROR;
+}
+static MMRESULT WINAPI test_input_reset(HMIDIIN input) {
+    return use_real_driver ? midiInReset(input) : MMSYSERR_NOERROR;
+}
+static MMRESULT WINAPI test_input_close(HMIDIIN input) {
+    return use_real_driver ? midiInClose(input) : MMSYSERR_NOERROR;
+}
+#define midiInOpen test_input_open
+#define midiInStart test_input_start
+#define midiInStop test_input_stop
+#define midiInReset test_input_reset
+#define midiInClose test_input_close
+
+#ifdef WIN_MIDI_BASELINE
 /* A successful no-op driver boundary, so the real worker uses its 2 ms TX
  * polling path even on a machine without a MIDI device. */
 static MMRESULT WINAPI baseline_open(LPHMIDIOUT output, UINT id, DWORD_PTR callback,
@@ -36,6 +60,30 @@ static MMRESULT WINAPI baseline_reset(HMIDIOUT output) {
 #endif
 
 static volatile LONG fail_worker_wait;
+static HANDLE notification_target, reset_entered, reset_continue;
+static volatile LONG fail_signal, fail_reset;
+
+static BOOL test_set_event(HANDLE event) {
+    if (event == notification_target && InterlockedExchange(&fail_signal, 0)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    return SetEvent(event);
+}
+
+static BOOL test_reset_event(HANDLE event) {
+    if (event == notification_target) {
+        if (InterlockedExchange(&fail_reset, 0)) {
+            SetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
+        if (reset_entered) {
+            SetEvent(reset_entered);
+            WaitForSingleObject(reset_continue, 5000);
+        }
+    }
+    return ResetEvent(event);
+}
 
 static DWORD test_worker_wait(DWORD count, const HANDLE *handles, DWORD timeout, DWORD mask, DWORD flags) {
     if (InterlockedExchange(&fail_worker_wait, 0)) {
@@ -46,21 +94,38 @@ static DWORD test_worker_wait(DWORD count, const HANDLE *handles, DWORD timeout,
 }
 
 #define MsgWaitForMultipleObjectsEx test_worker_wait
+#define SetEvent test_set_event
+#define ResetEvent test_reset_event
 #include "../tulip/windows/win_midi.c"
 #undef MsgWaitForMultipleObjectsEx
+#undef SetEvent
+#undef ResetEvent
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
+static unsigned routed, released;
+static uint8_t last_note;
+void tulip_win_midi_route(uint8_t *bytes, uint8_t length) {
+    ++routed;
+    if (length > 1) last_note = bytes[1];
+}
+void tulip_win_midi_release_notes(void) { ++released; }
+
 #ifdef WIN_MIDI_BASELINE
 static unsigned control_wakes;
+static unsigned control_timeouts;
+static volatile LONG control_stop;
 static DWORD WINAPI baseline_control(void *event) {
-    win_midi_message message;
-    while (WaitForSingleObject(event, 2) == WAIT_TIMEOUT) {
+    for (;;) {
+        DWORD wait = win_midi_wait_rx(event, &control_stop);
+        if (wait == WAIT_OBJECT_0) break;
         ++control_wakes;
-        /* Same drain budget as tulip_win_midi_poll, without AMY routing. */
-        for (unsigned i = 0; i < 64; ++i)
-            if (win_midi_receive(&message) == WIN_MIDI_EMPTY) break;
+        if (wait == WAIT_TIMEOUT) ++control_timeouts;
+        else {
+            assert(wait == WAIT_OBJECT_0 + 1);
+            tulip_win_midi_drain();
+        }
     }
     return 0;
 }
@@ -91,13 +156,13 @@ static uint64_t process_cpu(void) {
 static void baseline_run(const char *name, unsigned batch, DWORD interval, int input, int output) {
     memset(&rx_baseline, 0, sizeof(rx_baseline));
     memset(&tx_baseline, 0, sizeof(tx_baseline));
-    worker_wakes = control_wakes = 0;
+    worker_wakes = control_wakes = control_timeouts = 0;
+    InterlockedExchange(&control_stop, 0);
     LARGE_INTEGER frequency;
     assert(QueryPerformanceFrequency(&frequency));
     int64_t start = baseline_now();
     uint64_t cpu = process_cpu();
     assert(win_midi_start(input, output));
-    if (!use_real_driver) InterlockedOr(&running, INPUT_ACTIVE);
     DWORD id = GetThreadId(worker);
     HANDLE event = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(event);
@@ -125,6 +190,7 @@ static void baseline_run(const char *name, unsigned batch, DWORD interval, int i
         win_midi_send(off, sizeof(off));
         Sleep(150);
     }
+    InterlockedExchange(&control_stop, 1);
     SetEvent(event);
     assert(WaitForSingleObject(control, 5000) == WAIT_OBJECT_0);
     CloseHandle(control);
@@ -138,6 +204,7 @@ static void baseline_run(const char *name, unsigned batch, DWORD interval, int i
     printf("%s seconds=%.3f synthetic_RX_offered=%u TX_offered=%u worker_wakes=%u (%.2f/s) control_wakes=%u (%.2f/s) cpu=%.2f%% one-core\n",
            name, seconds, use_real_driver ? 0 : offered, offered, worker_wakes, worker_wakes / seconds, control_wakes, control_wakes / seconds,
            cpu_ms / (seconds * 10));
+    printf("control_failure_check_timeouts=%u\n", control_timeouts);
     printf("RX accepted=%u high_water=%u dropped=%u recovery_discarded=%u outstanding=%u\n",
            rx_baseline.accepted, rx_baseline.high_water, stats.input_dropped, rx_baseline.discarded,
            rx_baseline.accepted - rx_baseline.count - rx_baseline.discarded);
@@ -168,12 +235,55 @@ static DWORD WINAPI post_input(void *arg) {
     return 0;
 }
 
+static volatile LONG shutdown_flag;
+static void expect_rx(HANDLE shutdown) {
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    DWORD wait;
+    do {
+        wait = win_midi_wait_rx(shutdown, &shutdown_flag);
+        assert(GetTickCount64() < deadline);
+    } while (wait == WAIT_TIMEOUT);
+    assert(wait == WAIT_OBJECT_0 + 1);
+}
+
+static DWORD WINAPI consume_one(void *unused) {
+    (void)unused;
+    win_midi_message message;
+    assert(win_midi_receive(&message) == WIN_MIDI_MESSAGE);
+    return 0;
+}
+
+static DWORD WINAPI consume_batch(void *entered) {
+    assert(SetEvent(entered));
+    tulip_win_midi_drain();
+    return 0;
+}
+
+static DWORD WINAPI test_tx_contention(void *unused) {
+    (void)unused;
+    const uint8_t note[] = {0x90, 60, 64};
+    win_midi_message message;
+    assert(!win_midi_send(note, sizeof(note)));
+    assert(pop(&tx, &message) == WIN_MIDI_EMPTY);
+    return 0;
+}
+
+static DWORD WINAPI test_control(void *shutdown) {
+    for (;;) {
+        DWORD wait = win_midi_wait_rx(shutdown, &shutdown_flag);
+        if (wait == WAIT_OBJECT_0) return 0;
+        if (wait == WAIT_TIMEOUT) continue;
+        assert(wait == WAIT_OBJECT_0 + 1);
+        tulip_win_midi_drain();
+    }
+}
+
 int main(int argc, char **argv) {
 #ifdef WIN_MIDI_BASELINE
     if (argc == 2 && strcmp(argv[1], "--baseline") == 0) {
-        baseline_run("idle", 0, 20, -1, 0);
-        baseline_run("normal", 1, 20, -1, 0);
-        baseline_run("burst", 320, 300, -1, 0);
+        baseline_run("idle", 0, 20, 0, 0);
+        baseline_run("normal", 1, 20, 0, 0);
+        baseline_run("burst", 320, 300, 0, 0);
         return 0;
     }
     if (argc == 4 && strcmp(argv[1], "--baseline-device") == 0) {
@@ -204,7 +314,10 @@ int main(int argc, char **argv) {
     assert(!valid((uint8_t[]){0xf0, 1, 0xf7}, 3));
     assert(!valid((uint8_t[]){0x90, 60}, 2));
     assert(!valid((uint8_t[]){0x90, 0x80, 1}, 3));
-    InterlockedExchange(&running, SESSION_READY | INPUT_ACTIVE | OUTPUT_ACTIVE);
+    assert(win_midi_start(0, -1));
+    InterlockedOr(&running, OUTPUT_ACTIVE);
+    HANDLE shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(shutdown);
     output_id = 0;
     win_midi_message message;
     for (unsigned i = 0; i < QUEUE_SIZE * 4; ++i) {
@@ -228,55 +341,112 @@ int main(int argc, char **argv) {
     }
     assert(!pop(&tx, &message));
 
+    const uint8_t queued_note[] = {0x90, 60, 64};
+    assert(win_midi_send(queued_note, sizeof(queued_note)));
+    AcquireSRWLockExclusive(&tx.lock);
+    HANDLE contender = CreateThread(NULL, 0, test_tx_contention, NULL, 0, NULL);
+    assert(contender && WaitForSingleObject(contender, 5000) == WAIT_OBJECT_0);
+    CloseHandle(contender);
+    ReleaseSRWLockExclusive(&tx.lock);
+    assert(win_midi_get_stats().output_dropped == 10000 - QUEUE_SIZE + 1);
+    assert(pop(&tx, &message) == WIN_MIDI_MESSAGE && message.bytes[1] == 60);
+
     // A lost Note Off makes the queued history unsafe. The native consumer must
     // see the loss before any stale Note On and be able to accept new input.
     const win_midi_message note_on = { .bytes = {0x90, 60, 64}, .length = 3 };
     const win_midi_message note_off = { .bytes = {0x80, 60, 0}, .length = 3 };
+    assert(WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
+    for (unsigned i = 0; i < 65; ++i) assert(push(&rx, &note_on));
+    expect_rx(shutdown);
+    AcquireSRWLockExclusive(&rx.lock);
+    HANDLE entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(entered);
+    HANDLE consumer = CreateThread(NULL, 0, consume_batch, entered, 0, NULL);
+    assert(consumer && WaitForSingleObject(entered, 5000) == WAIT_OBJECT_0);
+    assert(WaitForSingleObject(consumer, 25) == WAIT_TIMEOUT);
+    assert(rx.count == 65);
+    assert(WaitForSingleObject(rx_pending, 0) == WAIT_OBJECT_0);
+    ReleaseSRWLockExclusive(&rx.lock);
+    assert(WaitForSingleObject(consumer, 5000) == WAIT_OBJECT_0);
+    CloseHandle(consumer);
+    CloseHandle(entered);
+    assert(routed == 64);
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    assert(routed == 65 && WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
     for (unsigned i = 0; i < QUEUE_SIZE; ++i) assert(push(&rx, &note_on));
     assert(!push(&rx, &note_off));
     assert(win_midi_get_stats().input_dropped == 1);
-    assert(win_midi_receive(&message) == WIN_MIDI_INPUT_LOST);
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    assert(released == 1 && routed == 65);
     assert(win_midi_receive(&message) == WIN_MIDI_EMPTY);
     assert(push(&rx, &note_on));
     assert(win_midi_receive(&message) == WIN_MIDI_MESSAGE && message.bytes[0] == 0x90);
 
+    // Pause ResetEvent under rx.lock while the worker attempts a new enqueue.
+    notification_target = rx_pending;
+    reset_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    reset_continue = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(reset_entered && reset_continue && push(&rx, &note_on));
+    consumer = CreateThread(NULL, 0, consume_one, NULL, 0, NULL);
+    assert(consumer && WaitForSingleObject(reset_entered, 5000) == WAIT_OBJECT_0);
+    assert(PostThreadMessage(GetThreadId(worker), MM_MIM_DATA, 0, 0x00403d90));
+    Sleep(25);
+    SetEvent(reset_continue);
+    assert(WaitForSingleObject(consumer, 5000) == WAIT_OBJECT_0);
+    CloseHandle(consumer);
+    CloseHandle(reset_entered);
+    CloseHandle(reset_continue);
+    reset_entered = reset_continue = NULL;
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    assert(last_note == 61 && WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
+
     assert(push(&rx, &message));
+    SetEvent(shutdown);
+    assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_OBJECT_0);
+    ResetEvent(shutdown);
+    InterlockedExchange(&shutdown_flag, 1);
+    assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_OBJECT_0);
+    InterlockedExchange(&shutdown_flag, 0);
     win_midi_stop();
+    notification_target = NULL;
     assert(!win_midi_receive(&message));
     assert(!win_midi_send(message.bytes, message.length));
-    InterlockedExchange(&running, SESSION_READY | INPUT_ACTIVE);
-    InterlockedExchange(&input_dropped, 0);
+    assert(win_midi_start(0, -1));
     assert(!win_midi_receive(&message)); /* new session has no stale input */
+    assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_TIMEOUT);
+    consumer = CreateThread(NULL, 0, test_control, shutdown, 0, NULL);
+    assert(consumer && WaitForSingleObject(consumer, 25) == WAIT_TIMEOUT);
+    SetEvent(shutdown);
+    assert(WaitForSingleObject(consumer, 5000) == WAIT_OBJECT_0);
+    CloseHandle(consumer);
+    ResetEvent(shutdown);
+    consumer = CreateThread(NULL, 0, test_control, shutdown, 0, NULL);
+    assert(consumer && WaitForSingleObject(consumer, 25) == WAIT_TIMEOUT);
+    InterlockedExchange(&shutdown_flag, 1); // failed shutdown signal fallback
+    assert(WaitForSingleObject(consumer, 1000) == WAIT_OBJECT_0);
+    CloseHandle(consumer);
+    InterlockedExchange(&shutdown_flag, 0);
     win_midi_stop();
 
     /* Use the actual worker message loop without opening a physical driver. */
-    input_id = output_id = -1;
-    stop = CreateEvent(NULL, TRUE, FALSE, NULL);
-    ready = CreateEvent(NULL, TRUE, FALSE, NULL);
-    assert(stop && ready);
-    DWORD thread_id;
-    worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, &thread_id);
-    assert(worker && WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0);
-    InterlockedOr(&running, INPUT_ACTIVE);
+    assert(win_midi_start(0, -1));
+    DWORD thread_id = GetThreadId(worker);
     AcquireSRWLockExclusive(&rx.lock);
     assert(PostThreadMessage(thread_id, MM_MIM_DATA, 0, 0x00403d90));
     Sleep(25);
     ReleaseSRWLockExclusive(&rx.lock);
-    ULONGLONG contention_deadline = GetTickCount64() + 5000;
-    while (!win_midi_receive(&message)) {
-        assert(GetTickCount64() < contention_deadline);
-        Sleep(1);
-    }
+    expect_rx(shutdown);
+    assert(win_midi_receive(&message) == WIN_MIDI_MESSAGE);
     assert(message.bytes[1] == 61 && win_midi_get_stats().input_dropped == 0);
     const DWORD packed[] = {0x00403c90, 0x00003c80, 0x004001b0, 0x004000e0, 0x000001c0, 0x000000f8};
     const uint8_t expected_length[] = {3, 3, 3, 3, 2, 1};
     for (unsigned i = 0; i < sizeof(expected_length); ++i) {
         assert(PostThreadMessage(thread_id, MM_MIM_DATA, 0, packed[i]));
-        ULONGLONG deadline = GetTickCount64() + 5000;
-        while (!win_midi_receive(&message)) {
-            assert(GetTickCount64() < deadline);
-            Sleep(1);
-        }
+        expect_rx(shutdown);
+        assert(win_midi_receive(&message) == WIN_MIDI_MESSAGE);
         assert(message.length == expected_length[i]);
         for (unsigned j = 0; j < message.length; ++j)
             assert(message.bytes[j] == ((packed[i] >> (8 * j)) & 255));
@@ -289,25 +459,53 @@ int main(int argc, char **argv) {
         Sleep(1);
     }
     assert(WaitForSingleObject(flood, 0) == WAIT_TIMEOUT);
+    consumer = CreateThread(NULL, 0, test_control, shutdown, 0, NULL);
+    assert(consumer);
+    SetEvent(shutdown);
+    assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_OBJECT_0);
+    assert(WaitForSingleObject(consumer, 5000) == WAIT_OBJECT_0);
+    CloseHandle(consumer);
+    ResetEvent(shutdown);
     win_midi_stop();
     assert(WaitForSingleObject(flood, 5000) == WAIT_OBJECT_0);
     CloseHandle(flood);
     assert(!win_midi_receive(&message));
-    stop = CreateEvent(NULL, TRUE, FALSE, NULL);
-    ready = CreateEvent(NULL, TRUE, FALSE, NULL);
-    assert(stop && ready);
-    worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, NULL);
-    assert(worker && WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0);
-    InterlockedOr(&running, INPUT_ACTIVE);
-    assert(push(&rx, &note_on));
+    assert(win_midi_start(0, -1));
     unsigned previous_errors = win_midi_get_stats().driver_errors;
     InterlockedExchange(&fail_worker_wait, 1);
     assert(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0);
     assert(read_counter(&running) == 0);
     assert(win_midi_get_stats().driver_errors == previous_errors + 1);
-    assert(win_midi_receive(&message) == WIN_MIDI_INPUT_LOST);
+    expect_rx(shutdown);
+    unsigned before_release = released;
+    tulip_win_midi_drain();
+    assert(released == before_release + 1);
     assert(win_midi_receive(&message) == WIN_MIDI_EMPTY);
     win_midi_stop();
-    assert(!worker && !stop && !ready);
-    puts("PASS: MIDI messages, overflow recovery, shutdown and worker wait failure");
+    assert(!worker && !stop && !ready && !rx_pending);
+
+    assert(win_midi_start(0, -1));
+    notification_target = rx_pending;
+    InterlockedExchange(&fail_signal, 1);
+    assert(push(&rx, &note_on));
+    assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_FAILED);
+    assert(GetLastError() == ERROR_INVALID_HANDLE && win_midi_get_stats().driver_errors == 1);
+    assert(win_midi_receive(&message) == WIN_MIDI_INPUT_LOST);
+    win_midi_stop();
+    notification_target = NULL;
+
+    assert(win_midi_start(0, -1));
+    notification_target = rx_pending;
+    assert(push(&rx, &note_on));
+    InterlockedExchange(&fail_reset, 1);
+    assert(win_midi_receive(&message) == WIN_MIDI_MESSAGE);
+    assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_FAILED);
+    assert(GetLastError() == ERROR_INVALID_HANDLE && win_midi_get_stats().driver_errors == 1);
+    win_midi_stop();
+    notification_target = NULL;
+    assert(win_midi_start(0, -1));
+    assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_TIMEOUT);
+    win_midi_stop();
+    CloseHandle(shutdown);
+    puts("PASS: MIDI messages, RX notification/reset, backlog, contention, recovery, shutdown, failures and restart");
 }

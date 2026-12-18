@@ -106,7 +106,6 @@ static void play_test_notes(void) {
 }
 
 static void *run_native_audio(void *unused) {
-    enum { MIDI_POLL_MS = 2 };
     (void)unused;
     // Open the audio backend in a separate COM apartment from the SDL window.
     run_amy(capture_device_id, playback_device_id);
@@ -139,10 +138,25 @@ static void *run_native_audio(void *unused) {
         play_test_notes();
         InterlockedExchange(&shutdown_requested, 1);
     }
-    DWORD wait_ms = midi_input_id >= 0 ? MIDI_POLL_MS : 100;
     if (audio_status_get() != AUDIO_FAILED) {
-        while (wait_audio_stop(wait_ms) == WAIT_TIMEOUT) {
-            if (midi_input_id >= 0) tulip_win_midi_poll();
+        if (midi_input_id >= 0) {
+            for (;;) {
+                DWORD wait = win_midi_wait_rx(audio_stop_event, &audio_stop_requested);
+                if (wait == WAIT_OBJECT_0) break;
+                if (wait == WAIT_TIMEOUT) continue;
+                if (wait == WAIT_OBJECT_0 + 1) {
+                    tulip_win_midi_drain();
+                    continue;
+                }
+                DWORD error = GetLastError();
+                fprintf(stderr, "Native MIDI RX wait failed (%lu)\n", (unsigned long)error);
+                tulip_win_midi_release_notes();
+                InterlockedExchange(&audio_status, AUDIO_FAILED);
+                InterlockedExchange(&shutdown_requested, 1);
+                break;
+            }
+        } else {
+            while (wait_audio_stop(100) == WAIT_TIMEOUT) { }
         }
     }
     // A failed event wait still has to preserve the UI shutdown order.

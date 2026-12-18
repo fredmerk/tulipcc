@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <windows.h>
 
 typedef struct {
     uint32_t timestamp_ms; /* Windows message-post time, modulo 2^32 */
@@ -32,19 +33,24 @@ bool win_midi_device_name(bool input, unsigned index, char name[WIN_MIDI_DEVICE_
  * producers before switching devices if their traffic belongs to the old port.
  * Receive from one consumer. Send copies a complete short message and may
  * be called by multiple producers. A full queue drops the new message.
- * Send also drops on contention and success means queued. Stop joins the
- * worker, closes the ports and discards pending messages. */
+ * Send also drops on contention and success means queued. Join the control
+ * consumer before stop, which joins the worker, closes the ports and RX event,
+ * and discards pending messages. */
 void win_midi_list(void);
 bool win_midi_start(int input, int output);
 bool win_midi_send(const uint8_t *bytes, size_t length);
-/* Loss discards the backlog under the queue lock. The consumer must release
- * held notes before accepting further input from this session. */
+/* Single audio-control consumer only. May wait for the short RX queue lock.
+ * Loss discards the backlog under the lock. The consumer must release held
+ * notes before accepting further input from this session. */
 win_midi_input win_midi_receive(win_midi_message *message);
+/* One control consumer, after start and before stop. Shutdown has priority.
+ * WAIT_OBJECT_0 + 1 means RX work, WAIT_TIMEOUT is a failure-check wake. */
+DWORD win_midi_wait_rx(HANDLE shutdown, volatile LONG *shutdown_requested);
 void win_midi_stop(void);
 win_midi_stats win_midi_get_stats(void);
 
 /* Called by the native audio control thread, never the WASAPI render callback. */
-void tulip_win_midi_poll(void);
+void tulip_win_midi_drain(void);
 void tulip_win_midi_route(uint8_t *bytes, uint8_t length);
 void tulip_win_midi_release_notes(void);
 
