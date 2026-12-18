@@ -107,9 +107,9 @@ Native callers can enumerate ports with `win_midi_device_count()` and
 One worker owns the WinMM handles for the active session. Start and stop
 are serialized control operations. Join the audio-control consumer before
 stop, which signals and joins the worker. Both fixed queues drop new messages
-when full. TX send and dequeue use try-locks, and output drops on producer
-contention. RX uses a manual-reset event for pending work and both its worker
-and single audio-control consumer can wait for the short queue lock. Queued
+when full. TX send uses try-lock acquisition and drops on producer contention.
+RX and TX each use a manual-reset event for pending work. The worker and
+single audio-control consumer can wait for the short queue locks. Queued
 messages remain in FIFO order.
 Quiesce producers before switching ports when their events belong to the
 old session.

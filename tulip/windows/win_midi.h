@@ -33,9 +33,11 @@ bool win_midi_device_name(bool input, unsigned index, char name[WIN_MIDI_DEVICE_
  * producers before switching devices if their traffic belongs to the old port.
  * Receive from one consumer. Send copies a complete short message and may
  * be called by multiple producers. A full queue drops the new message.
- * Send also drops on contention and success means queued. Join the control
- * consumer before stop, which joins the worker, closes the ports and RX event,
- * and discards pending messages. */
+ * Send uses try-lock acquisition, drops on contention and signals pending TX
+ * work on an empty transition. Success means queued. The worker may wait
+ * for the short TX queue lock. Join the control consumer before stop, which
+ * joins the worker, closes the ports and work events, and discards pending
+ * messages. */
 void win_midi_list(void);
 bool win_midi_start(int input, int output);
 bool win_midi_send(const uint8_t *bytes, size_t length);

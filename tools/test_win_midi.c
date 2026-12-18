@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <stdbool.h>
+#include <assert.h>
 
 static bool use_real_driver;
 static MMRESULT WINAPI test_input_open(LPHMIDIIN input, UINT id, DWORD_PTR callback,
@@ -29,9 +30,10 @@ static MMRESULT WINAPI test_input_close(HMIDIIN input) {
 #define midiInReset test_input_reset
 #define midiInClose test_input_close
 
-#ifdef WIN_MIDI_BASELINE
-/* A successful no-op driver boundary, so the real worker uses its 2 ms TX
- * polling path even on a machine without a MIDI device. */
+/* A successful no-op driver boundary, with an optional regression gate at
+ * a selected submission to test the worker's batch and shutdown ordering. */
+static HANDLE driver_entered, driver_continue;
+static volatile LONG driver_calls, driver_pause_at;
 static MMRESULT WINAPI baseline_open(LPHMIDIOUT output, UINT id, DWORD_PTR callback,
                                       DWORD_PTR instance, DWORD flags) {
     if (use_real_driver) return midiOutOpen(output, id, callback, instance, flags);
@@ -42,6 +44,11 @@ static MMRESULT WINAPI baseline_open(LPHMIDIOUT output, UINT id, DWORD_PTR callb
 static MMRESULT WINAPI baseline_send(HMIDIOUT output, DWORD message) {
     if (use_real_driver) return midiOutShortMsg(output, message);
     (void)output; (void)message;
+    if (driver_entered && InterlockedIncrement(&driver_calls) == InterlockedCompareExchange(&driver_pause_at, 0, 0)) {
+        assert(ResetEvent(driver_continue));
+        assert(SetEvent(driver_entered));
+        assert(WaitForSingleObject(driver_continue, 5000) == WAIT_OBJECT_0);
+    }
     return MMSYSERR_NOERROR;
 }
 static MMRESULT WINAPI baseline_close(HMIDIOUT output) {
@@ -57,7 +64,6 @@ static MMRESULT WINAPI baseline_reset(HMIDIOUT output) {
 #define midiOutShortMsg baseline_send
 #define midiOutReset baseline_reset
 #define midiOutClose baseline_close
-#endif
 
 static volatile LONG fail_worker_wait;
 static HANDLE notification_target, reset_entered, reset_continue;
@@ -100,7 +106,6 @@ static DWORD test_worker_wait(DWORD count, const HANDLE *handles, DWORD timeout,
 #undef MsgWaitForMultipleObjectsEx
 #undef SetEvent
 #undef ResetEvent
-#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -116,6 +121,7 @@ void tulip_win_midi_release_notes(void) { ++released; }
 static unsigned control_wakes;
 static unsigned control_timeouts;
 static volatile LONG control_stop;
+static midi_baseline producer_signal, producer_backlog, producer_rejected;
 static DWORD WINAPI baseline_control(void *event) {
     for (;;) {
         DWORD wait = win_midi_wait_rx(event, &control_stop);
@@ -135,15 +141,28 @@ static int compare_ticks(const void *a, const void *b) {
     return (left > right) - (left < right);
 }
 
-static void print_latency(const char *name, int64_t *samples, unsigned count, double ticks_per_ms) {
+static void print_latency(const char *name, int64_t *samples, unsigned count, double ticks_per_unit, const char *unit) {
     if (!count) {
         printf("%s samples=0 latency=N/A\n", name);
         return;
     }
     qsort(samples, count, sizeof(*samples), compare_ticks);
-    double median = (samples[(count - 1) / 2] / 2.0 + samples[count / 2] / 2.0) / ticks_per_ms;
-    printf("%s samples=%u median=%.3f p95=%.3f max=%.3f ms\n", name, count, median,
-           samples[(count * 95 + 99) / 100 - 1] / ticks_per_ms, samples[count - 1] / ticks_per_ms);
+    double median = (samples[(count - 1) / 2] / 2.0 + samples[count / 2] / 2.0) / ticks_per_unit;
+    printf("%s samples=%u median=%.3f p95=%.3f max=%.3f %s\n", name, count, median,
+           samples[(count * 95 + 99) / 100 - 1] / ticks_per_unit, samples[count - 1] / ticks_per_unit, unit);
+}
+
+/* Only the measurement producer calls win_midi_send during these workloads.
+ * Time the complete call and classify it by the signal count and result. */
+static void measure_send(const uint8_t *bytes, size_t length) {
+    unsigned signals = tx_signal_baseline.count;
+    int64_t start = baseline_now();
+    bool sent = win_midi_send(bytes, length);
+    int64_t ticks = baseline_now() - start;
+    midi_baseline *stats = !sent ? &producer_rejected :
+        signals != tx_signal_baseline.count ? &producer_signal : &producer_backlog;
+    assert(stats->count < BASELINE_SAMPLES);
+    stats->ticks[stats->count++] = ticks;
 }
 
 static uint64_t process_cpu(void) {
@@ -156,7 +175,11 @@ static uint64_t process_cpu(void) {
 static void baseline_run(const char *name, unsigned batch, DWORD interval, int input, int output) {
     memset(&rx_baseline, 0, sizeof(rx_baseline));
     memset(&tx_baseline, 0, sizeof(tx_baseline));
-    worker_wakes = control_wakes = control_timeouts = 0;
+    memset(&tx_signal_baseline, 0, sizeof(tx_signal_baseline));
+    memset(&producer_signal, 0, sizeof(producer_signal));
+    memset(&producer_backlog, 0, sizeof(producer_backlog));
+    memset(&producer_rejected, 0, sizeof(producer_rejected));
+    worker_wakes = worker_timeouts = control_wakes = control_timeouts = 0;
     InterlockedExchange(&control_stop, 0);
     LARGE_INTEGER frequency;
     assert(QueryPerformanceFrequency(&frequency));
@@ -178,16 +201,16 @@ static void baseline_run(const char *name, unsigned batch, DWORD interval, int i
             DWORD value = packed[offered++ % 3];
             uint8_t bytes[] = {value & 255, (value >> 8) & 255, (value >> 16) & 255};
             if (!use_real_driver) assert(PostThreadMessage(id, MM_MIM_DATA, 0, value));
-            win_midi_send(bytes, sizeof(bytes));
+            measure_send(bytes, sizeof(bytes));
         }
         Sleep(interval);
     }
-    /* Allow the existing bounded polls to drain the last batch. */
+    /* Allow the worker to drain the last batch. */
     Sleep(150);
     if (use_real_driver && batch) {
         const uint8_t off[] = {0x80, 60, 0};
         ++offered;
-        win_midi_send(off, sizeof(off));
+        measure_send(off, sizeof(off));
         Sleep(150);
     }
     InterlockedExchange(&control_stop, 1);
@@ -199,21 +222,28 @@ static void baseline_run(const char *name, unsigned batch, DWORD interval, int i
     double seconds = (double)(baseline_now() - start) / frequency.QuadPart;
     double cpu_ms = (process_cpu() - cpu) / 10000.0;
     win_midi_stats stats = win_midi_get_stats();
-    assert(!rx_baseline.excess && !tx_baseline.excess);
+    assert(!rx_baseline.excess && !tx_baseline.excess && !tx_signal_baseline.excess);
     assert(tx_baseline.accepted + stats.output_dropped == offered);
+    assert(producer_signal.count == tx_signal_baseline.count);
+    assert(producer_signal.count + producer_backlog.count == tx_baseline.accepted);
+    assert(producer_rejected.count == stats.output_dropped);
     printf("%s seconds=%.3f synthetic_RX_offered=%u TX_offered=%u worker_wakes=%u (%.2f/s) control_wakes=%u (%.2f/s) cpu=%.2f%% one-core\n",
            name, seconds, use_real_driver ? 0 : offered, offered, worker_wakes, worker_wakes / seconds, control_wakes, control_wakes / seconds,
            cpu_ms / (seconds * 10));
-    printf("control_failure_check_timeouts=%u\n", control_timeouts);
+    printf("worker_failure_check_timeouts=%u control_failure_check_timeouts=%u\n", worker_timeouts, control_timeouts);
     printf("RX accepted=%u high_water=%u dropped=%u recovery_discarded=%u outstanding=%u\n",
            rx_baseline.accepted, rx_baseline.high_water, stats.input_dropped, rx_baseline.discarded,
            rx_baseline.accepted - rx_baseline.count - rx_baseline.discarded);
     printf("TX accepted=%u high_water=%u dropped=%u submitted=%u outstanding=%u errors=%u\n",
            tx_baseline.accepted, tx_baseline.high_water, stats.output_dropped, stats.output_sent,
            tx_baseline.accepted - tx_baseline.count, stats.driver_errors);
-    print_latency("RX", rx_baseline.ticks, rx_baseline.count, frequency.QuadPart / 1000.0);
+    print_latency("RX", rx_baseline.ticks, rx_baseline.count, frequency.QuadPart / 1000.0, "ms");
     print_latency(use_real_driver ? "TX WinMM submission" : "TX mock submission",
-                  tx_baseline.ticks, tx_baseline.count, frequency.QuadPart / 1000.0);
+                  tx_baseline.ticks, tx_baseline.count, frequency.QuadPart / 1000.0, "ms");
+    print_latency("TX SetEvent", tx_signal_baseline.ticks, tx_signal_baseline.count, frequency.QuadPart / 1000000.0, "us");
+    print_latency("TX producer signal", producer_signal.ticks, producer_signal.count, frequency.QuadPart / 1000000.0, "us");
+    print_latency("TX producer backlog", producer_backlog.ticks, producer_backlog.count, frequency.QuadPart / 1000000.0, "us");
+    print_latency("TX producer rejected", producer_rejected.ticks, producer_rejected.count, frequency.QuadPart / 1000000.0, "us");
 }
 #endif
 
@@ -262,9 +292,14 @@ static DWORD WINAPI consume_batch(void *entered) {
 static DWORD WINAPI test_tx_contention(void *unused) {
     (void)unused;
     const uint8_t note[] = {0x90, 60, 64};
-    win_midi_message message;
     assert(!win_midi_send(note, sizeof(note)));
-    assert(pop(&tx, &message) == WIN_MIDI_EMPTY);
+    return 0;
+}
+
+static DWORD WINAPI consume_tx_one(void *entered) {
+    assert(SetEvent(entered));
+    win_midi_message message;
+    assert(pop(&tx, &message) == WIN_MIDI_MESSAGE && message.bytes[1] == 60);
     return 0;
 }
 
@@ -276,6 +311,155 @@ static DWORD WINAPI test_control(void *shutdown) {
         assert(wait == WAIT_OBJECT_0 + 1);
         tulip_win_midi_drain();
     }
+}
+
+static void expect_submitted(unsigned count) {
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    while (win_midi_get_stats().output_sent < count) {
+        assert(GetTickCount64() < deadline);
+        Sleep(1);
+    }
+    assert(win_midi_get_stats().output_sent == count);
+}
+
+static DWORD WINAPI stop_worker(void *unused) {
+    (void)unused;
+    win_midi_stop();
+    return 0;
+}
+
+static void test_tx_worker(HANDLE shutdown) {
+    const uint8_t note[] = {0x90, 60, 64};
+    win_midi_message message;
+    driver_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    driver_continue = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(driver_entered && driver_continue);
+    InterlockedExchange(&driver_calls, 0);
+    InterlockedExchange(&driver_pause_at, 1);
+    assert(win_midi_start(0, 0));
+    assert(WaitForSingleObject(tx_pending, 0) == WAIT_TIMEOUT);
+    assert(win_midi_send(note, sizeof(note)));
+    assert(WaitForSingleObject(driver_entered, 5000) == WAIT_OBJECT_0);
+    // The driver is blocked outside the queue lock. Both directions get
+    // work while the first TX submission is in flight.
+    for (unsigned i = 0; i < 65; ++i) assert(win_midi_send(note, sizeof(note)));
+    assert(WaitForSingleObject(tx_pending, 0) == WAIT_OBJECT_0);
+    for (unsigned i = 0; i < 64; ++i)
+        assert(PostThreadMessage(GetThreadId(worker), MM_MIM_DATA, 0, 0x00400090 | (i << 8)));
+    InterlockedExchange(&driver_pause_at, 33);
+    assert(ResetEvent(driver_entered));
+    assert(SetEvent(driver_continue));
+    assert(WaitForSingleObject(driver_entered, 5000) == WAIT_OBJECT_0);
+    // Between the two TX batches the worker must service exactly one RX
+    // batch, even though the TX event remains signaled.
+    assert(win_midi_get_stats().output_sent == 32);
+    AcquireSRWLockExclusive(&rx.lock);
+    assert(rx.count == 32);
+    ReleaseSRWLockExclusive(&rx.lock);
+    assert(SetEvent(driver_continue));
+    expect_submitted(66);
+    assert(WaitForSingleObject(tx_pending, 0) == WAIT_TIMEOUT);
+    expect_rx(shutdown);
+    for (unsigned i = 0; i < 64; ++i)
+        assert(win_midi_receive(&message) == WIN_MIDI_MESSAGE && message.bytes[1] == i);
+    assert(WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
+    assert(win_midi_get_stats().input_dropped == 0 && win_midi_get_stats().output_dropped == 0);
+    win_midi_stop();
+    assert(!worker && !tx_pending && !rx_pending);
+
+    // During an actual driver submission, shutdown must prevent a further
+    // TX batch and join the worker before destroying the event.
+    InterlockedExchange(&driver_calls, 0);
+    InterlockedExchange(&driver_pause_at, 1);
+    assert(ResetEvent(driver_entered));
+    assert(win_midi_start(-1, 0));
+    assert(win_midi_send(note, sizeof(note)));
+    assert(WaitForSingleObject(driver_entered, 5000) == WAIT_OBJECT_0);
+    for (unsigned i = 0; i < 65; ++i) assert(win_midi_send(note, sizeof(note)));
+    HANDLE stopper = CreateThread(NULL, 0, stop_worker, NULL, 0, NULL);
+    assert(stopper);
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    while (read_counter(&running)) {
+        assert(GetTickCount64() < deadline);
+        Sleep(1);
+    }
+    assert(WaitForSingleObject(stopper, 0) == WAIT_TIMEOUT);
+    assert(SetEvent(driver_continue));
+    assert(WaitForSingleObject(stopper, 5000) == WAIT_OBJECT_0);
+    CloseHandle(stopper);
+    assert(win_midi_get_stats().output_sent == 1 && !worker && !tx_pending);
+    CloseHandle(driver_entered);
+    CloseHandle(driver_continue);
+    driver_entered = driver_continue = NULL;
+    InterlockedExchange(&driver_pause_at, 0);
+
+    // Pause the production ResetEvent under tx.lock, reject a contending
+    // producer, and ensure a later empty-to-nonempty transition wakes again.
+    assert(win_midi_start(-1, 0));
+    notification_target = tx_pending;
+    reset_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    reset_continue = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(reset_entered && reset_continue && win_midi_send(note, sizeof(note)));
+    assert(WaitForSingleObject(reset_entered, 5000) == WAIT_OBJECT_0);
+    assert(!win_midi_send(note, sizeof(note)));
+    assert(WaitForSingleObject(tx_pending, 0) == WAIT_OBJECT_0);
+    assert(SetEvent(reset_continue));
+    expect_submitted(1);
+    CloseHandle(reset_entered);
+    CloseHandle(reset_continue);
+    reset_entered = reset_continue = NULL;
+    assert(WaitForSingleObject(tx_pending, 0) == WAIT_TIMEOUT);
+    assert(win_midi_send(note, sizeof(note)));
+    expect_submitted(2);
+    assert(win_midi_get_stats().output_dropped == 1);
+    win_midi_stop();
+    notification_target = NULL;
+
+    // Signal failure rejects the first enqueue; the bounded wait discovers
+    // the error and publishes RX loss even when no work event was delivered.
+    assert(win_midi_start(0, 0));
+    notification_target = tx_pending;
+    InterlockedExchange(&fail_signal, 1);
+    assert(!win_midi_send(note, sizeof(note)));
+    assert(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0);
+    assert(win_midi_get_stats().output_dropped == 1 && win_midi_get_stats().output_sent == 0);
+    assert(win_midi_get_stats().driver_errors == 1 && !read_counter(&running));
+    expect_rx(shutdown);
+    assert(win_midi_receive(&message) == WIN_MIDI_INPUT_LOST);
+    win_midi_stop();
+    notification_target = NULL;
+
+    assert(win_midi_start(0, 0));
+    notification_target = tx_pending;
+    InterlockedExchange(&fail_reset, 1);
+    assert(win_midi_send(note, sizeof(note)));
+    assert(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0);
+    assert(win_midi_get_stats().driver_errors == 1 && win_midi_get_stats().output_sent == 1);
+    expect_rx(shutdown);
+    assert(win_midi_receive(&message) == WIN_MIDI_INPUT_LOST);
+    win_midi_stop();
+    notification_target = NULL;
+
+    assert(win_midi_start(0, 0));
+    InterlockedExchange(&fail_worker_wait, 1);
+    assert(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0);
+    assert(win_midi_get_stats().driver_errors == 1 && !win_midi_send(note, sizeof(note)));
+    expect_rx(shutdown);
+    assert(win_midi_receive(&message) == WIN_MIDI_INPUT_LOST);
+    win_midi_stop();
+
+    assert(win_midi_start(-1, 0));
+    notification_target = stop;
+    InterlockedExchange(&fail_signal, 1);
+    win_midi_stop();
+    assert(!worker && !tx_pending && win_midi_get_stats().driver_errors == 1);
+    notification_target = NULL;
+    assert(win_midi_start(-1, 0));
+    assert(WaitForSingleObject(tx_pending, 0) == WAIT_TIMEOUT);
+    assert(win_midi_send(note, sizeof(note)));
+    expect_submitted(1);
+    win_midi_stop();
+    assert(!worker && !tx_pending);
 }
 
 int main(int argc, char **argv) {
@@ -314,6 +498,9 @@ int main(int argc, char **argv) {
     assert(!valid((uint8_t[]){0xf0, 1, 0xf7}, 3));
     assert(!valid((uint8_t[]){0x90, 60}, 2));
     assert(!valid((uint8_t[]){0x90, 0x80, 1}, 3));
+    // Direct TX ring tests own the consumer, with the worker's output closed.
+    tx_pending = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(tx_pending);
     assert(win_midi_start(0, -1));
     InterlockedOr(&running, OUTPUT_ACTIVE);
     HANDLE shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
@@ -323,8 +510,10 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < QUEUE_SIZE * 4; ++i) {
         uint8_t source[] = {0x90, i & 127, 1};
         assert(win_midi_send(source, sizeof(source)));
+        assert(WaitForSingleObject(tx_pending, 0) == WAIT_OBJECT_0);
         source[1] ^= 127;
         assert(pop(&tx, &message) && message.bytes[1] == (i & 127));
+        assert(WaitForSingleObject(tx_pending, 0) == WAIT_TIMEOUT);
     }
     unsigned accepted[2] = {0};
     HANDLE threads[] = { CreateThread(NULL, 0, producer, &accepted[0], 0, NULL),
@@ -347,9 +536,18 @@ int main(int argc, char **argv) {
     HANDLE contender = CreateThread(NULL, 0, test_tx_contention, NULL, 0, NULL);
     assert(contender && WaitForSingleObject(contender, 5000) == WAIT_OBJECT_0);
     CloseHandle(contender);
+    HANDLE tx_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(tx_entered);
+    contender = CreateThread(NULL, 0, consume_tx_one, tx_entered, 0, NULL);
+    assert(contender && WaitForSingleObject(tx_entered, 5000) == WAIT_OBJECT_0);
+    assert(WaitForSingleObject(contender, 25) == WAIT_TIMEOUT);
+    assert(tx.count == 1 && WaitForSingleObject(tx_pending, 0) == WAIT_OBJECT_0);
     ReleaseSRWLockExclusive(&tx.lock);
+    assert(WaitForSingleObject(contender, 5000) == WAIT_OBJECT_0);
+    CloseHandle(contender);
+    CloseHandle(tx_entered);
     assert(win_midi_get_stats().output_dropped == 10000 - QUEUE_SIZE + 1);
-    assert(pop(&tx, &message) == WIN_MIDI_MESSAGE && message.bytes[1] == 60);
+    assert(WaitForSingleObject(tx_pending, 0) == WAIT_TIMEOUT);
 
     // A lost Note Off makes the queued history unsafe. The native consumer must
     // see the loss before any stale Note On and be able to accept new input.
@@ -506,6 +704,7 @@ int main(int argc, char **argv) {
     assert(win_midi_start(0, -1));
     assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_TIMEOUT);
     win_midi_stop();
+    test_tx_worker(shutdown);
     CloseHandle(shutdown);
-    puts("PASS: MIDI messages, RX notification/reset, backlog, contention, recovery, shutdown, failures and restart");
+    puts("PASS: MIDI messages, RX/TX notification/reset, backlog, contention, fairness, recovery, shutdown, failures and restart");
 }

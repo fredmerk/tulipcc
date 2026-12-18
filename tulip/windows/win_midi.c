@@ -16,10 +16,10 @@ typedef struct {
 
 static midi_queue rx = { .lock = SRWLOCK_INIT }, tx = { .lock = SRWLOCK_INIT };
 static SRWLOCK lifecycle = SRWLOCK_INIT;
-static HANDLE worker, ready, stop, rx_pending;
+static HANDLE worker, ready, stop, rx_pending, tx_pending;
 static int input_id, output_id;
 static volatile LONG running, input_dropped, output_dropped, output_sent, errors;
-static volatile LONG rx_notification_error;
+static volatile LONG rx_notification_error, tx_notification_error;
 
 #ifdef WIN_MIDI_BASELINE
 /* Harness-only instrumentation. Each sample buffer has one consumer. */
@@ -29,7 +29,8 @@ typedef struct {
     int64_t ticks[BASELINE_SAMPLES];
 } midi_baseline;
 static midi_baseline rx_baseline, tx_baseline;
-static unsigned worker_wakes;
+static unsigned worker_wakes, worker_timeouts;
+static midi_baseline tx_signal_baseline;
 
 static int64_t baseline_now(void) {
     LARGE_INTEGER now;
@@ -56,6 +57,27 @@ static void rx_notification_failed(void) {
     InterlockedIncrement(&errors);
     InterlockedAnd(&running, ~INPUT_ACTIVE);
     rx.input_lost = true;
+}
+
+/* Called under tx.lock, including on the render-side producer path. The
+ * worker reports the latched failure outside the queue lock. */
+static void tx_notification_failed(void) {
+    DWORD error = GetLastError();
+    InterlockedExchange(&tx_notification_error, error ? error : ERROR_GEN_FAILURE);
+    InterlockedIncrement(&errors);
+    InterlockedAnd(&running, ~OUTPUT_ACTIVE);
+}
+
+static bool signal_tx(void) {
+#ifdef WIN_MIDI_BASELINE
+    int64_t start = baseline_now();
+#endif
+    bool ok = SetEvent(tx_pending);
+    if (!ok) tx_notification_failed();
+#ifdef WIN_MIDI_BASELINE
+    baseline_sample(&tx_signal_baseline, start);
+#endif
+    return ok;
 }
 
 static unsigned short_length(uint8_t status) {
@@ -98,10 +120,18 @@ static bool push(midi_queue *queue, const win_midi_message *message) {
         queue->items[(queue->head + queue->count) % QUEUE_SIZE].enqueue_ticks = baseline_now();
 #endif
         ++queue->count;
+        if (!receiving && queue->count == 1 && !signal_tx()) {
+            // Publication failed; reject this first item and count the drop
+            // in win_midi_send. No consumer can observe it under the lock.
+            --queue->count;
+            accepted = false;
+        }
 #ifdef WIN_MIDI_BASELINE
-        midi_baseline *stats = receiving ? &rx_baseline : &tx_baseline;
-        ++stats->accepted;
-        if (queue->count > stats->high_water) stats->high_water = queue->count;
+        if (accepted) {
+            midi_baseline *stats = receiving ? &rx_baseline : &tx_baseline;
+            ++stats->accepted;
+            if (queue->count > stats->high_water) stats->high_water = queue->count;
+        }
 #endif
     } else if (receiving && active) {
         queue->input_lost = true;
@@ -113,13 +143,9 @@ static bool push(midi_queue *queue, const win_midi_message *message) {
 }
 
 static win_midi_input pop(midi_queue *queue, win_midi_message *message) {
-    if (queue == &rx) {
-        // Only the audio-control consumer takes this path; wait for the
-        // short queue copy instead of retrying a still-signaled RX event.
-        AcquireSRWLockExclusive(&queue->lock);
-    } else if (!TryAcquireSRWLockExclusive(&queue->lock)) {
-        return WIN_MIDI_EMPTY;
-    }
+    // Both single consumers can wait for the short queue copy. TX producers
+    // retain try-lock acquisition, including from the render callback.
+    AcquireSRWLockExclusive(&queue->lock);
     LONG direction = queue == &rx ? INPUT_ACTIVE : OUTPUT_ACTIVE;
     win_midi_input result = WIN_MIDI_EMPTY;
     if (queue->input_lost) {
@@ -141,6 +167,8 @@ static win_midi_input pop(midi_queue *queue, win_midi_message *message) {
     if (queue == &rx && result != WIN_MIDI_EMPTY && !queue->count && !queue->input_lost &&
         !read_counter(&rx_notification_error) &&
         !ResetEvent(rx_pending)) rx_notification_failed();
+    if (queue == &tx && result == WIN_MIDI_MESSAGE && !queue->count &&
+        !ResetEvent(tx_pending)) tx_notification_failed();
     ReleaseSRWLockExclusive(&queue->lock);
     return result;
 }
@@ -188,14 +216,13 @@ static void report_midi_error(const char *operation, DWORD error) {
     fprintf(stderr, "%s failed (%lu)\n", operation, (unsigned long)error);
 }
 
-static void midi_worker_wait_failed(DWORD error) {
+static void midi_worker_failed(void) {
     AcquireSRWLockExclusive(&rx.lock);
     if (InterlockedExchange(&running, 0) & INPUT_ACTIVE) {
         rx.input_lost = true;
         if (!SetEvent(rx_pending)) rx_notification_failed();
     }
     ReleaseSRWLockExclusive(&rx.lock);
-    report_midi_error("MIDI worker wait", error);
 }
 
 static DWORD WINAPI run_midi_worker(void *unused) {
@@ -217,16 +244,30 @@ static DWORD WINAPI run_midi_worker(void *unused) {
         report_midi_error("MIDI worker ready signal", error);
     }
 
+    HANDLE events[] = { stop, tx_pending };
     while (read_counter(&running)) {
-        DWORD wait = MsgWaitForMultipleObjectsEx(1, &stop, output ? 2 : 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        LONG notification_error = read_counter(&tx_notification_error);
+        if (notification_error) {
+            midi_worker_failed();
+            fprintf(stderr, "MIDI TX notification failed (%lu)\n", (unsigned long)notification_error);
+            break;
+        }
+        // A bounded timeout detects failed TX or stop signals; it never
+        // services the queues. A work wake services both bounded batches.
+        DWORD wait = MsgWaitForMultipleObjectsEx(output ? 2 : 1, events,
+            output ? 250 : 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (wait == WAIT_FAILED) {
-            midi_worker_wait_failed(GetLastError());
+            DWORD error = GetLastError();
+            midi_worker_failed();
+            report_midi_error("MIDI worker wait", error);
             break;
         }
         if (wait == WAIT_OBJECT_0 || !read_counter(&running)) break;
 #ifdef WIN_MIDI_BASELINE
         ++worker_wakes;
+        if (wait == WAIT_TIMEOUT) ++worker_timeouts;
 #endif
+        if (wait == WAIT_TIMEOUT || read_counter(&tx_notification_error)) continue;
         for (unsigned i = 0; i < BATCH_SIZE && PeekMessage(&event, NULL, 0, 0, PM_REMOVE); ++i) {
             if (event.message == MM_MIM_ERROR) InterlockedIncrement(&errors);
             if (event.message != MM_MIM_DATA) continue;
@@ -272,10 +313,13 @@ static bool start_session(int input, int output) {
     InterlockedExchange(&output_sent, 0);
     InterlockedExchange(&errors, 0);
     InterlockedExchange(&rx_notification_error, 0);
+    InterlockedExchange(&tx_notification_error, 0);
     stop = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (stop) ready = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (ready && input >= 0) rx_pending = CreateEvent(NULL, TRUE, FALSE, NULL);
-    if (ready && (input < 0 || rx_pending)) worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, NULL);
+    if (ready && (input < 0 || rx_pending) && output >= 0) tx_pending = CreateEvent(NULL, TRUE, FALSE, NULL);
+    if (ready && (input < 0 || rx_pending) && (output < 0 || tx_pending))
+        worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, NULL);
     if (worker) {
         HANDLE startup[] = { ready, worker };
         DWORD wait = WaitForMultipleObjects(2, startup, FALSE, INFINITE);
@@ -307,6 +351,10 @@ static void stop_session(void) {
     rx_pending = NULL;
     clear(&rx);
     clear(&tx);
+    // running is zero and clear joined any in-flight producer critical
+    // section, so no producer can signal this handle after closing it.
+    if (tx_pending) CloseHandle(tx_pending);
+    tx_pending = NULL;
 }
 
 bool win_midi_start(int input, int output) {
