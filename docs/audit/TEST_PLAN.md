@@ -133,3 +133,32 @@ Do not close findings merely because a test plan exists. All original 67 registe
 | T-LIFE-07 | EXC-006 | D/M/E | Fill scheduler before a deferred callback becomes due, test publication and teardown | Explicit failure/retry policy, no silent loss or stale callback access |
 
 T-MEM-05 also covers MP heap allocation in main.c:248 before gc_init. Verify ESP-IDF task stack argument units in T-BUILD-05. Total planned procedures: 47, covering 70 register IDs. No execution implied.
+
+## M1-011A retained ESP32-S3 regression requirements
+
+The Windows Python smoke suite was retired in M1-011A. The following checks
+remain relevant while TULIP4_R11 uses the shared MicroPython APIs. This is a
+cross-reference to the existing audit procedures and historical tests.
+The original fixtures, arguments and assertions can be retrieved with
+`git show fc0e9efb1d8b96b8887c86f84547861e97b6db79:tools/test_windows.py`.
+The status of these ESP32-S3 regressions is NOT RUN. Adapt fixture dimensions,
+storage paths and transport to the board's supported configuration.
+
+| Retired Windows coverage | Existing audit procedure | Retained ESP32-S3 requirement |
+| --- | --- | --- |
+| `test_imports_and_exit_status`, `test_native_startup_failure_and_headless_shutdown`, `test_repeated_window_close` | T-BUILD-04, T-BUILD-05, T-LIFE-02/06 | Boot and import tulip, lvgl and amy. Verify exception reporting, supported exit/cleanup paths (an exit callback can still use AMY, and cleanup completes if it raises), safe startup failure, and repeated REPL and app recovery with no orphaned work or deadlock. Use board lifecycle and input mechanisms. Windows process exit codes, headless SDL, invalid WinMM device selection and WM_CLOSE are desktop-specific. |
+| `test_runtime_c_api_removed`, `test_ulab_removed` | T-BUILD-04 | Confirm the removed runtime C installation/activation/query functions remain absent and `ulab` cannot be imported. |
+| `test_musical_launcher` | T-LIFE-01/02, T-BUILD-04 | Check the expected board-specific launcher and retained examples. Open Voices, Juno-6 and Drums, verify active-app and registry state, then close and recover the launcher. |
+| `test_native_defaults_and_python_midi_observer` | T-MIDI-01/06 | Check native default instruments (channel 1 patch 0 with six voices and channel 10 patch 384 with one voice when configured). Inject Note On/Off through the local MIDI API and verify exactly one ordered callback per accepted message. |
+| `test_midi_binding_rejects_before_narrowing` | T-MEM-06, T-MIDI-02 | For `midi_out` and `midi_local`, reject elements -1, 256, non-integers and 65,536-byte/list inputs before narrowing. Accept valid short messages and verify no allocation leaks. |
+| `test_midi_output` | T-MIDI-01/02 | Verify Note On/Off, CC, pitch bend, program change and clock on a supported hardware output using a receiver or loopback. Check order, payload and loss. |
+| `test_sprite_bounds` | T-MEM-04 | Reject negative, out-of-range and narrowing/wraparound sprite IDs, offsets, dimensions and active-sprite changes that violate the API. Check exact-end zero-length access, last-byte reads/writes, compositor/collision behavior at highest valid index, and no aliasing or corruption from wide coordinates or IDs. |
+| `test_sprite_png_bounds` | T-MEM-03/04 | Load a one-pixel PNG from bytes and a file into the last valid sprite byte. Reject invalid, oversized or out-of-range images and preserve prior pixel data after failure. |
+| `test_background_and_text_bounds` | T-MEM-04, T-UI-04 | Verify background bitmap round trips, full-screen byte count, transparent and edge blits. Reject short data, malformed PNG, wide/invalid coordinates and scroll lines, and oversized text before narrowing. Verify text framebuffer read/write. |
+| `test_screenshots` | T-MEM-01/02 | Repeat PNG captures, check dimensions and signature, reject incorrect argument counts and invalid destination paths, and safely clip a capture starting at the final visible pixel. Check cleanup and allocator behavior. |
+| `tools/test_windows_audio.py` | T-AUDIO-02/05 | Preserve sustained render-clock progress, sample gaps and recovery under nominal audio load. Use an appropriate on-board monotonic clock and measure actual hardware deadlines. |
+
+The retired `test_native_midi_without_vm` is covered by the current native
+Windows scripted MIDI smoke case. ESP32-S3 builds alone do not execute the
+regressions above. Record future results against the existing audit IDs in
+TEST_RESULTS.md. ROADMAP.md remains the active engineering plan.

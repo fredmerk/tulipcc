@@ -248,7 +248,7 @@ int unix_display_draw() {
     display_frame_done_generic();
 
     // Are we restarting the display for a mode change, or quitting
-    // Windows owns final teardown after the VM and audio callbacks have stopped.
+    // Windows owns final teardown after the native audio and UI have stopped.
     if(unix_display_flag < 0
 #ifdef TULIP_WINDOWS_PORT
        && unix_display_flag != -1
@@ -477,12 +477,7 @@ void check_key() {
                     drawable_w = e.window.data1;
                     drawable_h = e.window.data2;
                     #ifndef __EMSCRIPTEN__
-                    #ifdef TULIP_WINDOWS_PORT
-                    // Resize the renderer only; VM-owned framebuffers remain live.
-                    // SDL logical size maintains aspect ratio and input mapping.
-                    #else
                     unix_display_flag = -2;
-                    #endif
                     #else
                     force_rescale();
                     #endif
@@ -498,7 +493,7 @@ void check_key() {
         } 
         int x,y;
         uint32_t button = SDL_GetMouseState(&x, &y);
-        #if defined(__EMSCRIPTEN__) || defined(TULIP_WINDOWS_PORT)
+        #ifdef __EMSCRIPTEN__
         float newx, newy;
         SDL_RenderWindowToLogical(default_renderer, x,y , &newx, &newy);
         //if(button) fprintf(stderr, "x,y was %d,%d is now %d,%d vs is %f\n", x,y, (int)newx, (int)newy, viewport_scale);

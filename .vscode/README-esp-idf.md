@@ -73,16 +73,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Simulate-Tulip.p
 ```
 
 Ajouter `-BuildOnly` pour compiler sans lancer, ou `-SkipBuild` pour lancer
-la dernière compilation. L'exécutable et SDL2.dll sont dans
-`tulip/windows/build-standard/`. Les exemples et les fichiers utilisateur
-du simulateur sont dans `build-standard/data/Documents/tulipcc/`.
-Le lancement actualise les exemples dans `sys/` et conserve `user/`.
-
-Validation : compilation native réussie, fenêtre **Tulip Desktop** ouverte
-et réactive. Imports `tulip`, `lvgl` et `amy` vérifiés ;
-`numpy.sum(numpy.array([1, 2, 3]))` renvoie `6.0`.
-Les essais lancés par l'agent dans son environnement isolé n'ont pas accès
-au périphérique audio ; le lancement Windows normal fonctionne.
+la derni?re compilation. L'ex?cutable C natif et SDL2.dll sont dans
+`tulip/windows/build-standard/native/`. Les donn?es sont dans le sous-dossier
+`data/`. Voir [le guide Windows](../docs/WINDOWS.md) pour les tests et les
+pr?requis.
 
 ### Firmware ESP32-S3
 

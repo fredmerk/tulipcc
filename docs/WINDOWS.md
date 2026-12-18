@@ -1,7 +1,8 @@
 # Native Windows foundation
 
-`ROADMAP.md` is the active plan. The standard Windows simulator retains MicroPython. The native LVGL target builds from C without the MicroPython runtime or build rules. M1-001 removed runtime C compilation, and M1-003 removed embedded ULab. No WSL, Docker, global environment edits, release or flash
-is needed for this build. The executable retains its historical `tulip.exe` name.
+`ROADMAP.md` is the active plan. Modula Windows builds a standalone C
+application using AMY, LVGL and SDL2. The executable retains its historical
+`tulip.exe` name. Host Python generates the build identity and AMY assets.
 
 ## Prerequisites
 
@@ -24,26 +25,18 @@ provenance before acquiring replacement tools; this guide does not authorize
 dependency updates or redistribution. Existing asset/license release gates in
 [the audit](audit/LICENSE_AUDIT.md) still apply.
 
-In a **new checkout**, initialize the recorded submodule commits:
+In a new checkout, initialize AMY at the recorded pin:
 
 ```powershell
-git submodule update --init --recursive
-git submodule status --recursive
+git submodule update --init --recursive -- amy
+git submodule status --recursive -- amy
 ```
 
-Do not use `--remote`. In an existing checkout, inspect and preserve all local
-submodule changes before initialization. The standard build checks all recursive pins; the native LVGL build checks AMY and its recursive pins. Both refuse
-missing/mismatched required submodules. Neither fetches, resets, or runs the historical
-bootstrap that patches MicroPython for Apple Clang. Existing bootstrap changes
-are preserved and make the build identity dirty. Gitlinks are the dependency
-lock; the recursive list is captured with test evidence.
-
-For the standard build, GCC 15 diagnoses intentionally fixed-width register-name tables in the pinned
-`mpy-cross` source as `unterminated-string-initialization`. The Windows wrapper
-passes `CFLAGS_EXTRA=-Wno-error=unterminated-string-initialization` for this host
-tool only: the warning stays visible, other `-Werror` checks remain enabled,
-and no submodule patch is required. A fresh build using the pinned, unmodified
-Makefile was tested with this setting.
+The build verifies AMY and its recursive pins. The MicroPython submodule is
+required for ESP32-S3 and can remain uninitialized for Windows. Preserve local
+submodule changes. The wrapper does not fetch or change pins. CPython 3.11.9
+and NumPy 2.4.6 were validated from a fresh checkout. NumPy is needed when the
+generated AMY drum source is absent.
 
 ## Build and run
 
@@ -61,57 +54,29 @@ launch, use `.vscode/Simulate-Tulip.ps1`. Both wrappers accept `-ToolchainBin`,
 `TULIP_DESKTOP_SDL`, and `TULIP_DESKTOP_PYTHON`. No machine/user environment is
 modified, and temporary process environment changes are restored on return.
 
-Debug (`-O0 -g`) and Release (`-Os -DNDEBUG`, with symbols retained) have separate
-object trees under `tulip/windows/build-standard/debug` and `release`. To force
-a clean rebuild, rename the relevant configuration directory while no build is
-running. Runtime user data are outside those directories and should be preserved.
-When upgrading a build directory from before M1-003, rebuild both
-configurations from fresh object trees. Older generated MicroPython files
-can still register the removed ULab module.
-The last successful build is copied to `build-standard/tulip.exe`, together with
-SDL2.dll and `build_identity.json`. Do not redistribute this directory as a
-release without resolving the audit gates and obtaining approval.
+Debug (`-O0 -g`) and Release (`-Os -DNDEBUG`, with symbols retained) have
+separate object trees under `tulip/windows/build-standard/native/debug` and
+`release`. To force a clean rebuild, rename the relevant configuration
+directory while no build is running. The last successful build is copied to
+`build-standard/native/tulip.exe` with SDL2.dll and `build_identity.json`.
+Use the native directory for launching and testing. The application stores
+its data in `build-standard/native/data`. Preserve existing user data.
+`--console` opens an optional debug console. Distribution requires approval
+and resolution of the audit gates.
 
-Runtime data are isolated at `build-standard/data/Documents/tulipcc`; startup
-refreshes `sys` from the repository and preserves `user`. HOME is set only in
-the launched child's environment. `--console` opens an optional debug console.
-
-### Native LVGL
-
-Build and launch the Windows simulator with native LVGL from the repository root.
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Desktop.ps1 -NativeLvgl
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Desktop.ps1 -NativeLvgl -Run
-```
-
-Add `-Configuration Release` to build Release. This configuration uses
-`tulip/windows/build-standard/native/tulip.exe` and has its own build identity.
-The native build uses AMY, SDL2, LVGL C sources and the Modula C runtime.
-CPython 3.11.9 and NumPy 2.4.6 were validated from a fresh checkout. NumPy
-is needed when the generated AMY drum source is absent.
-It skips MicroPython QSTR generation and `mpy-cross`. When moving from the
-pre-M1-010A native build, rename both native configuration directories
-(`build-standard/native/debug` and `release`) before rebuilding so the
-previous VM objects and generated headers are archived separately.
-Host Python still generates the build identity and AMY assets as needed.
-It starts the LVGL screen by default and accepts the M1-005 audio and MIDI
-options. Use `--midi-in N` to play from a WinMM input device. The slider controls
-AMY's master bus volume, and the button restores it to 100%. Close the SDL window
-or press Ctrl-C in an attached console to exit.
-
-The standard build provides the Python launcher and bindings. Build both
-configurations before running `python tools/test_windows.py` to exercise the
-Python and native LVGL paths in the same run.
+The LVGL screen starts by default. Use `--midi-in N` to play from a WinMM
+input device. The slider controls AMY's master bus volume, and the button
+restores it to 100%. Close the SDL window or press Ctrl-C in an attached
+console to exit.
 
 ## Identification and validation
 
 ```powershell
-python -c "import subprocess; print(subprocess.check_output(['tulip/windows/build-standard/tulip.exe','--build-info']).decode())"
+python -c "import subprocess; print(subprocess.check_output(['tulip/windows/build-standard/native/tulip.exe','--build-info']).decode())"
 python tools/test_windows.py
 ```
 
-`--build-info` prints JSON without initializing audio, video or Python. It embeds
+`--build-info` prints JSON without initializing audio or video. It embeds
 VERSION, full Git revision, dirty state (including submodules and untracked
 non-ignored files), target and configuration. It is generated on each Make
 invocation and changes the compiled object only when identity changes. Build
@@ -120,25 +85,22 @@ Ignored generated files/tool binaries are not covered by the dirty bit: retain
 tool versions, hashes and build logs for reproducibility. This is not a claim
 of bit-identical binaries across machines.
 
-The smoke suite uses a separate `build-standard/m0-test-home`, opens real SDL
-windows, initializes audio, tests module imports, script exit codes, screenshots,
-resize and repeated WM_CLOSE shutdown with stdin held open. It can emit sound.
-It does not certify perceptual audio quality, MIDI hardware or audio deadlines.
-Tests select playback/capture index 0 by default; use process environment
-`M0_PLAYBACK_DEVICE` and `M0_CAPTURE_DEVICE` to select different indices, or `-1`
-for the system defaults. Enumerate devices with `tulip.exe -l` first. The suite
-also sends a keyboard command directly to its own SDL window and checks output.
+The smoke suite uses temporary executable copies for storage checks, opens
+SDL windows, initializes audio, verifies the build identity, checks startup
+failures, plays scripted Juno MIDI notes, exercises LVGL volume controls and
+closes the window during a held note. It can emit sound. It does not certify
+perceptual audio quality, physical MIDI delivery or audio deadlines.
+Tests select playback/capture index 0 by default. Use process environment
+`M0_PLAYBACK_DEVICE` and `M0_CAPTURE_DEVICE` to select different indices, or
+`-1` for system defaults. Enumerate devices with `tulip.exe -l` first.
 
-Manual acceptance still requires keyboard editing/paste, mouse/touch controls,
-instrument playback, device switching, sustained audio without dropouts, and
-closing during active playback. Record device names and exact build identity.
+Manual acceptance requires instrument playback, mouse controls, sustained
+audio and closing during playback. Record device names and build identity.
 The simulator uses WinMM for short MIDI messages. Pass `--midi-list` to list
-ports and select one input and/or output with `--midi-in N` and
-`--midi-out N`. Ports are opt-in, and WinMM indices can change when devices
-are connected. `tulip.midi_in()` reads messages and `tulip.midi_out(bytes(...))`
-sends a complete short message. SysEx and device hotplug are outside this
-backend. Shutdown prints queue drops, calls accepted by the output driver,
-and WinMM errors when a port is selected.
+ports, and `--midi-in N` or `--midi-out N` to select them. Ports are opt-in.
+Indices can change when devices are connected. SysEx and device hotplug are
+outside this backend. Shutdown prints queue drops, driver submissions and
+WinMM errors when a port is selected.
 
 Native callers can enumerate ports with `win_midi_device_count()` and
 `win_midi_device_name()`. Names are UTF-8 and indices are direction-specific.
@@ -151,14 +113,6 @@ Queued messages remain in FIFO order.
 Quiesce producers before switching ports when their events belong to the
 old session.
 
-For the optional hardware smoke test, set `M0_MIDI_IN` and `M0_MIDI_OUT` to
-the desired indices before running `python tools/test_windows.py`. The
-suite keeps those ports open during the repeated window-close check and
-sends Note On, Note Off, CC, Pitch Bend, Program Change and MIDI Clock.
-The channel messages use channel 16. Driver counters verify submission.
-To verify delivery, observe those messages with
-a receiving device or route them through a physical loopback to MIDI input.
-
 To run the MIDI queue tests without audio or physical MIDI hardware, add the
 workspace GCC directory to the current process PATH and run from the root:
 
@@ -167,14 +121,10 @@ gcc -std=c11 -Wall -Wextra -Werror tools/test_win_midi.c -o .idf/m0/test_win_mid
 & ./.idf/m0/test_win_midi.exe
 ```
 
-For sustained render measurements use
-`python tools/test_windows_audio.py --seconds 180 --playback 0 --capture 0`.
-This plays eight quiet oscillators and records AMY clock progress. The pinned
-Windows audio path does not collect AMY render-load or overload telemetry.
-Endpoint indices come from `tulip.exe -l`.
 To make an independent clean build, use a separate Git checkout at the desired
-revision with all pinned submodules initialized and the same portable tool
+revision with the pinned AMY checkout initialized and the same portable tool
 versions. Pass `-ToolchainBin`, `-SdlRoot` and `-Python` to reuse approved tool
-installations. The checkout generates its own host compiler and AMY data.
+installations. The checkout generates its own AMY data.
 
-Results and remaining limitations are recorded in [M0 results](M0_RESULTS.md).
+See [M1-010B results](M1_010B_RESULTS.md) for independent validation and
+[M1-011A results](M1_011A_RESULTS.md) for the legacy cleanup.

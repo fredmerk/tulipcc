@@ -17,14 +17,10 @@
 #include "amy_midi.h"
 #endif
 #include "amy_connector.h"
-#ifndef MODULA_NATIVE_LVGL
 #include "tsequencer.h"
-#endif
 #include "vm_callbacks.h"
 #if !defined(AMYBOARD) && !defined(AMYBOARD_WEB) && !defined(AMYBOARD_VCV)
-#ifndef MODULA_NATIVE_LVGL
 #include "ui.h"
-#endif
 #include "lodepng.h"
 #include "keyscan.h"
 #include "display.h"
@@ -32,45 +28,8 @@
 #endif
 #include "genhdr/mpversion.h"
 
-#ifdef TULIP_WINDOWS_PORT
-#include "win_midi.h"
 
-// Keep argument conversion and Python allocation outside the control lock.
-static void win_amy_send(char *message, bool sysex) {
-    tulip_win_amy_control_lock();
-    if (sysex) amy_send_wire_from_sysex(message);
-    else amy_add_message(message);
-    tulip_win_amy_control_unlock();
-}
-
-static void win_amy_process_byte(uint8_t byte, uint8_t source) {
-    tulip_win_amy_control_lock();
-    amy_process_single_midi_byte(byte, source);
-    tulip_win_amy_control_unlock();
-}
-
-static void *win_amy_yield_synth(uint8_t synth, char *text, size_t len, bool fx, void *state) {
-    tulip_win_amy_control_lock();
-    void *next = yield_synth_commands(synth, text, len, fx, state);
-    tulip_win_amy_control_unlock();
-    return next;
-}
-
-static char *win_amy_dump_state(int *len) {
-    tulip_win_amy_control_lock();
-    char *state = amy_dump_state_to_string(len);
-    tulip_win_amy_control_unlock();
-    return state;
-}
-
-#define amy_add_message(message) win_amy_send(message, false)
-#define amy_send_wire_from_sysex(message) win_amy_send(message, true)
-#define amy_process_single_midi_byte win_amy_process_byte
-#define yield_synth_commands win_amy_yield_synth
-#define amy_dump_state_to_string win_amy_dump_state
-#endif
-
-#if (defined(TULIP_WINDOWS_PORT) && !defined(MODULA_NATIVE_LVGL)) || (defined(ESP_PLATFORM) && defined(TULIP))
+#if defined(ESP_PLATFORM) && defined(TULIP)
 atomic_uint tulip_vm_callbacks_enabled;
 #endif
 
@@ -87,11 +46,6 @@ atomic_uint tulip_vm_callbacks_enabled;
 // compiled out; the JS passthrough (amy/src/amy_c_api.generated.js) installs
 // the same names at runtime. Regenerate in amy/ with `make c-api`.
 #include "amy_c_api_mp.inc"
-#endif
-#ifdef TULIP_WINDOWS_PORT
-#undef amy_process_single_midi_byte
-#undef yield_synth_commands
-#undef amy_dump_state_to_string
 #endif
 
 STATIC mp_obj_t tulip_ticks_ms(size_t n_args, const mp_obj_t *args) {
@@ -141,23 +95,7 @@ STATIC mp_obj_t tulip_board(size_t n_args, const mp_obj_t *args) {
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_board_obj, 0, 0, tulip_board);
 
-#ifdef TULIP_WINDOWS_PORT
-// Windows desktop port only (NOT every _WIN32 build â€” the VCV Windows plugin
-// compiles this file too but links neither win_mphal.c nor win_http.c).
-// Open a debug console window at runtime (the Windows desktop build is a
-// GUI-subsystem app with no console by default). Returns True on success.
-extern int tulip_win_console_open(void);
-STATIC mp_obj_t tulip_win_console(void) {
-    return mp_obj_new_bool(tulip_win_console_open());
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_0(tulip_win_console_obj, tulip_win_console);
 
-// WinHTTP fetch backing tuliprequests on the socket-less MinGW build.
-extern mp_obj_t tulip_win_http_fetch(size_t n_args, const mp_obj_t *args);
-extern const mp_obj_fun_builtin_var_t tulip_win_http_fetch_obj;
-#endif
-
-#ifndef MODULA_NATIVE_LVGL
 MP_DECLARE_CONST_FUN_OBJ_KW(tulip_amy_message_obj);
 MP_REGISTER_ROOT_POINTER(mp_obj_t midi_callback);
 
@@ -176,7 +114,6 @@ STATIC mp_obj_t tulip_amy_overload_callback(size_t n_args, const mp_obj_t *args)
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_amy_overload_callback_obj, 1, 1, tulip_amy_overload_callback);
-#endif
 
 // tulip.external_midi_sync() is defined in tulip.py: it sends the AMY wire
 // command (external_midi_sync / zC) so it also works on the web builds, where
@@ -254,7 +191,6 @@ STATIC mp_obj_t tulip_set_cv_synth(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_set_cv_synth_obj, 2, 2, tulip_set_cv_synth);
 #endif
 
-#ifndef MODULA_NATIVE_LVGL
 STATIC mp_obj_t tulip_defer(size_t n_args, const mp_obj_t *args) {
     int64_t due_ms = get_time_ms() + mp_obj_get_int(args[2]);
     for (uint8_t slot = 0; slot < DEFER_SLOTS; slot++) {
@@ -408,7 +344,6 @@ STATIC mp_obj_t tulip_midi_local(size_t n_args, const mp_obj_t *args) {
 }
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_midi_local_obj, 1, 1, tulip_midi_local);
-#endif
 
 
 #ifndef __EMSCRIPTEN__
@@ -1261,7 +1196,6 @@ STATIC mp_obj_t tulip_screen_size(size_t n_args, const mp_obj_t *args) {
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_screen_size_obj, 0, 0, tulip_screen_size);
 
 
-#ifndef MODULA_NATIVE_LVGL
 MP_REGISTER_ROOT_POINTER(mp_obj_t frame_callback);
 MP_REGISTER_ROOT_POINTER(mp_obj_t frame_arg);
 MP_REGISTER_ROOT_POINTER(mp_obj_t touch_callback);
@@ -1436,7 +1370,6 @@ STATIC mp_obj_t tulip_ui_switch_callback(size_t n_args, const mp_obj_t *args) {
     return mp_const_none;
 }
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_ui_switch_callback_obj, 0, 1, tulip_ui_switch_callback);
-#endif
 
 
 
@@ -1638,7 +1571,6 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_gpu_reset_obj, 0, 0, tulip_gpu_
 
 
 
-#ifndef MODULA_NATIVE_LVGL
 // Palettized screenshot for RGB332.
 static void display_screenshot(const char * screenshot_fn, int16_t x, int16_t y, int16_t w, int16_t h) {
     if(x<0 || x>=H_RES) x = 0;
@@ -1743,7 +1675,6 @@ STATIC mp_obj_t tulip_int_screenshot(size_t n_args, const mp_obj_t *args) {
 }
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_int_screenshot_obj, 1, 5, tulip_int_screenshot);
-#endif
 
 
 
@@ -1884,14 +1815,12 @@ STATIC mp_obj_t tulip_key_scan(size_t n_args, const mp_obj_t *args) {
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_key_scan_obj, 1, 1, tulip_key_scan);
 
-#ifndef MODULA_NATIVE_LVGL
 STATIC mp_obj_t tulip_key_send(size_t n_args, const mp_obj_t *args) {
     send_key_to_micropython(mp_obj_get_int(args[0]));
     return mp_const_none;
 }
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tulip_key_send_obj, 1, 1, tulip_key_send);
-#endif
 
 
 STATIC mp_obj_t tulip_bg_bezier(size_t n_args, const mp_obj_t *args) {
@@ -2056,20 +1985,16 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR__tulip) },
     { MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&tulip_ticks_ms_obj) },
     { MP_ROM_QSTR(MP_QSTR_stderr_write), MP_ROM_PTR(&tulip_stderr_write_obj) },
-#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_defer), MP_ROM_PTR(&tulip_defer_obj) },
     { MP_ROM_QSTR(MP_QSTR_seq_add_callback), MP_ROM_PTR(&tulip_seq_add_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_seq_remove_callback), MP_ROM_PTR(&tulip_seq_remove_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_seq_remove_callbacks), MP_ROM_PTR(&tulip_seq_remove_callbacks_obj) },
     { MP_ROM_QSTR(MP_QSTR_midi_callback), MP_ROM_PTR(&tulip_midi_callback_obj) },
-#endif
 #ifdef TULIP_NATIVE_MIDI_DEFAULTS
     { MP_ROM_QSTR(MP_QSTR_native_midi_defaults), MP_ROM_TRUE },
 #endif
-#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_amy_overload_callback), MP_ROM_PTR(&tulip_amy_overload_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_amy_message), MP_ROM_PTR(&tulip_amy_message_obj) },
-#endif
 #ifndef __EMSCRIPTEN__
     // Generated table-driven AMY C API entries (amy_send, amy_ticks_ms,
     // amy_get_synth_commands, amy_dump_state, ...). Regenerate in amy/ with
@@ -2079,20 +2004,14 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_amy_pcm_buffer), MP_ROM_PTR(&tulip_amy_pcm_buffer_obj) },
     { MP_ROM_QSTR(MP_QSTR_sequencer_start), MP_ROM_PTR(&tulip_sequencer_start_obj) },
 #endif
-#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_sysex_in), MP_ROM_PTR(&tulip_sysex_in_obj) },
     { MP_ROM_QSTR(MP_QSTR_seq_ticks), MP_ROM_PTR(&tulip_seq_ticks_obj) },
     { MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&tulip_midi_in_obj) },
     { MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&tulip_midi_out_obj) },
     { MP_ROM_QSTR(MP_QSTR_midi_local), MP_ROM_PTR(&tulip_midi_local_obj) },
-#endif
     { MP_ROM_QSTR(MP_QSTR_cpu), MP_ROM_PTR(&tulip_cpu_obj) },
     { MP_ROM_QSTR(MP_QSTR_board), MP_ROM_PTR(&tulip_board_obj) },
     { MP_ROM_QSTR(MP_QSTR_build_strings), MP_ROM_PTR(&tulip_build_strings_obj) },
-#ifdef TULIP_WINDOWS_PORT
-    { MP_ROM_QSTR(MP_QSTR_win_console), MP_ROM_PTR(&tulip_win_console_obj) },
-    { MP_ROM_QSTR(MP_QSTR_win_http_fetch), MP_ROM_PTR(&tulip_win_http_fetch_obj) },
-#endif
 #if !defined(__EMSCRIPTEN__) && !defined(AMYBOARD)
     //{ MP_ROM_QSTR(MP_QSTR_multicast_start), MP_ROM_PTR(&tulip_multicast_start_obj) },
     //{ MP_ROM_QSTR(MP_QSTR_alles_map), MP_ROM_PTR(&tulip_alles_map_obj) },
@@ -2160,13 +2079,11 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_bg_scroll_x_offset), MP_ROM_PTR(&tulip_bg_scroll_x_offset_obj) },
     { MP_ROM_QSTR(MP_QSTR_bg_scroll_y_offset), MP_ROM_PTR(&tulip_bg_scroll_y_offset_obj) },
     { MP_ROM_QSTR(MP_QSTR_tfb_str), MP_ROM_PTR(&tulip_tfb_str_obj) },
-#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_frame_callback), MP_ROM_PTR(&tulip_frame_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_touch_callback), MP_ROM_PTR(&tulip_touch_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_keyboard_callback), MP_ROM_PTR(&tulip_keyboard_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_ui_quit_callback), MP_ROM_PTR(&tulip_ui_quit_callback_obj) },
     { MP_ROM_QSTR(MP_QSTR_ui_switch_callback), MP_ROM_PTR(&tulip_ui_switch_callback_obj) },
-#endif
     { MP_ROM_QSTR(MP_QSTR_bg_bitmap), MP_ROM_PTR(&tulip_bg_bitmap_obj) },
     { MP_ROM_QSTR(MP_QSTR_bg_blit), MP_ROM_PTR(&tulip_bg_blit_obj) },
     { MP_ROM_QSTR(MP_QSTR_sprite_png), MP_ROM_PTR(&tulip_sprite_png_obj) },
@@ -2181,9 +2098,7 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_deinit_editor), MP_ROM_PTR(&tulip_deinit_editor_obj) },
     { MP_ROM_QSTR(MP_QSTR_key_editor), MP_ROM_PTR(&tulip_key_editor_obj) },
     { MP_ROM_QSTR(MP_QSTR_activate_editor), MP_ROM_PTR(&tulip_activate_editor_obj) },
-#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_int_screenshot), MP_ROM_PTR(&tulip_int_screenshot_obj) },
-#endif
     { MP_ROM_QSTR(MP_QSTR_brightness), MP_ROM_PTR(&tulip_brightness_obj) },
     { MP_ROM_QSTR(MP_QSTR_rgb332_565), MP_ROM_PTR(&tulip_rgb332_565_obj) },
     { MP_ROM_QSTR(MP_QSTR_keys), MP_ROM_PTR(&tulip_keys_obj) },
@@ -2194,9 +2109,7 @@ STATIC const mp_rom_map_elem_t tulip_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_key_wait), MP_ROM_PTR(&tulip_key_wait_obj) },
     { MP_ROM_QSTR(MP_QSTR_key), MP_ROM_PTR(&tulip_key_obj) },
     { MP_ROM_QSTR(MP_QSTR_key_scan), MP_ROM_PTR(&tulip_key_scan_obj) },
-#ifndef MODULA_NATIVE_LVGL
     { MP_ROM_QSTR(MP_QSTR_key_send), MP_ROM_PTR(&tulip_key_send_obj) },
-#endif
     { MP_ROM_QSTR(MP_QSTR_gpu_reset), MP_ROM_PTR(&tulip_gpu_reset_obj) },
     { MP_ROM_QSTR(MP_QSTR_bg_circle), MP_ROM_PTR(&tulip_bg_circle_obj) },
     { MP_ROM_QSTR(MP_QSTR_bg_bezier), MP_ROM_PTR(&tulip_bg_bezier_obj) },

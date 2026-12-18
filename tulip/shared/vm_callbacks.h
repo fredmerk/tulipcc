@@ -8,7 +8,7 @@
 static inline bool tulip_vm_callbacks_ready(void) {
     return false;
 }
-#elif defined(TULIP_WINDOWS_PORT) || (defined(ESP_PLATFORM) && defined(TULIP))
+#elif defined(ESP_PLATFORM) && defined(TULIP)
 #include <stdatomic.h>
 
 extern atomic_uint tulip_vm_callbacks_enabled;

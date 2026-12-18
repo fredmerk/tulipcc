@@ -101,18 +101,6 @@ uint8_t tulip_midi_read_short(uint8_t bytes[MAX_MIDI_BYTES_PER_MESSAGE]) {
     return len;
 }
 
-#ifdef TULIP_WINDOWS_PORT
-static mp_sched_node_t midi_notify_node;
-
-// Only the VM reads the Python callback root. The native producer queues a C node.
-static void notify_midi_vm(mp_sched_node_t *node) {
-    (void)node;
-    mp_obj_t callback = MP_STATE_PORT(midi_callback);
-    if (callback != MP_OBJ_NULL && callback != mp_const_none) {
-        mp_sched_schedule(callback, mp_const_false);
-    }
-}
-#endif
 
 // AMY calls this from its render task when the CPU overload failsafe trips
 // (it has already reset the synth and played its bleep). Hand off to Python
@@ -280,13 +268,9 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
             midi_queue_head = (midi_queue_head + 1) % MIDI_QUEUE_DEPTH;
         }
         MIDI_QUEUE_UNLOCK(atomic_state);
-        #ifdef TULIP_WINDOWS_PORT
-        mp_sched_schedule_node(&midi_notify_node, notify_midi_vm);
-        #else
         if (MP_STATE_PORT(midi_callback) != MP_OBJ_NULL) {
             mp_sched_schedule(MP_STATE_PORT(midi_callback), mp_const_false);
         }
-        #endif
     }
 #endif
 }
@@ -294,13 +278,7 @@ void tulip_midi_input_hook(uint8_t * data, uint16_t len, uint8_t is_sysex) {
 #ifndef MODULA_NATIVE_LVGL
 void midi_local(uint8_t * bytes, uint16_t len) {
 #ifndef AMY_IS_EXTERNAL
-    #ifdef TULIP_WINDOWS_PORT
-    tulip_win_amy_control_lock();
-    #endif
     convert_midi_bytes_to_messages(bytes, len, 0);
-    #ifdef TULIP_WINDOWS_PORT
-    tulip_win_amy_control_unlock();
-    #endif
 #endif
 #ifdef __EMSCRIPTEN__
     for(uint16_t i=0;i<len;i++) {

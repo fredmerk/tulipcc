@@ -1,15 +1,15 @@
 # Native Windows Desktop
 
-Current M0 setup, build configurations, identity and tests:
-[docs/WINDOWS.md](../docs/WINDOWS.md). The older results below are historical.
+Windows setup, build configurations, identity and tests:
+[docs/WINDOWS.md](../docs/WINDOWS.md).
 
 Run **Tulip: simuler Windows** to build and launch, **Tulip: Build Desktop** to build only,
 or **Tulip: Run Desktop** to launch the existing build. All tasks use the validated
 `Simulate-Tulip.ps1` implementation. The ESP32 firmware remains the default build task.
 
-See [README-esp-idf.md](README-esp-idf.md#simulateur-windows) for prerequisites,
-output paths, runtime data, and validation results. Native compilation and a Windows
-GUI launch were tested, including imports of Tulip, LVGL and AMY.
+The standalone C executable, SDL2.dll and build identity are in
+`tulip/windows/build-standard/native/`. See [Windows setup](../docs/WINDOWS.md)
+for the build prerequisites and validation commands.
 
 `Build-Desktop.ps1` retains `-Run`, `-ToolchainBin`, `-SdlRoot` and `-Python`,
 with the corresponding `TULIP_DESKTOP_TOOLCHAIN`, `TULIP_DESKTOP_SDL` and

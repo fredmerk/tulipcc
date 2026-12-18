@@ -45,7 +45,7 @@ void tsequencer_init() {
     for(uint8_t i=0;i<SEQUENCER_SLOTS;i++) { MP_STATE_PORT(sequencer_callbacks)[i] = NULL; sequencer_period[i] = 0; sequencer_tick[i] = 0; }
     for(uint8_t i=0;i<DEFER_SLOTS;i++) { MP_STATE_PORT(defer_callbacks)[i] = NULL; MP_STATE_PORT(defer_args)[i] = NULL; defer_sysclock[i] = 0; }
     // These ports install the hook in the initial AMY config, before rendering.
-    #if !defined(AMY_IS_EXTERNAL) && !defined(TULIP_WINDOWS_PORT) && !(defined(ESP_PLATFORM) && defined(TULIP))
+    #if !defined(AMY_IS_EXTERNAL) && !(defined(ESP_PLATFORM) && defined(TULIP))
     amy_global.config.amy_external_sequencer_hook = tulip_amy_sequencer_hook;
     #endif
 }
