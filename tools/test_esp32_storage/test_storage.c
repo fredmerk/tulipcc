@@ -6,6 +6,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef MODULA_TEST_AMY_STORAGE
+#include "native_amy_storage.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include <errno.h>
+#endif
 
 enum { BLOCK_SIZE = 4096, VOLUME_COUNT = 2 };
 
@@ -15,6 +21,7 @@ typedef struct {
     bool missing;
     bool fail_read;
     bool fail_write;
+    unsigned read_calls;
     unsigned write_calls;
     unsigned erase_calls;
 } image;
@@ -46,6 +53,7 @@ esp_err_t esp_partition_read(const esp_partition_t *partition, size_t offset,
     image *img = get_image(partition);
     assert(offset <= partition->size && size <= partition->size - offset);
     assert(offset % 32 == 0 && size % 32 == 0);
+    ++img->read_calls;
     if (img->fail_read) return ESP_FAIL;
     memcpy(buffer, img->bytes + offset, size);
     return ESP_OK;
@@ -273,6 +281,195 @@ static void test_files(modula_storage_volume volume, uint32_t version) {
            img->partition.label, (unsigned long)version);
 }
 
+#ifdef MODULA_TEST_AMY_STORAGE
+// Simulate the existing FreeRTOS task identity and ISR check. No real tasks
+// or concurrent filesystem access are created by the host harness.
+static int control_task, other_task;
+static TaskHandle_t current_task;
+static bool in_isr;
+
+BaseType_t xPortInIsrContext(void) {
+    return in_isr;
+}
+
+TaskHandle_t xTaskGetCurrentTaskHandle(void) {
+    assert(!in_isr);
+    return current_task;
+}
+
+static void unrelated_hook(const char *code) {
+    (void)code;
+    abort();
+}
+
+static void test_amy_storage(void) {
+    amy_config_t config = {0};
+    config.amy_external_exec_hook = unrelated_hook;
+    assert(modula_amy_storage_register(NULL) == -EINVAL);
+    assert(modula_amy_storage_register(&config) == -EPERM);
+    current_task = &control_task;
+    in_isr = true;
+    assert(modula_amy_storage_register(&config) == -EPERM);
+    assert(config.amy_external_fopen_hook == NULL);
+    in_isr = false;
+    assert(modula_amy_storage_register(&config) == 0);
+    assert(config.amy_external_exec_hook == unrelated_hook);
+    assert(config.amy_external_file_transfer_done_hook == NULL);
+    assert(config.amy_external_fopen_hook("/user/boot.py", "rb") == HANDLE_INVALID);
+    assert(modula_amy_storage_last_error() == MODULA_STORAGE_NO_DEVICE);
+    assert(modula_storage_mount(MODULA_STORAGE_SYSTEM) == 0);
+    assert(modula_storage_mount(MODULA_STORAGE_USER) == 0);
+
+    // The system and user partitions can hold different files at the same
+    // relative path. Relative paths use the boot-time /user root.
+    uint8_t sys_byte = 'S', user_byte = 'U', data[8];
+    uint32_t handle = config.amy_external_fopen_hook("/sys/hook-route", "wb");
+    assert(handle != HANDLE_INVALID);
+    assert(config.amy_external_fwrite_hook(handle, &sys_byte, 1) == 1);
+    config.amy_external_fclose_hook(handle);
+    assert(modula_amy_storage_last_error() == 0);
+    handle = config.amy_external_fopen_hook("/user/hook-route", "w");
+    assert(handle != HANDLE_INVALID);
+    assert(config.amy_external_fwrite_hook(handle, &user_byte, 1) == 1);
+    config.amy_external_fclose_hook(handle);
+    assert(modula_amy_storage_last_error() == 0);
+    handle = config.amy_external_fopen_hook("/sys/hook-route", "r");
+    assert(handle != HANDLE_INVALID);
+    assert(config.amy_external_fread_hook(handle, data, sizeof(data)) == 1 && data[0] == sys_byte);
+    config.amy_external_fclose_hook(handle);
+    handle = config.amy_external_fopen_hook("./hook-route", "rb");
+    assert(handle != HANDLE_INVALID);
+    assert(config.amy_external_fread_hook(handle, data, sizeof(data)) == 1 && data[0] == user_byte);
+    assert(config.amy_external_fread_hook(handle, data, 1) == 0);
+    assert(modula_amy_storage_last_error() == 0);
+    config.amy_external_fclose_hook(handle);
+    assert(config.amy_external_fopen_hook("/user/missing", "rb") == HANDLE_INVALID);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_NOENT);
+    assert(config.amy_external_fopen_hook("/sys-other/hook-route", "r") == HANDLE_INVALID);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_INVAL);
+    assert(config.amy_external_fopen_hook("/user/../sys/hook-route", "r") == HANDLE_INVALID);
+    assert(config.amy_external_fopen_hook("../sys/hook-route", "r") == HANDLE_INVALID);
+    assert(config.amy_external_fopen_hook("/user/", "r") == HANDLE_INVALID);
+    assert(config.amy_external_fopen_hook(NULL, "r") == HANDLE_INVALID);
+    assert(config.amy_external_fopen_hook("hook-route", "w+") == HANDLE_INVALID);
+    assert(config.amy_external_fopen_hook("hook-route", NULL) == HANDLE_INVALID);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_INVAL);
+
+    uint8_t payload[] = {0, 1, 2, 3, 4, 5};
+    handle = config.amy_external_fopen_hook("/user/presets/hook", "wb");
+    assert(handle != HANDLE_INVALID);
+    assert(config.amy_external_fwrite_hook(handle, payload, sizeof(payload)) == sizeof(payload));
+    assert(config.amy_external_fread_hook(handle, data, 1) == 0);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_BADF);
+    config.amy_external_fclose_hook(handle);
+    handle = config.amy_external_fopen_hook("presets/hook", "ab");
+    assert(handle != HANDLE_INVALID);
+    assert(config.amy_external_fwrite_hook(handle, &user_byte, 1) == 1);
+    config.amy_external_fclose_hook(handle);
+    handle = config.amy_external_fopen_hook("/user/presets/hook", "rb+");
+    assert(handle != HANDLE_INVALID);
+    assert(config.amy_external_fread_hook(handle, data, sizeof(data)) == 7);
+    assert(memcmp(data, payload, sizeof(payload)) == 0 && data[6] == user_byte);
+    assert(config.amy_external_fread_hook(handle, data, 1) == 0);
+    assert(modula_amy_storage_last_error() == 0);
+    config.amy_external_fseek_hook(handle, 2);
+    assert(modula_amy_storage_last_error() == 0);
+    assert(config.amy_external_fread_hook(handle, data, 2) == 2 && data[0] == 2 && data[1] == 3);
+    config.amy_external_fseek_hook(handle, UINT32_MAX);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_INVAL);
+    assert(config.amy_external_fread_hook(handle, data, 1) == 1 && data[0] == 4);
+    assert(config.amy_external_fread_hook(handle, NULL, 1) == 0);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_INVAL);
+    assert(config.amy_external_fread_hook(handle, data, UINT32_MAX) == 0);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_INVAL);
+    config.amy_external_fclose_hook(handle);
+    assert(config.amy_external_fread_hook(handle, data, 1) == 0);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_BADF);
+    assert(config.amy_external_fwrite_hook(UINT32_MAX, data, 1) == 0);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_BADF);
+    config.amy_external_fseek_hook(HANDLE_INVALID, 0);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_BADF);
+    config.amy_external_fclose_hook(UINT32_MAX);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_BADF);
+
+    // Direct storage handles and AMY handles share the same eight slots.
+    int32_t handles[MODULA_STORAGE_MAX_FILES - 1];
+    for (unsigned i = 0; i < MODULA_STORAGE_MAX_FILES - 1; ++i) {
+        handles[i] = modula_storage_open(MODULA_STORAGE_SYSTEM, "boot.py", MODULA_STORAGE_READ);
+        assert(handles[i] > 0);
+    }
+    handle = config.amy_external_fopen_hook("/user/boot.py", "rb");
+    assert(handle != HANDLE_INVALID);
+    assert(config.amy_external_fopen_hook("/user/boot.py", "rb") == HANDLE_INVALID);
+    assert(modula_amy_storage_last_error() == MODULA_STORAGE_TOO_MANY_FILES);
+    assert(modula_storage_open(MODULA_STORAGE_USER, "boot.py", MODULA_STORAGE_READ) == MODULA_STORAGE_TOO_MANY_FILES);
+    config.amy_external_fclose_hook(handle);
+    int32_t reused = modula_storage_open(MODULA_STORAGE_USER, "boot.py", MODULA_STORAGE_READ);
+    assert(reused > 0 && (uint32_t)reused != handle);
+    assert(config.amy_external_fread_hook(handle, data, 1) == 0);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_BADF);
+    assert(modula_storage_close(reused) == 0);
+    for (unsigned i = 0; i < MODULA_STORAGE_MAX_FILES - 1; ++i) assert(modula_storage_close(handles[i]) == 0);
+
+    // A non-owner can neither read/write nor alter the file position or close
+    // a live handle, including when its call comes from an interrupt.
+    handle = config.amy_external_fopen_hook("/user/presets/hook", "r+");
+    assert(handle != HANDLE_INVALID);
+    config.amy_external_fseek_hook(handle, 1);
+    assert(modula_amy_storage_last_error() == 0);
+    image *img = &images[MODULA_STORAGE_USER];
+    unsigned reads = img->read_calls, writes = img->write_calls, erases = img->erase_calls;
+    current_task = &other_task;
+    amy_config_t other = {0};
+    assert(modula_amy_storage_register(&other) == -EPERM && other.amy_external_fopen_hook == NULL);
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        assert(config.amy_external_fopen_hook("/user/no-touch", "wb") == HANDLE_INVALID);
+        assert(config.amy_external_fread_hook(handle, data, 1) == 0);
+        assert(config.amy_external_fwrite_hook(handle, &user_byte, 1) == 0);
+        config.amy_external_fseek_hook(handle, 0);
+        config.amy_external_fclose_hook(handle);
+        assert(modula_amy_storage_last_error() == -EPERM);
+        assert(img->read_calls == reads && img->write_calls == writes && img->erase_calls == erases);
+        current_task = &control_task;
+        in_isr = true;
+    }
+    in_isr = false;
+    assert(modula_amy_storage_last_error() == 0);
+    assert(config.amy_external_fread_hook(handle, data, 1) == 1 && data[0] == 1);
+    config.amy_external_fclose_hook(handle);
+    assert(config.amy_external_fopen_hook("/user/no-touch", "rb") == HANDLE_INVALID);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_NOENT);
+
+    handle = config.amy_external_fopen_hook("/user/presets/binary", "rb");
+    assert(handle != HANDLE_INVALID);
+    img->fail_read = true;
+    assert(config.amy_external_fread_hook(handle, data, sizeof(data)) == 0);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_IO);
+    img->fail_read = false;
+    config.amy_external_fclose_hook(handle);
+    handle = config.amy_external_fopen_hook("/user/presets/write-error", "wb");
+    assert(handle != HANDLE_INVALID);
+    uint8_t large[512] = {0};
+    img->fail_write = true;
+    assert(config.amy_external_fwrite_hook(handle, large, sizeof(large)) == 0);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_IO);
+    img->fail_write = false;
+    config.amy_external_fclose_hook(handle);
+    handle = config.amy_external_fopen_hook("/user/presets/close-error", "wb");
+    assert(handle != HANDLE_INVALID);
+    assert(config.amy_external_fwrite_hook(handle, payload, sizeof(payload)) == sizeof(payload));
+    img->fail_write = true;
+    config.amy_external_fclose_hook(handle);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_IO);
+    img->fail_write = false;
+    config.amy_external_fclose_hook(handle);
+    assert(modula_amy_storage_last_error() == LFS2_ERR_BADF);
+    assert(modula_storage_unmount(MODULA_STORAGE_SYSTEM) == 0);
+    assert(modula_storage_unmount(MODULA_STORAGE_USER) == 0);
+    puts("AMY hooks: paths, modes, short reads, EOF, seek, shared handles, task ownership and I/O failures passed");
+}
+#endif
+
 int main(void) {
     for (unsigned i = 0; i < VOLUME_COUNT; ++i) {
         images[i].bytes = malloc(images[i].partition.size);
@@ -294,6 +491,9 @@ int main(void) {
     assert(modula_storage_unmount(MODULA_STORAGE_USER) == MODULA_STORAGE_BUSY);
     assert(modula_storage_close(user) == 0);
     assert(modula_storage_unmount(MODULA_STORAGE_USER) == 0);
+#ifdef MODULA_TEST_AMY_STORAGE
+    test_amy_storage();
+#endif
     for (unsigned i = 0; i < VOLUME_COUNT; ++i) free(images[i].bytes);
     puts("Native storage tests passed");
     return 0;
