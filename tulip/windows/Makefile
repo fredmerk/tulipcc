@@ -24,11 +24,11 @@ rwildcard = $(foreach d,$(wildcard $1*),$(call rwildcard,$d/,$2) $(filter $(subs
 # Only the C runtime, platform, instrument, AMY and LVGL are inputs.
 SRC_C = $(addprefix ../../tulip/windows/, \
     main.c win_console.c win_midi.c win_midi_bridge.c \
-    native_lvgl.c native_storage.c juno_module.c)
+    native_lvgl.c native_storage.c)
 SRC_C += $(addprefix ../../tulip/shared/, \
     desktop/unix_display.c polyfills.c smallfont.c bigfont.c display.c \
     u8g2_fonts.c u8fontdata.c bresenham.c keyscan.c amy_connector.c \
-    lvgl_u8g2.c modula/module.c modula/module_registry.c)
+    lvgl_u8g2.c modula/module.c modula/module_registry.c modula/juno_module.c)
 SRC_C += $(addprefix ../../amy/src/, \
     amy.c algorithms.c custom.c patches.c delay.c envelope.c filters.c \
     oscillators.c transfer.c sequencer.c pcm.c log2_exp2.c interp_partials.c \

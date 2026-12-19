@@ -277,6 +277,9 @@ idf_component_register(
         ${MICROPY_SOURCE_BOARD}
         ${MICROPY_SOURCE_TINYUSB}
         ${LVGL_SOURCES}
+        ${TULIP_SHARED_DIR}/modula/module.c
+        ${TULIP_SHARED_DIR}/modula/module_registry.c
+        ${TULIP_SHARED_DIR}/modula/juno_module.c
     INCLUDE_DIRS
         .
         ${MICROPY_INC_CORE}
