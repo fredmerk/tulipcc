@@ -1,4 +1,7 @@
 #include "esp32s3_display.h"
+#ifdef MODULA_NATIVE_LVGL
+#include "native_ui.h"
+#endif
 
 esp_lcd_panel_handle_t panel_handle;
 esp_lcd_rgb_panel_config_t panel_config;
@@ -21,11 +24,16 @@ void esp32s3_display_restart() {
 
 // This gets called at vsync / frame done
 static bool display_frame_done(esp_lcd_panel_handle_t panel_io, const esp_lcd_rgb_panel_event_data_t *edata, void *user_ctx)   {
+    #ifdef MODULA_NATIVE_LVGL
+    display_frame_done_generic();
+    return false;
+    #else
     TaskHandle_t task_to_notify = (TaskHandle_t)user_ctx;
     BaseType_t high_task_wakeup = pdFALSE;
     display_frame_done_generic();
     vTaskNotifyGiveFromISR(task_to_notify, &high_task_wakeup);
     return high_task_wakeup;
+    #endif
 }
 
 
@@ -62,7 +70,7 @@ void esp_display_set_clock(uint8_t mhz) {
 
 
 
-void display_pwm_setup() {
+static esp_err_t display_pwm_setup(void) {
     ledc_timer_config_t ledc_timer = {
         .speed_mode       = LEDC_LOW_SPEED_MODE,
         .timer_num        = LEDC_TIMER_1,
@@ -70,7 +78,8 @@ void display_pwm_setup() {
         .freq_hz          = 300,  // Set output frequency at 300Hz
         .clk_cfg          = LEDC_AUTO_CLK
     };
-    ESP_ERROR_CHECK(ledc_timer_config(&ledc_timer));
+    esp_err_t result = ledc_timer_config(&ledc_timer);
+    if (result != ESP_OK) return result;
 
     // Prepare and then apply the LEDC PWM channel configuration
     ledc_channel_config_t ledc_channel = {
@@ -82,7 +91,7 @@ void display_pwm_setup() {
         .duty           = 4095, // Set duty to 50%
         .hpoint         = 0
     };
-    ESP_ERROR_CHECK(ledc_channel_config(&ledc_channel));
+    return ledc_channel_config(&ledc_channel);
 }
 
 
@@ -98,8 +107,7 @@ void display_brightness(uint8_t amount) {
 extern int64_t bounce_time;
 extern uint32_t bounce_count ;
 
-// Task runner for the display, inits and then spins in a loop processing frame done ISRs
-void run_esp32s3_display(void *startup_task) {
+static void configure_panel(void) {
     panel_handle = NULL;
     panel_config.data_width = BYTES_PER_PIXEL*8; 
     panel_config.psram_trans_align = 64;
@@ -173,13 +181,50 @@ void run_esp32s3_display(void *startup_task) {
 
     panel_callbacks.on_vsync = display_frame_done;
     panel_callbacks.on_bounce_empty = esp32s3_display_bounce_empty;
+}
+
+#ifdef MODULA_NATIVE_LVGL
+esp_err_t native_display_start(void) {
+    if (!bg || !bg_tfb || !bg_lines) return ESP_ERR_INVALID_STATE;
+    configure_panel();
+    esp_err_t result = esp_lcd_new_rgb_panel(&panel_config, &panel_handle);
+    if (result != ESP_OK) return result;
+    result = esp_lcd_rgb_panel_register_event_callbacks(panel_handle, &panel_callbacks, NULL);
+    if (result != ESP_OK) return result;
+    result = esp_lcd_panel_reset(panel_handle);
+    if (result != ESP_OK) return result;
+    result = esp_lcd_panel_init(panel_handle);
+    if (result != ESP_OK) return result;
+    result = display_pwm_setup();
+    if (result != ESP_OK) return result;
+    display_brightness(brightness);
+    return ESP_OK;
+}
+
+esp_err_t native_display_stop(void) {
+    if (!panel_handle) return ESP_OK;
+    // Delete on the core that allocated the LCD/GDMA interrupt. Keep the
+    // shared surfaces alive until the SDK has destroyed the panel.
+    esp_err_t result = esp_lcd_panel_del(panel_handle);
+    if (result == ESP_OK) panel_handle = NULL;
+    return result;
+}
+
+void run_esp32s3_display(void *startup_task) {
+    native_ui_run((TaskHandle_t)startup_task);
+    vTaskDelete(NULL);
+}
+#else
+// Legacy display task processes frame done notifications.
+void run_esp32s3_display(void *startup_task) {
+    configure_panel();
 
     // Start the RGB panel
     ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&panel_config, &panel_handle));
     ESP_ERROR_CHECK(esp_lcd_rgb_panel_register_event_callbacks(panel_handle, &panel_callbacks, display_handle));
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_handle));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel_handle));
-    display_pwm_setup();
+    ESP_ERROR_CHECK(display_pwm_setup());
     display_brightness(brightness); 
     #ifdef TULIP_DIY
     gpio_set_level(PIN_NUM_BK_LIGHT, BK_LIGHT_ON_LEVEL);
@@ -222,4 +267,5 @@ void run_esp32s3_display(void *startup_task) {
 
 
 }
+#endif
 

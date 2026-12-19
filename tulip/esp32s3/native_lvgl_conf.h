@@ -14,6 +14,14 @@
 #undef LV_USE_STDLIB_MALLOC
 #define LV_USE_STDLIB_MALLOC LV_STDLIB_CUSTOM
 
+// The pinned engine has allocation paths that cannot safely unwind partial
+// construction. Keep its assertions enabled and enter the SDK panic path
+// instead of spinning indefinitely on the display core.
+#undef LV_ASSERT_HANDLER_INCLUDE
+#define LV_ASSERT_HANDLER_INCLUDE <stdlib.h>
+#undef LV_ASSERT_HANDLER
+#define LV_ASSERT_HANDLER abort();
+
 #if LV_ENABLE_GLOBAL_CUSTOM || defined(LV_GC_INIT)
 #error "The native LVGL profile must not use the MicroPython global state"
 #endif

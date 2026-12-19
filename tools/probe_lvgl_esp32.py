@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PORT = ROOT / "tulip/esp32s3"
 SHARED = ROOT / "tulip/shared"
 BUILD = PORT / "build"
-OUTPUT = BUILD / "m1-011f1/native"
+OUTPUT = BUILD / "m1-011f2/native"
 BINDING = ROOT / "lv_binding_micropython_tulip"
 LVGL = BINDING / "lvgl"
 AMY = ROOT / "amy/src"
@@ -85,14 +85,18 @@ def main():
 
     allocator = PORT / "native_lvgl_alloc.c"
     display = [SHARED / name for name in ("display.c", "polyfills.c", "keyscan.c", "smallfont.c", "bigfont.c")]
-    display.append(PORT / "esp32s3_display.c")
+    display += [PORT / name for name in ("esp32s3_display.c", "native_ui.c",
+                                        "gt911_touchscreen.c", "esp_lcd_touch.c",
+                                        "esp_lcd_touch_gt911.c")]
     source_paths = [(source, OUTPUT / "lvgl" / source.relative_to(LVGL / "src").with_suffix(".o"))
                     for source in engine]
     source_paths.append((allocator, OUTPUT / "lvgl/native_lvgl_alloc.o"))
     source_paths += [(source, OUTPUT / "display" / (source.stem + ".o")) for source in display]
     allowed_roots = (LVGL, sdk, BUILD / "config", compiler.parent.parent, SHARED, AMY)
-    allowed_files = {PROFILE, BINDING / "lv_conf.h", allocator, PORT / "esp32s3_display.c",
-                     PORT / "esp32s3_display.h", PORT / "pins.h", PORT / "tasks.h"}
+    allowed_files = {PROFILE, BINDING / "lv_conf.h", allocator, *display,
+                     *(PORT / name for name in ("esp32s3_display.h", "pins.h", "tasks.h",
+                                                 "native_ui.h", "gt911_touchscreen.h",
+                                                 "esp_lcd_touch.h", "esp_lcd_touch_gt911.h"))}
 
     def compile_source(pair):
         source, obj = pair
@@ -130,7 +134,7 @@ def main():
     (OUTPUT / "undefined-symbols.txt").write_text(symbols)
     for line in symbols.splitlines():
         match = re.search(r"\bU\s+(\S+)$", line)
-        if match and re.match(r"^(mp_|MP_|nlr_|qstr_|gc_|tulip_frame_isr$|lvgl_keyboard_read$)", match[1]):
+        if match and re.match(r"^(mp_|MP_|nlr_|qstr_|gc_|tulip_frame_isr$|lvgl_keyboard_read$|send_touch_to_micropython$)", match[1]):
             raise ValueError(f"Unexpected VM reference: {line}")
     alloc_symbols = subprocess.check_output([str(nm), "-u", str(OUTPUT / "lvgl/native_lvgl_alloc.o")], text=True)
     if {line.split()[-1] for line in alloc_symbols.splitlines()} != {
@@ -142,7 +146,7 @@ def main():
                                      *(str(obj) for _, obj in source_paths if obj.is_relative_to(OUTPUT / "display"))],
                                     text=True)
     (OUTPUT / "object-sizes.txt").write_text(sizes)
-    print(f"Compiled {len(engine)} engine sources, the native allocator and {len(display)} display sources; no firmware linked")
+    print(f"Compiled {len(engine)} engine sources, the native allocator and {len(display)} display/runtime sources; no firmware linked")
 
 
 if __name__ == "__main__":
