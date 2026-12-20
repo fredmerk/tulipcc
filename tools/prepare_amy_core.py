@@ -10,7 +10,10 @@ import tempfile
 PIN = "a3bd14b6c6594ac01ee075e30e07c511bb89c471"
 ROOT = Path(__file__).resolve().parent.parent
 AMY = ROOT / "amy"
-PATCH = ROOT / "tools/amy_core_init_a3bd14b.patch"
+PATCHES = (
+    ROOT / "tools/amy_core_init_a3bd14b.patch",
+    ROOT / "tools/amy_esp_i2s_a3bd14b.patch",
+)
 
 
 def git(*args):
@@ -44,11 +47,13 @@ def prepare(output):
 
         # Apply within the staging directory, independently of the worktree.
         env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(stage.parent))
-        for options in (["--check"], []):
-            subprocess.run(
-                ["git", "apply", *options, str(PATCH)],
-                cwd=stage, env=env, check=True,
-            )
+        for patch in PATCHES:
+            patch_data = patch.read_bytes().replace(b"\r\n", b"\n")
+            for options in (["--check"], []):
+                subprocess.run(
+                    ["git", "apply", *options, "-"],
+                    input=patch_data, cwd=stage, env=env, check=True,
+                )
         for source in stage.iterdir():
             target = output / source.name
             data = source.read_bytes()

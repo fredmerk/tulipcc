@@ -1,13 +1,15 @@
 # AMY source set used by the R11 native and existing ESP32-S3 builds.
 # Prepare sources and headers together, including legacy QSTR inputs.
 set(AMY_CORE_PREPARE ${CMAKE_CURRENT_LIST_DIR}/../../tools/prepare_amy_core.py)
-set(AMY_CORE_PATCH ${CMAKE_CURRENT_LIST_DIR}/../../tools/amy_core_init_a3bd14b.patch)
+set(AMY_CORE_PATCHES
+    ${CMAKE_CURRENT_LIST_DIR}/../../tools/amy_core_init_a3bd14b.patch
+    ${CMAKE_CURRENT_LIST_DIR}/../../tools/amy_esp_i2s_a3bd14b.patch)
 set(AMY_SOURCE_DIR ${CMAKE_BINARY_DIR}/amy_core)
 if(NOT CMAKE_SCRIPT_MODE_FILE)
     file(GLOB AMY_CORE_ORIGINALS CONFIGURE_DEPENDS
         ${AMY_DIR}/src/*.c ${AMY_DIR}/src/*.h ${AMY_DIR}/src/*.inc)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        ${AMY_CORE_PREPARE} ${AMY_CORE_PATCH} ${AMY_CORE_ORIGINALS})
+        ${AMY_CORE_PREPARE} ${AMY_CORE_PATCHES} ${AMY_CORE_ORIGINALS})
     execute_process(
         COMMAND "${PYTHON}" "${AMY_CORE_PREPARE}" "${AMY_SOURCE_DIR}"
         RESULT_VARIABLE AMY_CORE_RESULT)

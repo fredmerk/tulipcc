@@ -69,7 +69,7 @@ LDFLAGS += -Wl,--gc-sections -mwindows
 all: $(PROG)
 
 # GCC emits prerequisites for incremental rebuilds, including system headers.
-$(AMY_CORE_DIR)/.prepared: $(AMY_CORE_INPUTS) ../../tools/prepare_amy_core.py ../../tools/amy_core_init_a3bd14b.patch
+$(AMY_CORE_DIR)/.prepared: $(AMY_CORE_INPUTS) ../../tools/prepare_amy_core.py ../../tools/amy_core_init_a3bd14b.patch ../../tools/amy_esp_i2s_a3bd14b.patch
 	$(Q)$(PYTHON) ../../tools/prepare_amy_core.py "$(AMY_CORE_DIR)"
 	$(Q)touch "$@"
 

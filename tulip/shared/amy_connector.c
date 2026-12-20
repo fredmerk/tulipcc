@@ -612,7 +612,7 @@ int run_amy(uint8_t midi_out_pin) {
     #ifdef AMY_CHECKED_CORE_INIT
     amy_err_t core_result = amy_start_with_core_check(amy_config);
     if (core_result != AMY_OK) {
-        fprintf(stderr, "AMY core initialization failed: %d\n", core_result);
+        fprintf(stderr, "AMY startup failed: %d\n", core_result);
         return core_result;
     }
     #else

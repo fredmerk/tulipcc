@@ -85,6 +85,7 @@ set_source_files_properties(${LVGL_SOURCES} ${DISPLAY_SOURCES}
 # Retain prepared APIs for the remaining startup stages through section GC.
 foreach(symbol IN ITEMS
     run_amy amy_stop amy_core_init amy_core_deinit
+    amy_esp_audio_start amy_esp_audio_stop amy_esp_audio_status
     modula_platform_ready
     modula_platform_confirm_boot
     modula_storage_open

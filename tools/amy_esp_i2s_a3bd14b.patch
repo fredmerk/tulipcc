@@ -1,0 +1,897 @@
+diff --git a/amy.h b/amy.h
+--- a/amy.h
++++ b/amy.h
+@@ -1380,10 +1380,36 @@
+ // MIDI, file hooks, default synths or startup bleep are started by core_init.
+ amy_err_t amy_core_init(amy_config_t);
+ amy_err_t amy_core_deinit(void);
+-// Legacy startup with a checked core result. Backend readiness is unchanged.
++// Legacy startup with a checked core result and checked ESP backend readiness.
+ amy_err_t amy_start_with_core_check(amy_config_t);
+ void amy_start(amy_config_t);
+ void amy_stop();
++
++#ifdef ESP_PLATFORM
++// Checked ESP backend status. SDK errors are returned unchanged.
++#define AMY_ESP_ERR_NOT_READY (-10)
++#define AMY_ESP_ERR_CONFIG (-11)
++#define AMY_ESP_ERR_SEMAPHORE (-12)
++#define AMY_ESP_ERR_TASK (-13)
++#define AMY_ESP_ERR_TIMEOUT (-14)
++#define AMY_ESP_ERR_RENDER (-15)
++#define AMY_ESP_ERR_IO (-16)
++#define AMY_ESP_ERR_DRIVER_STATE (-17)
++
++// Serialized owner API for background I2S, without MIDI or file hook setup.
++// A failed start/stop can retain the core; retry stop before another start.
++amy_err_t amy_esp_audio_start(amy_config_t config);
++amy_err_t amy_esp_audio_stop(void);
++// AMY_OK after the first rendered block is submitted; later failures revoke readiness.
++amy_err_t amy_esp_audio_status(void);
++amy_err_t amy_stop_checked(void);  // legacy owner, checked stop result
++
++// Platform lifecycle used after checked core initialization.
++amy_err_t amy_esp_platform_start(void);
++amy_err_t amy_esp_platform_stop(void);
++bool amy_esp_platform_owned(void);
++bool amy_esp_platform_is_audio_task(void);
++#endif
+ 
+ int16_t *amy_update();        // in api.c
+ void amy_platform_init();     // in i2s.c
+diff --git a/api.c b/api.c
+--- a/api.c
++++ b/api.c
+@@ -568,6 +568,10 @@
+ // Core ownership belongs to the caller until the backend is started.
+ static int amy_started = 0;
+ static bool amy_core_ready = false;
++#ifdef ESP_PLATFORM
++static bool esp_audio_owned = false;
++static bool esp_legacy_midi_started = false;
++#endif
+ 
+ amy_err_t amy_core_init(amy_config_t c) {
+     if (amy_core_ready) return AMY_CORE_ERR_BUSY;
+@@ -585,6 +589,9 @@
+ 
+ amy_err_t amy_core_deinit(void) {
+     if (amy_started) return AMY_CORE_ERR_BUSY;
++#ifdef ESP_PLATFORM
++    if (amy_esp_platform_owned()) return AMY_CORE_ERR_BUSY;
++#endif
+     if (amy_core_ready) {
+         oscs_deinit();
+         global_deinit();
+@@ -592,14 +599,59 @@
+     }
+     return AMY_OK;
+ }
++
++#ifdef ESP_PLATFORM
++amy_err_t amy_esp_audio_start(amy_config_t c) {
++    // The checked native owner uses the background I2S backend only.
++    // File and MIDI hooks belong to later integration milestones.
++    if (c.audio != AMY_AUDIO_IS_I2S || !c.platform.multithread ||
++        c.midi != AMY_MIDI_IS_NONE || c.amy_external_midi_input_hook ||
++        c.amy_external_midi_output_hook || c.amy_external_fopen_hook ||
++        c.amy_external_fread_hook || c.amy_external_fwrite_hook ||
++        c.amy_external_fclose_hook || c.amy_external_fseek_hook ||
++        c.amy_external_file_transfer_done_hook) return AMY_ESP_ERR_CONFIG;
++    amy_err_t result = amy_core_init(c);
++    if (result != AMY_OK) return result;
++    esp_audio_owned = true;
++    result = amy_esp_platform_start();
++    if (result != AMY_OK && !amy_esp_platform_owned()) {
++        esp_audio_owned = false;
++        amy_core_deinit();
++    }
++    return result;
++}
++
++amy_err_t amy_esp_audio_stop(void) {
++    if (amy_started || amy_esp_platform_is_audio_task()) return AMY_CORE_ERR_BUSY;
++    if (!esp_audio_owned) return AMY_OK;
++    amy_err_t result = amy_esp_platform_stop();
++    if (result != AMY_OK) return result;
++    esp_audio_owned = false;
++    return amy_core_deinit();
++}
++#endif
+ 
+ amy_err_t amy_start_with_core_check(amy_config_t c) {
+     amy_err_t result = amy_core_init(c);
+     if (result != AMY_OK) return result;
+     amy_started = 1;
+     transfer_init();
++#ifdef ESP_PLATFORM
++    result = amy_esp_platform_start();
++    if (result != AMY_OK) {
++        if (!amy_esp_platform_owned()) {
++            amy_started = 0;
++            amy_core_deinit();
++        }
++        return result;
++    }
++#else
+     amy_platform_init();
++#endif
+     run_midi();  // Must be after platform_init in case F_CPU is modified on RP2040 Arduino.
++#ifdef ESP_PLATFORM
++    esp_legacy_midi_started = true;
++#endif
+     if(AMY_HAS_DEFAULT_SYNTHS) amy_default_synths();
+     if(AMY_HAS_STARTUP_BLEEP) {
+         if(AMY_HAS_DEFAULT_SYNTHS)
+@@ -616,10 +668,30 @@
+ 
+ void amy_start(amy_config_t c) {
+     amy_err_t result = amy_start_with_core_check(c);
+-    if (result != AMY_OK) fprintf(stderr, "AMY core initialization failed: %d\n", result);
+-}
++    if (result != AMY_OK) fprintf(stderr, "AMY startup failed: %d\n", result);
++}
++
++#ifdef ESP_PLATFORM
++amy_err_t amy_stop_checked(void) {
++    if (amy_esp_platform_is_audio_task()) return AMY_CORE_ERR_BUSY;
++    if (!amy_started) return AMY_OK;
++    // Keep the core and the legacy owner state if an audio task has not parked.
++    amy_err_t result = amy_esp_platform_stop();
++    if (result != AMY_OK) return result;
++    if (esp_legacy_midi_started) {
++        stop_midi();
++        esp_legacy_midi_started = false;
++    }
++    amy_started = 0;
++    return amy_core_deinit();
++}
++#endif
+ 
+ void amy_stop() {
++#ifdef ESP_PLATFORM
++    amy_err_t result = amy_stop_checked();
++    if (result != AMY_OK) fprintf(stderr, "AMY shutdown failed: %d\n", result);
++#else
+     if (!amy_started) return;
+     amy_started = 0;
+ #if !defined(ESP_PLATFORM) && !defined(PICO_ON_DEVICE) && !defined(ARDUINO) && !defined(AMY_NO_MINIAUDIO)
+@@ -629,6 +701,7 @@
+     stop_midi();
+     amy_platform_deinit();
+     amy_core_deinit();
++#endif
+ }
+ 
+ 
+@@ -636,10 +709,18 @@
+     // Single function to update buffers.
+     amy_update_tasks();
+     int16_t *block = amy_render_audio();
++#ifdef ESP_PLATFORM
++    if (!block) return NULL;
++#endif
+     if (AMY_HAS_I2S && !amy_global.i2s_is_in_background) {
++#ifdef ESP_PLATFORM
++        if (!amy_i2s_write((uint8_t *)block, AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t)))
++            return NULL;
++#else
+         amy_i2s_write(
+             (uint8_t *)block, AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t)
+         );
++#endif
+     }
+     if (amy_global.config.write_samples_fn) {
+         amy_global.config.write_samples_fn(
+diff --git a/i2s.c b/i2s.c
+--- a/i2s.c
++++ b/i2s.c
+@@ -14,6 +14,7 @@
+ #ifdef ESP_PLATFORM
+ #include <esp_task.h>
+ #include "freertos/semphr.h"
++#include "freertos/task.h"
+ 
+ ///////////////////////////////////////////////////////////////
+ // ESP32, S3, P4 (maybe others)
+@@ -41,14 +42,16 @@
+ //      - render the other half of oscs
+ //      - Wait for esp_render_done_sem (indicating that esp_render_task is done)
+ //      - call amy_fill_buffer (to combine the rendered oscs into output samples)
+-//      - Notify amy_update_handle that the new block is ready
+-//      - If I2S enabled, write samples to I2S.
+-//      - loop
++//      - If I2S enabled, submit a complete block to I2S.
++//      - Publish the buffer, notify amy_update_handle when used.
++//      - Loop until a stop request or failure, then acknowledge and park.
+ //   * ESP's amy_platform_init
+ //      - if the app renders via amy_update() (Arduino, or audio without built-in
+ //        I2S), register the calling task as amy_update_handle
+ //      - if multicore, launch esp_render_task
+-//      - if multithread, launch esp_fill_audio_buffer_task
++//      - if multithread, launch esp_fill_audio_buffer_task and await first-block readiness
++//   * The stop owner joins the fill task before waking the secondary worker
++//     to exit. Both acknowledge and suspend before deletion.
+ //   * ESP's amy_render_audio
+ //      - If multithread, wait for Notification (from fill_audio_buffer)
+ //      - If not I2S, Notify fill_buffer
+@@ -64,6 +67,30 @@
+ #endif
+ i2s_chan_handle_t tx_handle;
+ i2s_chan_handle_t rx_handle;
++static bool tx_enabled;
++static bool rx_enabled;
++static bool tx_config_uncertain;
++static bool rx_config_uncertain;
++
++// IDF can return ESP_ERR_NO_MEM from esp_pm_lock_create while holding the
++// channel mutex. Its public API cannot distinguish this from earlier OOM.
++// Preserve that handle for recovery instead of deleting an owned mutex.
++static amy_err_t init_channel(i2s_chan_handle_t handle, const i2s_std_config_t *config,
++                              bool *uncertain) {
++    esp_err_t result = i2s_channel_init_std_mode(handle, config);
++#if CONFIG_PM_ENABLE
++    if (result == ESP_ERR_NO_MEM) *uncertain = true;
++#else
++    (void)uncertain;
++#endif
++    return result;
++}
++
++static amy_err_t enable_channel(i2s_chan_handle_t handle, bool *enabled) {
++    esp_err_t result = i2s_channel_enable(handle);
++    if (result == ESP_OK) *enabled = true;
++    return result;
++}
+ 
+ // THE DMA RING IS SIZED IN BLOCKS. IDF's I2S_CHANNEL_DEFAULT_CONFIG is 6
+ // descriptors of 240 frames: 33 ms of output latency at 44.1 kHz whatever
+@@ -94,11 +121,13 @@
+     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+     chan_cfg.dma_desc_num = AMY_I2S_DMA_BLOCKS;
+     chan_cfg.dma_frame_num = AMY_BLOCK_SIZE;
+-    if(AMY_HAS_AUDIO_IN) {
+-        i2s_new_channel(&chan_cfg, &tx_handle, &rx_handle);
+-    } else {
+-        i2s_new_channel(&chan_cfg, &tx_handle, NULL);        
+-    }
++    if (tx_handle || rx_handle) return AMY_CORE_ERR_BUSY;
++    // IDF may publish TX successfully and then fail RX allocation. The
++    // non-NULL returned handles remain owned even on an error result.
++    esp_err_t result = i2s_new_channel(&chan_cfg, &tx_handle,
++                                       AMY_HAS_AUDIO_IN ? &rx_handle : NULL);
++    if (result != ESP_OK) return result;
++    if (!tx_handle || (AMY_HAS_AUDIO_IN && !rx_handle)) return ESP_ERR_INVALID_STATE;
+ // PCM5101 DAC works at either 32 bit or (default) 16 bit
+ // PCM1808 ADC needs I2S_32BIT to work
+ // Both use Philips framing (MSB one BCK after WS), their I2S format with FMT low
+@@ -139,12 +168,17 @@
+     };
+ #endif
+     /* Initialize the channel */
+-    i2s_channel_init_std_mode(tx_handle, &std_cfg);
+-    if(AMY_HAS_AUDIO_IN) i2s_channel_init_std_mode(rx_handle, &std_cfg);
++    result = init_channel(tx_handle, &std_cfg, &tx_config_uncertain);
++    if (result != ESP_OK) return result;
++    if (rx_handle) {
++        result = init_channel(rx_handle, &std_cfg, &rx_config_uncertain);
++        if (result != ESP_OK) return result;
++    }
+ 
+     /* Before writing data, start the TX channel first */
+-    i2s_channel_enable(tx_handle);
+-    if(AMY_HAS_AUDIO_IN) i2s_channel_enable(rx_handle);
++    result = enable_channel(tx_handle, &tx_enabled);
++    if (result != ESP_OK) return result;
++    if (rx_handle) return enable_channel(rx_handle, &rx_enabled);
+     return AMY_OK;
+ }
+ 
+@@ -154,7 +188,10 @@
+     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_SLAVE);  // ************* I2S_ROLE_SLAVE - needs external I2S clock input.
+     chan_cfg.dma_desc_num = AMY_I2S_DMA_BLOCKS;
+     chan_cfg.dma_frame_num = AMY_BLOCK_SIZE;
+-    i2s_new_channel(&chan_cfg, &tx_handle, &rx_handle);
++    if (tx_handle || rx_handle) return AMY_CORE_ERR_BUSY;
++    esp_err_t result = i2s_new_channel(&chan_cfg, &tx_handle, &rx_handle);
++    if (result != ESP_OK) return result;
++    if (!tx_handle || !rx_handle) return ESP_ERR_INVALID_STATE;
+ 
+ #define I2S_32BIT
+     i2s_std_config_t std_cfg = {
+@@ -190,12 +227,16 @@
+         },
+     };
+     /* Initialize the channel */
+-    i2s_channel_init_std_mode(tx_handle, &std_cfg);
+-    i2s_channel_init_std_mode(rx_handle, &std_cfg);
++    result = init_channel(tx_handle, &std_cfg, &tx_config_uncertain);
++    if (result != ESP_OK) return result;
++    result = init_channel(rx_handle, &std_cfg, &rx_config_uncertain);
++    if (result != ESP_OK) return result;
+ 
+     /* Before writing data, start the TX channel first */
+-    i2s_channel_enable(tx_handle);
+-    i2s_channel_enable(rx_handle);
++    result = enable_channel(tx_handle, &tx_enabled);
++    if (result != ESP_OK) return result;
++    result = enable_channel(rx_handle, &rx_enabled);
++    if (result != ESP_OK) return result;
+ 
+ #ifdef AMYBOARD_ARDUINO
+     // Initialize PCM9211 SPDIF transceiver via I2C.
+@@ -265,12 +306,28 @@
+ 
+ #endif
+ 
++static amy_err_t release_channel(i2s_chan_handle_t *handle, bool *enabled,
++                                 bool uncertain) {
++    if (!*handle) return AMY_OK;
++    if (uncertain) return AMY_ESP_ERR_DRIVER_STATE;
++    if (*enabled) {
++        esp_err_t result = i2s_channel_disable(*handle);
++        if (result != ESP_OK) return result;
++        *enabled = false;
++    }
++    esp_err_t result = i2s_del_channel(*handle);
++    if (result == ESP_OK) *handle = NULL;
++    return result;
++}
++
++static bool backend_consumers_active(void);
++
+ amy_err_t esp32_teardown_i2s(void) {
+-    i2s_channel_disable(tx_handle);
+-    if(AMY_HAS_AUDIO_IN) i2s_channel_disable(rx_handle);
+-    i2s_del_channel(tx_handle);
+-    if(AMY_HAS_AUDIO_IN) i2s_del_channel(rx_handle);
+-    return AMY_OK;
++    if (backend_consumers_active()) return AMY_CORE_ERR_BUSY;
++    // Called only after all render and I/O consumers have stopped.
++    amy_err_t rx_result = release_channel(&rx_handle, &rx_enabled, rx_config_uncertain);
++    amy_err_t tx_result = release_channel(&tx_handle, &tx_enabled, tx_config_uncertain);
++    return rx_result != AMY_OK ? rx_result : tx_result;
+ }
+ 
+ 
+@@ -283,37 +340,126 @@
+ // Task to notify when amy_update is waiting for a completed buffer
+ TaskHandle_t amy_update_handle = NULL;
+ 
+-// Signals completion from esp_render_task back to esp_render_on_cores.  A
+-// dedicated semaphore, not a task notification: the joining task can be any app
+-// task (e.g. the one running amy_update()), and apps commonly pace such a task
+-// with task notifications of their own.  A join on the shared default-index
+-// notification counter can be released early by an unrelated notify, making the
+-// caller combine the worker's half-written buffer.
++// One render rendezvous, as at the pin. Startup/shutdown status is separate
++// from the notification and completion semaphore.
+ static SemaphoreHandle_t esp_render_done_sem = NULL;
+-
+-// Render the second core
+-void esp_render_task( void * pvParameters) {
+-    while(1) {
+-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // from esp_render_on_cores
++enum {
++    ESP_AUDIO_STOP = 1u,
++    ESP_AUDIO_RENDERING = 2u,
++    ESP_AUDIO_IO = 4u,
++    ESP_AUDIO_READY = 8u,
++};
++enum {
++    ESP_AUDIO_START_MS = 500,
++    ESP_AUDIO_STOP_MS = 1000,
++    ESP_AUDIO_RENDER_MS = 100,
++    ESP_AUDIO_IO_MS = 100,
++};
++static uint32_t esp_audio_state;
++static int esp_audio_error;
++static bool esp_backend_owned;
++static bool fill_parked;
++static bool render_parked;
++static bool render_exit;
++
++static bool backend_consumers_active(void) {
++    return amy_fill_buffer_handle || amy_render_handle ||
++        (__atomic_load_n(&esp_audio_state, __ATOMIC_ACQUIRE) &
++         (ESP_AUDIO_RENDERING | ESP_AUDIO_IO)) != 0;
++}
++
++static bool stop_requested(void) {
++    return (__atomic_load_n(&esp_audio_state, __ATOMIC_ACQUIRE) & ESP_AUDIO_STOP) != 0;
++}
++
++static void request_stop(void) {
++    __atomic_fetch_or(&esp_audio_state, ESP_AUDIO_STOP, __ATOMIC_ACQ_REL);
++}
++
++static void backend_fail(amy_err_t error) {
++    int expected = AMY_OK;
++    __atomic_compare_exchange_n(&esp_audio_error, &expected, error, false,
++                                __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
++    request_stop();
++}
++
++bool amy_esp_platform_owned(void) {
++    return __atomic_load_n(&esp_backend_owned, __ATOMIC_ACQUIRE);
++}
++
++bool amy_esp_platform_is_audio_task(void) {
++    TaskHandle_t self = xTaskGetCurrentTaskHandle();
++    return self && (self == amy_fill_buffer_handle || self == amy_render_handle);
++}
++
++amy_err_t amy_esp_audio_status(void) {
++    if (!amy_esp_platform_owned()) return AMY_ESP_ERR_NOT_READY;
++    int error = __atomic_load_n(&esp_audio_error, __ATOMIC_ACQUIRE);
++    if (error != AMY_OK) return error;
++    uint32_t state = __atomic_load_n(&esp_audio_state, __ATOMIC_ACQUIRE);
++    return (state & (ESP_AUDIO_STOP | ESP_AUDIO_READY)) == ESP_AUDIO_READY
++        ? AMY_OK : AMY_ESP_ERR_NOT_READY;
++}
++
++// Atomic admission of a render dispatch or driver operation. A stop request
++// that wins this race prevents new work; already admitted work must join.
++static bool begin_work(uint32_t flag) {
++    uint32_t state = __atomic_load_n(&esp_audio_state, __ATOMIC_ACQUIRE);
++    do {
++        if (state & (ESP_AUDIO_STOP | flag)) return false;
++    } while (!__atomic_compare_exchange_n(&esp_audio_state, &state, state | flag,
++                                          false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
++    return true;
++}
++
++static void end_work(uint32_t flag) {
++    __atomic_fetch_and(&esp_audio_state, ~flag, __ATOMIC_RELEASE);
++}
++
++static void mark_ready(void) {
++    __atomic_fetch_or(&esp_audio_state, ESP_AUDIO_READY, __ATOMIC_RELEASE);
++}
++
++// Park permanently after the final engine/driver access. The owner keeps
++// the task handle valid until it observes both this acknowledgement and
++// eSuspended. This also closes the notification-vs-task-deletion race.
++static void acknowledge_and_park(bool *parked) {
++    __atomic_store_n(parked, true, __ATOMIC_RELEASE);
++    for (;;) vTaskSuspend(NULL);
++}
++
++void esp_render_task(void *pvParameters) {
++    (void)pvParameters;
++    for (;;) {
++        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
++        // Only the owner requests worker exit, after the dispatcher parked.
++        if (__atomic_load_n(&render_exit, __ATOMIC_ACQUIRE)) break;
+         amy_render(0, AMY_OSCS/2, 1);
+-        // Tell the caller we're done.
+-        xSemaphoreGive(esp_render_done_sem);  // to esp_render_on_cores
+-    }
+-}
+-
+-void esp_render_on_cores() {
+-    // Call amy_render on all the oscs, using multicore if available.
++        if (xSemaphoreGive(esp_render_done_sem) != pdTRUE)
++            backend_fail(AMY_ESP_ERR_RENDER);
++    }
++    acknowledge_and_park(&render_parked);
++}
++
++static bool esp_render_on_cores(void) {
++    if (!begin_work(ESP_AUDIO_RENDERING)) return false;
++    bool completed = true;
+     if (amy_global.config.platform.multicore) {
+-        // Tell the other core to start rendering.
+-        xTaskNotifyGive(amy_render_handle);  // to esp_render_task
+-        // Render me
++        xTaskNotifyGive(amy_render_handle);
+         amy_render(AMY_OSCS/2, AMY_OSCS, 0);
+-        // Wait for the other core to finish
+-        xSemaphoreTake(esp_render_done_sem, portMAX_DELAY);  // from esp_render_task
++        if (xSemaphoreTake(esp_render_done_sem, pdMS_TO_TICKS(ESP_AUDIO_RENDER_MS)) != pdTRUE) {
++            backend_fail(AMY_ESP_ERR_TIMEOUT);
++            completed = false;
++            // Keep the render lock and the in-flight ownership until the
++            // worker really finishes. The owner has a separate stop deadline
++            // and retains all resources if that acknowledgement never arrives.
++            while (xSemaphoreTake(esp_render_done_sem, pdMS_TO_TICKS(ESP_AUDIO_RENDER_MS)) != pdTRUE) {}
++        }
+     } else {
+-        // We render everything on this core.
+         amy_render(0, AMY_OSCS, 0);
+     }
++    end_work(ESP_AUDIO_RENDERING);
++    return completed;
+ }
+ 
+ #ifdef I2S_32BIT
+@@ -329,19 +475,25 @@
+ int16_t *volatile last_audio_buffer = NULL;
+ // (see also amy_get_output_buffer, I should choose only one of these)
+ 
+-void esp_read_i2s_input() {
+-    // Read a block of i2s input.  Separated to isolate noise from different i2s formats.
++static amy_err_t esp_read_i2s_input(void) {
+     size_t read = 0;
++    if (!begin_work(ESP_AUDIO_IO)) return AMY_ESP_ERR_NOT_READY;
+ #ifdef I2S_32BIT
+-    i2s_channel_read(rx_handle, block32, AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int32_t), &read, portMAX_DELAY);
+-    for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i)
+-        amy_in_block[i] = (block32[i] >> 16);
++    esp_err_t result = i2s_channel_read(rx_handle, block32, sizeof(block32), &read, ESP_AUDIO_IO_MS);
+ #else
+-    i2s_channel_read(rx_handle, amy_in_block, AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(output_sample_type), &read, portMAX_DELAY);
+-#endif
+-    if(read != AMY_BLOCK_SIZE * AMY_NCHANS * I2S_BYTES_PER_SAMPLE) {
+-        fprintf(stderr,"i2s input underrun: %d vs %d\n", read, AMY_BLOCK_SIZE * AMY_NCHANS * I2S_BYTES_PER_SAMPLE);
+-    }
++    esp_err_t result = i2s_channel_read(rx_handle, amy_in_block,
++        AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(output_sample_type), &read, ESP_AUDIO_IO_MS);
++#endif
++    if (result == ESP_OK && read != AMY_BLOCK_SIZE * AMY_NCHANS * I2S_BYTES_PER_SAMPLE)
++        result = AMY_ESP_ERR_IO;
++#ifdef I2S_32BIT
++    if (result == ESP_OK) {
++        for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i)
++            amy_in_block[i] = block32[i] >> 16;
++    }
++#endif
++    end_work(ESP_AUDIO_IO);
++    return result;
+ }
+ 
+ // Make AMY's FABT run forever , as a FreeRTOS task
+@@ -355,15 +507,20 @@
+ #endif // ARDUINO_SPEEDTEST
+ 
+ void esp_fill_audio_buffer_task(void *pvParameters) {
+-    while(1) {
++    (void)pvParameters;
++    while (!stop_requested()) {
+         int64_t t;
+         uint32_t blocked_us = 0;
+         AMY_PROFILE_START(AMY_ESP_FILL_BUFFER)
+         if(AMY_HAS_I2S && AMY_HAS_AUDIO_IN) {
+             t = amy_get_us();
+-            esp_read_i2s_input();
++            amy_err_t result = esp_read_i2s_input();
++            if (result != AMY_OK) {
++                if (!stop_requested()) backend_fail(result);
++                break;
++            }
+             blocked_us += (uint32_t)(amy_get_us() - t);
+-	}
++        }
+         t = amy_get_us();
+ #ifdef ARDUINO_SPEEDTEST
+         int64_t _rl_start_t = esp_timer_get_time();
+@@ -373,11 +530,18 @@
+         // DMA). esp_render_task renders its half on the other core inside
+         // this hold without taking the lock itself.
+         amy_grab_render_lock();
+-        // Get ready to render
++        if (stop_requested()) {
++            amy_release_render_lock();
++            break;
++        }
++        // Get ready to render.
+         amy_execute_deltas();
+ 
+         // Render on whichever cores we have available.
+-        esp_render_on_cores();
++        if (!esp_render_on_cores()) {
++            amy_release_render_lock();
++            break;
++        }
+ 
+         // Write to i2s
+         output_sample_type *block = amy_fill_buffer();
+@@ -385,11 +549,7 @@
+         uint32_t busy_us = (uint32_t)(amy_get_us() - t);
+ 	AMY_PROFILE_STOP(AMY_ESP_FILL_BUFFER)
+ 
+-        last_audio_buffer = block;
+-
+-        // Notify amy_update() that a block is ready (so it can return from amy_render_audio).
+-        if (amy_update_handle)
+-            xTaskNotifyGive(amy_update_handle);  // to amy_render_audio
++        if (stop_requested()) break;
+ 
+ #ifdef ARDUINO_SPEEDTEST
+         {
+@@ -406,10 +566,16 @@
+ 
+         t = amy_get_us();
+         if (AMY_HAS_I2S) {
+-            amy_i2s_write((uint8_t *)block, AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t));
+-        } else {
+-            // Wait for update sync.
+-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // from amy_render_audio:!AMY_HAS_I2S
++            if (!amy_i2s_write((uint8_t *)block, AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t)))
++                break;
++        }
++        mark_ready();
++        last_audio_buffer = block;
++        if (stop_requested()) break;
++        if (amy_update_handle) xTaskNotifyGive(amy_update_handle);
++        if (!AMY_HAS_I2S) {
++            // The stop owner also wakes this wait. No routine polling.
++            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+         }
+         blocked_us += (uint32_t)(amy_get_us() - t);
+ 
+@@ -430,61 +596,163 @@
+         // not block either, and the delay re-arms forever (#1118).
+         if (busy_us >= AMY_BLOCK_US && blocked_us < 150) vTaskDelay(1);
+     }
+-}
+-
+-// init AMY from the esp. wraps some amy funcs in a task to do multicore rendering on the ESP32 
+-void amy_platform_init() {
+-    // If we're running amy_update, this should be the task we need to return to.
+-    // However, if we're not using amy_update (e.g., Tulip/AMYboard native), we don't
+-    // want to do this - the un-handled xTaskNotifyGives cause Tulip to crash when it
+-    // turns on WiFi.
+-    // ARDUINO builds always render via amy_update().  Non-Arduino builds do too
+-    // whenever the audio output is not the built-in I2S (nothing else consumes the
+-    // rendered blocks), so there the gate is the audio config, not the platform.
+-    // Registering at init requires amy_start() to be called from the task that
+-    // will call amy_update() - already the (implicit) Arduino contract.
++    acknowledge_and_park(&fill_parked);
++}
++
++// The control owner polls only in startup/shutdown, when the audio tasks
++// are either starting or being stopped. The normal rendezvous remains
++// notification/semaphore driven and I2S DMA paced.
++static bool deadline_expired(TickType_t start, uint32_t timeout_ms) {
++    return (TickType_t)(xTaskGetTickCount() - start) >= pdMS_TO_TICKS(timeout_ms);
++}
++
++static bool wait_parked(TaskHandle_t task, bool *parked, TickType_t start) {
++    for (;;) {
++        if (__atomic_load_n(parked, __ATOMIC_ACQUIRE) && eTaskGetState(task) == eSuspended)
++            return true;
++        if (deadline_expired(start, ESP_AUDIO_STOP_MS)) return false;
++        vTaskDelay(1);
++    }
++}
++
++amy_err_t amy_esp_platform_start(void) {
++    if (amy_esp_platform_owned()) return AMY_CORE_ERR_BUSY;
++    __atomic_store_n(&esp_audio_state, 0, __ATOMIC_RELEASE);
++    __atomic_store_n(&esp_audio_error, AMY_OK, __ATOMIC_RELEASE);
++    __atomic_store_n(&fill_parked, false, __ATOMIC_RELEASE);
++    __atomic_store_n(&render_parked, false, __ATOMIC_RELEASE);
++    __atomic_store_n(&render_exit, false, __ATOMIC_RELEASE);
++    __atomic_store_n(&esp_backend_owned, true, __ATOMIC_RELEASE);
++    last_audio_buffer = NULL;
++    amy_update_handle = NULL;
++    amy_err_t result = AMY_OK;
++
++    // Preserve the existing caller-paced non-I2S and Arduino modes.
+ #ifdef ARDUINO
+     amy_update_handle = xTaskGetCurrentTaskHandle();
+ #else
+     if (!AMY_HAS_I2S) amy_update_handle = xTaskGetCurrentTaskHandle();
+ #endif
+     if (AMY_HAS_I2S) {
+-        // Start i2s
+-        esp32_setup_i2s();
++        result = esp32_setup_i2s();
++        if (result != AMY_OK) goto fail;
+     }
+     if (amy_global.config.platform.multicore) {
+-        // On ESP, multicore starts a second thread even if multithread is not requested.
+-        // Create the second core rendering task and its completion semaphore
+         esp_render_done_sem = xSemaphoreCreateBinary();
+-        xTaskCreatePinnedToCore(&esp_render_task, AMY_RENDER_TASK_NAME, AMY_RENDER_TASK_STACK_SIZE, NULL, AMY_RENDER_TASK_PRIORITY, &amy_render_handle, AMY_RENDER_TASK_COREID);
++        if (!esp_render_done_sem) {
++            result = AMY_ESP_ERR_SEMAPHORE;
++            goto fail;
++        }
++        if (xTaskCreatePinnedToCore(esp_render_task, AMY_RENDER_TASK_NAME,
++                AMY_RENDER_TASK_STACK_SIZE, NULL, AMY_RENDER_TASK_PRIORITY,
++                &amy_render_handle, AMY_RENDER_TASK_COREID) != pdPASS) {
++            amy_render_handle = NULL;
++            result = AMY_ESP_ERR_TASK;
++            goto fail;
++        }
+     }
+     if (amy_global.config.platform.multithread) {
+-        // Create the fill audio buffer thread, combines, does volume & filters
+-        xTaskCreatePinnedToCore(&esp_fill_audio_buffer_task, AMY_FILL_BUFFER_TASK_NAME, AMY_FILL_BUFFER_TASK_STACK_SIZE, NULL, AMY_FILL_BUFFER_TASK_PRIORITY, &amy_fill_buffer_handle, AMY_FILL_BUFFER_TASK_COREID);
+-        // Let amy_update know we have I2S covered.
+-        if (AMY_HAS_I2S) {
+-            amy_global.i2s_is_in_background = 1;
+-        }
+-    }
+-}
+-
+-void amy_platform_deinit() {
+-    if (AMY_HAS_I2S) {
+-        esp32_teardown_i2s();
+-    }
+-    if (amy_global.config.platform.multicore) {
++        if (xTaskCreatePinnedToCore(esp_fill_audio_buffer_task, AMY_FILL_BUFFER_TASK_NAME,
++                AMY_FILL_BUFFER_TASK_STACK_SIZE, NULL, AMY_FILL_BUFFER_TASK_PRIORITY,
++                &amy_fill_buffer_handle, AMY_FILL_BUFFER_TASK_COREID) != pdPASS) {
++            amy_fill_buffer_handle = NULL;
++            result = AMY_ESP_ERR_TASK;
++            goto fail;
++        }
++        TickType_t start = xTaskGetTickCount();
++        for (;;) {
++            result = amy_esp_audio_status();
++            if (result == AMY_OK) break;
++            if (result != AMY_ESP_ERR_NOT_READY) goto fail;
++            if (deadline_expired(start, ESP_AUDIO_START_MS)) {
++                result = AMY_ESP_ERR_TIMEOUT;
++                goto fail;
++            }
++            vTaskDelay(1);
++        }
++        if (AMY_HAS_I2S) amy_global.i2s_is_in_background = 1;
++    }
++    // Synchronous legacy modes acquire resources here and report readiness
++    // after their first actual render/write, via amy_esp_audio_status().
++    return AMY_OK;
++
++fail:
++    backend_fail(result);
++    amy_err_t cleanup = amy_esp_platform_stop();
++    return cleanup == AMY_OK ? result : cleanup;
++}
++
++amy_err_t amy_esp_platform_stop(void) {
++    if (!amy_esp_platform_owned()) return AMY_OK;
++    if (amy_esp_platform_is_audio_task()) return AMY_CORE_ERR_BUSY;
++    TickType_t start = xTaskGetTickCount();
++    request_stop();
++
++    // First join the sole dispatcher. Until it is parked it may still
++    // notify the worker, wait on the semaphore, mix or submit I2S data.
++    if (amy_fill_buffer_handle) {
++        if (!AMY_HAS_I2S) xTaskNotifyGive(amy_fill_buffer_handle);
++        if (!wait_parked(amy_fill_buffer_handle, &fill_parked, start)) goto timeout;
++    }
++    // The serialized owner also covers the synchronous legacy render path.
++    // Check any admitted work before retiring the worker or driver.
++    while (__atomic_load_n(&esp_audio_state, __ATOMIC_ACQUIRE) &
++           (ESP_AUDIO_RENDERING | ESP_AUDIO_IO)) {
++        if (deadline_expired(start, ESP_AUDIO_STOP_MS)) goto timeout;
++        vTaskDelay(1);
++    }
++    if (amy_render_handle) {
++        __atomic_store_n(&render_exit, true, __ATOMIC_RELEASE);
++        xTaskNotifyGive(amy_render_handle);
++        if (!wait_parked(amy_render_handle, &render_parked, start)) goto timeout;
++    }
++    // Both existing tasks are now demonstrably suspended. Their handles
++    // were kept alive for all potentially outstanding notifications.
++    if (amy_fill_buffer_handle) {
++        vTaskDelete(amy_fill_buffer_handle);
++        amy_fill_buffer_handle = NULL;
++    }
++    if (amy_render_handle) {
+         vTaskDelete(amy_render_handle);
++        amy_render_handle = NULL;
++    }
++    if (esp_render_done_sem) {
+         vSemaphoreDelete(esp_render_done_sem);
+         esp_render_done_sem = NULL;
+     }
+-    if (amy_global.config.platform.multithread) {
+-        vTaskDelete(amy_fill_buffer_handle);
+-    }
++    // IDF read/write returns release its internal access semaphore. With
++    // both tasks parked and no admitted I/O, disable has no writer to join.
++    amy_err_t result = esp32_teardown_i2s();
++    if (result != AMY_OK) {
++        backend_fail(result);
++        return result;
++    }
++    last_audio_buffer = NULL;
++    amy_update_handle = NULL;
++    amy_global.i2s_is_in_background = 0;
++    __atomic_store_n(&esp_backend_owned, false, __ATOMIC_RELEASE);
++    return AMY_OK;
++
++timeout:
++    backend_fail(AMY_ESP_ERR_TIMEOUT);
++    return AMY_ESP_ERR_TIMEOUT;
++}
++
++// Preserve the original platform entry points for existing callers.
++void amy_platform_init(void) {
++    amy_err_t result = amy_esp_platform_start();
++    if (result != AMY_OK) fprintf(stderr, "AMY ESP backend init failed: %d\n", result);
++}
++
++void amy_platform_deinit(void) {
++    amy_err_t result = amy_esp_platform_stop();
++    if (result != AMY_OK) fprintf(stderr, "AMY ESP backend stop failed: %d\n", result);
+ }
+ 
+ extern void esp_poll_midi(void);
+ 
+ void amy_update_tasks() {
++    if (stop_requested()) return;
+     if (!amy_global.config.platform.multithread) {
+         amy_execute_deltas();
+         // Only poll the UART if MIDI-over-UART is actually configured -- run_midi()
+@@ -501,9 +769,11 @@
+     // Called by api.amy_update() to render the audio.  Not used by builds with
+     // their own audio loop (e.g. Tulip/AMYboard native).
+     int16_t *buf = NULL;
++    if (stop_requested()) return NULL;
+     if (amy_global.config.platform.multithread) {
+-        // Wait for esp_fill_audio_buffer_task to indicate a buffer is ready.
+-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // from esp_fill_audio_buffer_task
++        // The legacy update caller is the serialized owner.
++        if (!ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ESP_AUDIO_RENDER_MS)) || stop_requested())
++            return NULL;
+         buf = last_audio_buffer;
+         // Allow the FABT to generate another block
+         if (!AMY_HAS_I2S) {
+@@ -514,31 +784,44 @@
+         // already flushed, under the render lock.)
+         int64_t t0 = amy_get_us();
+         amy_grab_render_lock();
+-        esp_render_on_cores();
+-        buf = amy_fill_buffer();
++        if (esp_render_on_cores()) buf = amy_fill_buffer();
+         amy_release_render_lock();
++        if (buf) {
++            last_audio_buffer = buf;
++            if (!AMY_HAS_I2S) mark_ready();
++        }
+         amy_overload_check((uint32_t)(amy_get_us() - t0));
+     }
+     return buf;
+ }
+ 
+ size_t amy_i2s_write(const uint8_t *buffer, size_t nbytes) {
++    if (!buffer || nbytes != AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t))
++        return 0;
++    if (!begin_work(ESP_AUDIO_IO)) return 0;
+     size_t written = 0;
+-    int16_t *block = (int16_t *)buffer;
+-    
+-#ifdef I2S_32BIT // including AMYBOARD
+-    // Convert to 32 bits
+-    for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i)
+-        block32[i] = ((int32_t)block[i]) << 16;
+-    i2s_channel_write(tx_handle, block32, AMY_BLOCK_SIZE * AMY_NCHANS * I2S_BYTES_PER_SAMPLE, &written, portMAX_DELAY);
+-#else  // 16 bit I2S
+-    i2s_channel_write(tx_handle, block, AMY_BLOCK_SIZE * AMY_NCHANS * I2S_BYTES_PER_SAMPLE, &written, portMAX_DELAY);
+-#endif
+-
+-    if(written != AMY_BLOCK_SIZE * AMY_NCHANS * I2S_BYTES_PER_SAMPLE) {
+-        fprintf(stderr,"i2s output underrun: %d vs %d\n", written, AMY_BLOCK_SIZE * AMY_NCHANS * I2S_BYTES_PER_SAMPLE);
+-    }
+-    return 1;
++    const int16_t *block = (const int16_t *)buffer;
++    esp_err_t result = ESP_ERR_INVALID_STATE;
++    if (tx_handle && tx_enabled) {
++#ifdef I2S_32BIT
++        for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i)
++            block32[i] = (int32_t)block[i] * 65536;
++        result = i2s_channel_write(tx_handle, block32, sizeof(block32), &written, ESP_AUDIO_IO_MS);
++#else
++        result = i2s_channel_write(tx_handle, block, nbytes, &written, ESP_AUDIO_IO_MS);
++#endif
++    }
++    if (result == ESP_OK && written != AMY_BLOCK_SIZE * AMY_NCHANS * I2S_BYTES_PER_SAMPLE)
++        result = AMY_ESP_ERR_IO;
++    if (result == ESP_OK) {
++        if (!amy_global.config.platform.multithread &&
++            buffer == (const uint8_t *)last_audio_buffer) mark_ready();
++    } else {
++        backend_fail(result);
++    }
++    end_work(ESP_AUDIO_IO);
++    // Preserve the legacy successful return value, with zero for failure.
++    return result == ESP_OK ? 1 : 0;
+ }
+ 
+ #elif (defined ARDUINO_ARCH_RP2040) || (defined ARDUINO_ARCH_RP2350)

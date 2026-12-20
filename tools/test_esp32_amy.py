@@ -1,0 +1,35 @@
+"""Compile the checked ESP AMY backend against concurrent Windows mocks."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "tulip/esp32s3/build/m1-012b3b/host"
+MOCK = ROOT / "tools/test_esp32_amy"
+CORE = OUT / "amy_core"
+GCC = Path(os.environ.get("TULIP_DESKTOP_TOOLCHAIN",
+                          ROOT / ".idf/host/w64devkit/bin")) / "gcc.exe"
+
+
+def run():
+    OUT.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, str(ROOT / "tools/prepare_amy_core.py"), str(CORE)],
+                   check=True)
+    env = dict(os.environ, PATH=str(GCC.parent) + os.pathsep + os.environ["PATH"])
+    executable = OUT / "test_backend.exe"
+    subprocess.run([
+        str(GCC), "-std=gnu99", "-O0", "-g", "-ffunction-sections", "-fdata-sections",
+        "-D", "ESP_PLATFORM", "-D", "TULIP", "-D", "CONFIG_PM_ENABLE=1",
+        "-D", "__USE_MINGW_ANSI_STDIO=1", "-I" + str(MOCK),
+        "-I" + str(ROOT / "tools/test_esp32_ui"), "-I" + str(CORE),
+        str(MOCK / "test_backend.c"), str(CORE / "api.c"), str(CORE / "i2s.c"),
+        "-Wl,--gc-sections", "-lm", "-o", str(executable),
+    ], env=env, check=True)
+    for args in ([], ["pm-retain"]):
+        subprocess.run([str(executable), *args], env=env, check=True, timeout=45)
+
+
+if __name__ == "__main__":
+    run()
