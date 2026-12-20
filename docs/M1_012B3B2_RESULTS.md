@@ -1,0 +1,372 @@
+# M1-012B3B2 — Reversible R11 I2S fault-validation procedure
+
+**Status — prepared for human approval.** No device has been contacted.
+The following procedure is for a later explicitly authorized hardware
+session. Native audio activation remains deferred.
+
+## Inspected artifacts and compatibility
+
+The repository is at `eda227b4a7a2109cbb75919be946bf952e0dd174` on
+`main`, Modula version `0.0.0-dev`, dirty with this test-only milestone,
+the recorded pre-existing MicroPython modifications and local VS Code
+settings. The target is TULIP4_R11 / ESP32-S3. ESP-IDF remains v5.4.1
+(`4c2820d377d1375e787bcef612f0c32c1427d183`).
+
+The [B3B1 results](M1_012B3B1_RESULTS.md) record the compiled standalone
+fault test. Both product partition binaries were parsed with the pinned
+ESP-IDF `gen_esp32part.py`. They are identical and have SHA-256
+`796ceb41bedd953b00f0ceccefcc43e8971573f12e6b3c95e01f10dfc0c7fb7b`.
+The recorded product bootloaders and matching binaries remain in their
+existing build directories.
+
+| Product region | Start (hex) | End, exclusive (hex) | Action during test |
+| --- | ---: | ---: | --- |
+| Bootloader and reserved space | 0x000000 | 0x008000 | Preserve |
+| Partition table sector | 0x008000 | 0x009000 | Preserve |
+| NVS | 0x009000 | 0x00d000 | Preserve |
+| OTA metadata | 0x00d000 | 0x00f000 | Preserve |
+| PHY init | 0x00f000 | 0x010000 | Preserve |
+| OTA 0 | 0x010000 | 0x3a0000 | Candidate app sector range |
+| OTA 1 | 0x3a0000 | 0x730000 | Candidate app sector range |
+| System filesystem | 0x730000 | 0xa30000 | Preserve |
+| User filesystem (vfs) | 0xa30000 | 0x1c60000 | Preserve |
+| Drums | 0x1c60000 | 0x2000000 | Preserve |
+
+Both OTA application slots have size `0x390000` (3,735,552 bytes).
+The standalone test partition table declares 24 KiB NVS at 0x9000, PHY
+init at 0xf000 and a 1 MiB factory application at 0x10000. Its partition
+table would replace the product table and its larger NVS range would
+overlap product OTA metadata. Only an application binary from the test
+project is eligible for the product device. The standalone bootloader,
+partition table and generated full flash argument files must stay local.
+Both standalone builds have the same partition table SHA-256
+`7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820`.
+
+### Compatibility-only rebuild
+
+The existing compiled test application is 211,680 bytes, with SHA-256
+`dca5de95acf500b5642848fbc0fe8c4f1ca75ab00e6a0f2322aeac344acd516a`.
+Its header specifies 2 MiB DIO at 80 MHz and the compiled configuration
+uses STR. The R11 product is configured for 32 MiB OPI/DTR and the
+120 MHz flash and octal PSRAM profile. The pinned SDK's
+`components/esptool_py/Kconfig.projbuild` explicitly warns that automatic
+flash mode detection switches a quad-configured image to STR on octal
+hardware and is incomplete for a known octal device. Runtime MSPI timing
+and PSRAM setup depend on the compiled configuration. Header editing or
+reusing the original generic test binary would not establish compatibility
+with the existing R11 bootloader.
+
+A compatibility-only rebuild was therefore necessary. The original
+compiled test and its source remain intact. The same standalone test
+source and verified I2S backports were compiled in a separate
+`build/m1-012b3b2/r11-test` directory using the test-only
+[R11 profile](../tools/test_idf_i2s_target/sdkconfig.r11-validation).
+The test project's R11 option explicitly selects the PSRAM component.
+No production firmware source or binary was changed.
+
+The final candidate is
+`tulip/esp32s3/build/m1-012b3b2/r11-test/i2s_backport_fault_test.bin`.
+
+| Property | Candidate |
+| --- | --- |
+| Bytes | 223,552 (`0x36940`) |
+| SHA-256 | `286873212d1c735a2991758f2b9009637e493cd20beab95cf4155bda5c8323cb` |
+| Project | `i2s_backport_fault_test` |
+| Version | `tulip-windows-baseline-50-geda2` |
+| Chip | ESP32-S3 (ID 9), chip revisions 0.0–0.99, eFuse block revisions 0.0–1.99 |
+| SDK / secure version | v5.4.1 / 0 |
+| Image header | 32 MiB, DOUT, 80 MHz (matching both product image headers) |
+| Generated runtime configuration | OPI/DTR and 120 MHz flash; octal 120 MHz PSRAM with instruction/rodata fetch; 240 MHz CPU |
+| MMU page size | 64 KiB |
+| Checksum / validation hash | Both valid according to pinned esptool 4.14.0 |
+| I2S profile | 44.1 kHz, 256 frames, six DMA descriptors, 32-bit stereo Philips slots, BCLK 8, LRCLK 2, DOUT 5 |
+
+All compared product flash, PSRAM, cache, CPU frequency, main stack, console
+baud, PM, and RTOS tick definitions match, apart from the product's
+Wi-Fi/LwIP PSRAM allocation setting, which the standalone test has no
+network components to use. Both driver allocation call sites and the PM
+lock call reach their intended fault wrappers in the new ELF. The
+test configures channels, but never enables a channel or starts AMY.
+Its own bootloader and factory partition image stay on the host.
+
+Both OTA offsets are 64 KiB aligned. The compiled flash-mapped segment
+offsets were checked at each candidate address, and the test image fits
+either OTA slot. The actual device's flash and security settings, partition
+table, bootloader and OTA selection still require preflight verification.
+
+For reference, the compatibility-only build command was run from the
+repository root using the workspace activation script. Rebuilding the
+verified candidate for the hardware session is unnecessary.
+
+```powershell
+. .vscode/Enter-TulipIdf.ps1
+$testRoot = (Resolve-Path ../../tools/test_idf_i2s_target).Path.Replace('\','/')
+$defaults = "$testRoot/sdkconfig.defaults;$testRoot/sdkconfig.r11-validation"
+& $tulipPython (Join-Path $env:IDF_PATH 'tools/idf.py') -C $testRoot `
+    -B "$PWD/build/m1-012b3b2/r11-test" -D "SDKCONFIG_DEFAULTS=$defaults" `
+    -D I2S_FAULT_TEST_R11=ON build
+```
+
+## Execution strategy
+
+Use the product's existing bootloader and active, stable OTA slot.
+Replace only the first erase-sector-aligned range of that selected app
+slot and restore it byte-for-byte after the test. This needs no boot
+selection write. The active slot is determined from verified raw OTA
+metadata, never assumed to be OTA 0.
+
+With the candidate above, the write footprint is `0x37000` bytes
+(225,280 bytes). Its end address would be 0x47000 in OTA 0 or 0x3d7000
+in OTA 1. Both ranges lie wholly within their app partitions. The
+[offline preparation tool](../tools/prepare_i2s_fault_validation.py)
+preserves the existing bytes at the end of the last erase sector and
+constructs a matching restore image of the same length. It verifies the
+full candidate image SHA-256, image checksum and validation hash,
+ESP32-S3 image header and mapped-segment alignment.
+
+The product bootloader enables application rollback. Its v5.4.1
+`bootloader_utility.c` updates OTA metadata on NEW/PENDING_VERIFY and
+when the metadata is uninitialized and it selects an OTA image. To keep
+boot metadata stable, the procedure rejects either NEW/PENDING_VERIFY
+record, malformed CRC/sequence, unrecognized state, and the absence of a
+stable valid OTA record. The selection uses the highest CRC-valid
+bootable sequence, modulo two, matching the pinned bootloader. The
+selected image must also be intact. Bootloader fallback remains a reason
+to stop immediately, since another production application could write
+storage if it starts.
+
+## Hardware procedure — approval required
+
+The command blocks below are **for later execution only**. The first
+approval covers reset into ROM download mode, device identification and
+read-only backups. Present the resulting device identity, backup hashes
+and calculated application range for approval before the single test
+write and its restoration. The physical board, COM port and current
+firmware state were not observed in this milestone.
+
+### 1. Read-only preflight and backups
+
+Confirm the specific R11 device, stable power and access to ROM download
+mode before any reset. Save any outstanding work on the device. Use the
+actual validated COM port in the following commands, from the repository
+root. Keep the entire backup folder local and private because it contains
+device storage.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$Root = (Resolve-Path .).Path
+$Py = Join-Path $Root '.idf/tools/python_env/idf5.4_py3.11_env/Scripts/python.exe'
+$Port = 'COM_REPLACE_AFTER_IDENTIFICATION'
+if ($Port -notmatch '^COM[1-9][0-9]*$') { throw 'Select the approved device port' }
+$Backup = Join-Path $Root ("tulip/esp32s3/build/m1-012b3b2/device-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Path $Backup | Out-Null
+$Link = @('--chip','esp32s3','--port',$Port,'--baud','460800','--before','default_reset','--after','no_reset')
+$Image = Join-Path $Root 'tulip/esp32s3/build/m1-012b3b2/r11-test/i2s_backport_fault_test.bin'
+$Expected = '286873212d1c735a2991758f2b9009637e493cd20beab95cf4155bda5c8323cb'
+$Planner = Join-Path $Root 'tools/prepare_i2s_fault_validation.py'
+function Invoke-ESPT([string[]]$Command) {
+    & $Py -m esptool @Link @Command
+    if ($LASTEXITCODE -ne 0) { throw 'esptool failed; stop for review' }
+}
+Invoke-ESPT @('--no-stub','get_security_info') | Tee-Object "$Backup/security.txt"
+Invoke-ESPT @('read_mac') | Tee-Object "$Backup/mac.txt"
+Invoke-ESPT @('flash_id') | Tee-Object "$Backup/flash-id.txt"
+& $Py -m espefuse --chip esp32s3 --port $Port --before default_reset summary `
+    --format json --file "$Backup/efuse.json" `
+    SECURE_BOOT_EN SPI_BOOT_CRYPT_CNT SECURE_VERSION ENABLE_SECURITY_DOWNLOAD DIS_DOWNLOAD_MODE FLASH_TYPE `
+    WAFER_VERSION_MAJOR WAFER_VERSION_MINOR_LO WAFER_VERSION_MINOR_HI BLK_VERSION_MAJOR BLK_VERSION_MINOR
+if ($LASTEXITCODE -ne 0) { throw 'eFuse read failed; stop' }
+```
+
+Inspect the output before continuing. Require the approved device MAC,
+ESP32-S3 with compatible chip/eFuse block revisions, 32 MiB physical
+flash, octal flash type (`FLASH_TYPE=1`), secure boot disabled, flash
+encryption disabled with `SPI_BOOT_CRYPT_CNT=0`, secure version zero,
+secure download disabled and ordinary ROM download permitted. If any
+result differs or is unclear, stop. The wafer minor revision is the
+combined low three bits and high bit, and the block major/minor fields
+give the eFuse block revision. These commands read security state
+only. No eFuse programming is part of this procedure.
+
+The following commands reset into the ROM loader and stream flash to the
+host. They must produce two independent, complete 32 MiB dumps. Use a
+stable connection and adequate local disk space for the dumps, later
+readbacks and test logs.
+
+```powershell
+Invoke-ESPT @('read_flash','--flash_size','32MB','0x0','0x2000000',"$Backup/flash-before-a.bin")
+Invoke-ESPT @('read_flash','--flash_size','32MB','0x0','0x2000000',"$Backup/flash-before-b.bin")
+Get-FileHash "$Backup/flash-before-a.bin","$Backup/flash-before-b.bin","$Image"
+& $Py $Planner prepare $Backup $Image $Expected
+if ($LASTEXITCODE -ne 0) { throw 'Backup/slot verification failed; stop' }
+$Plan = Get-Content "$Backup/plan.json" -Raw | ConvertFrom-Json
+$Plan
+& $Py -m esptool --chip esp32s3 image_info --version 2 "$Backup/slot-before.bin"
+if ($LASTEXITCODE -ne 0) { throw 'Selected product image inspection failed; stop' }
+```
+
+The offline tool accepts only matching full backups, the exact reviewed
+product partition table, one of the known product bootloader binaries at
+0x0, stable OTA metadata and valid compatible application images. It
+checks the selected app's stored checksum and validation hash before
+creating `slot-before.bin`, `restore.bin`, `test-write.bin`,
+`otadata-before.bin`, `partition-before.bin` and `plan.json`. If the
+device is running a different bootloader, do not substitute a newer
+bootloader or assume compatibility. Identify and review the actual
+installed bootloader separately. Inspect `image_info` for the selected
+product image, compatible revisions, a valid checksum and validation hash,
+and the expected product identity from the device's recorded firmware or
+known artifact. The local product images have empty project/version
+fields, so those strings alone cannot identify the installed application.
+The selector and available boot evidence must agree; a known fallback
+boot requires review.
+
+Keep both original backups and the plan. The test-write payload is the
+exact compiled test binary followed by the original residual bytes of its
+last erase sector. The restore payload is the identical sector range
+read from the original backup.
+
+**Stop here for write approval.** Provide the MAC, security state, flash
+size/type, bootloader match, partition-table identity, both complete backup
+hashes, selected slot, exact range, app identity and `plan.json`. A missing
+or failed preflight result is a stop condition.
+
+### 2. Approved app-sector write and pre-boot check
+
+After the human approves the computed range and restoration, keep the
+same device and backup directory. Recheck its MAC and the hashes from
+the saved plan immediately before writing. Only the generated
+sector-aligned app payload may be written, with flash settings kept
+and automatic reset disabled.
+
+```powershell
+Invoke-ESPT @('read_mac') | Tee-Object "$Backup/mac-before-write.txt"
+# Confirm MAC equals the approved identity before continuing.
+& $Py $Planner outside $Backup "$Backup/flash-before-a.bin"
+if ($LASTEXITCODE -ne 0) { throw 'Saved flash plan verification failed' }
+$Plan = Get-Content "$Backup/plan.json" -Raw | ConvertFrom-Json
+if ($Plan.test_sha256 -ne $Expected) { throw 'Candidate image identity changed' }
+if ((Get-FileHash "$Backup/test-write.bin").Hash -ne $Plan.write_sha256) { throw 'Test payload changed' }
+if ((Get-FileHash "$Backup/restore.bin").Hash -ne $Plan.restore_sha256) { throw 'Restore payload changed' }
+Invoke-ESPT @('write_flash','--flash_mode','keep','--flash_freq','keep','--flash_size','keep',$Plan.offset_hex,"$Backup/test-write.bin")
+Invoke-ESPT @('read_flash','--flash_size','32MB','0x0','0x2000000',"$Backup/flash-test-written.bin")
+& $Py $Planner written $Backup "$Backup/flash-test-written.bin"
+if ($LASTEXITCODE -ne 0) { throw 'Pre-boot full-flash verification failed; recover as below' }
+```
+
+The verification requires the exact test payload in the selected range
+and byte identity with the original backup everywhere else. This includes
+the other app slot, bootloader, partition table, NVS, OTA data, PHY,
+system/user filesystems and drums. Do not issue the generated standalone
+flash command, flash-app command, erase command, or a force/encryption
+override. The pinned esptool v4.14.0 only modifies flash header parameters
+for writes at the bootloader offset, and all three flags are explicitly
+kept here.
+
+### 3. One monitored boot
+
+After the pre-boot verification passes, open the pinned IDF serial monitor
+at 115200 with automatic reset disabled. Use the confirmed serial
+interface, ideally UART0 with a bridge that stays connected during reset.
+The R11 test uses UART0 and secondary USB Serial/JTAG like the product.
+If the selected interface cannot reliably capture boot output, stop and
+resolve the serial connection before attempting a boot.
+
+```powershell
+$Elf = Join-Path (Split-Path $Image) 'i2s_backport_fault_test.elf'
+Push-Location $Backup
+try {
+    & $Py -m esp_idf_monitor --target esp32s3 --port $Port --baud 115200 --no-reset --disable-address-decoding $Elf
+} finally { Pop-Location }
+```
+
+In the monitor, enable logging with Ctrl+T followed by Ctrl+L, then
+manually press the device's reset/EN button once without holding BOOT.
+Do not send application commands. Exit with Ctrl+] after capturing the
+result. Preserve the monitor log in the backup directory.
+
+Pass requires the test project banner (`i2s_backport_fault_test`) and
+both exact messages in the same boot, within 30 seconds of reset:
+
+```text
+Target DMA descriptor and buffer array fault cases passed
+Target PM lock fault, mutex release and new-channel retry passed
+```
+
+The intentional fault points can produce these expected driver errors:
+
+```text
+create I2S DMA descriptor array failed
+create I2S DMA buffer array failed
+I2S pm lock create failed
+```
+
+The success messages require OOM propagation, cleared DMA pointer tables
+and size, successful repeated cleanup and channel initialization,
+bounded mutex acquisition after PM failure, and successful channel
+deletion/reacquisition. Any assert, panic, watchdog, unexpected reset,
+wrong application banner, missing final message, unexpected driver
+failure or unreliable serial capture is a failure or inconclusive
+result. Stop the monitor and immediately return to ROM download mode.
+Do not repeatedly reset or change OTA selection. A fallback to a product
+app could allow normal filesystem writes, so a wrong app banner also
+requires the full-flash check below.
+
+### 4. Restore and verify before normal boot
+
+Whether the test passes or fails, return to ROM download mode and confirm
+the same MAC. A full post-test readback must show every byte outside the
+approved application-sector range remains identical to the original.
+Use the stricter `written` check to establish the full test payload
+also remained intact. If a write failed partway and the test was not
+booted, use the same `outside` check on the readback before rollback.
+
+```powershell
+Invoke-ESPT @('read_mac') | Tee-Object "$Backup/mac-before-restore.txt"
+# Confirm MAC equals the approved device.
+Invoke-ESPT @('read_flash','--flash_size','32MB','0x0','0x2000000',"$Backup/flash-after-test.bin")
+& $Py $Planner outside $Backup "$Backup/flash-after-test.bin"
+if ($LASTEXITCODE -ne 0) { throw 'Unexpected change outside app sectors; stop for review' }
+& $Py $Planner written $Backup "$Backup/flash-after-test.bin"
+# Record any written-check failure. If outside passed, the previously
+# approved restore of the original app sectors is still appropriate.
+if ((Get-FileHash "$Backup/restore.bin").Hash -ne $Plan.restore_sha256) { throw 'Restore payload changed' }
+Invoke-ESPT @('write_flash','--flash_mode','keep','--flash_freq','keep','--flash_size','keep',$Plan.offset_hex,"$Backup/restore.bin")
+Invoke-ESPT @('read_flash','--flash_size','32MB','0x0','0x2000000',"$Backup/flash-restored.bin")
+& $Py $Planner restored $Backup "$Backup/flash-restored.bin"
+if ($LASTEXITCODE -ne 0) { throw 'Flash does not exactly match original; stop without booting' }
+```
+
+Only after the complete 32 MiB restored flash matches the pre-test dump
+byte-for-byte may the normal firmware be booted once via manual reset.
+Confirm the normal product application starts. The bitwise comparison
+is deliberately performed before that normal boot, since ordinary
+application operation may update its persistent data.
+
+If communication or power is lost during an app write, retain both
+original dumps and re-identify the same physical device in ROM download
+mode. Read and verify the outside range before restoring. A difference
+outside the approved footprint, including OTA metadata or filesystems,
+requires review without normal boot or an automatic full-flash restore.
+The complete backup is available for a separately reviewed recovery.
+
+## Offline validation and status
+
+- The original test image's SHA-256 is unchanged. The R11-compatible
+  test image compiled and linked successfully, and its image checksum and
+  validation hash passed esptool inspection.
+- Both expected allocator wrapper calls and the PM wrapper call are
+  present in the R11 test disassembly. The prepared I2S component paths
+  were confirmed in its compiler inputs.
+- Synthetic full-flash backups using the local verified product bootloader,
+  partition table and application exercised both OTA slots, sector-tail
+  preservation, the expected written state, exact restoration and the
+  outside-range refusal. The planner also rejected a mismatched hexadecimal
+  range in a saved plan, blank OTA metadata, a
+  pending OTA record, mismatched partition table/bootloader and unequal
+  backups. These tests operated solely on host files.
+
+Evidence is under `tulip/esp32s3/build/m1-012b3b2/`, including the
+compatibility-only build log, candidate image, and
+`offline-plan-tests.log`. The pinned SDK installation remains clean.
+The next step is human approval for the read-only device preflight.
