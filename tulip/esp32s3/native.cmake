@@ -81,13 +81,12 @@ set_source_files_properties(${AMY_R11_SOURCES}
 set_source_files_properties(${LVGL_SOURCES} ${DISPLAY_SOURCES}
     PROPERTIES COMPILE_OPTIONS "-include;${LVGL_DIR}/src/lv_conf_internal.h")
 
-# Retain the prepared services through section GC while app_main only reports
-# a linkage build. Remove these roots once the native host calls the APIs.
+# Retain prepared APIs for the remaining startup stages through section GC.
 foreach(symbol IN ITEMS
     run_amy amy_stop
-    modula_platform_init modula_platform_report_startup modula_platform_ready
+    modula_platform_ready
     modula_platform_confirm_boot
-    modula_storage_mount modula_storage_unmount modula_storage_open
+    modula_storage_open
     modula_storage_read modula_storage_write modula_storage_seek
     modula_storage_sync modula_storage_close modula_storage_mkdir modula_storage_remove
     display_init display_teardown run_esp32s3_display run_gt911

@@ -14,6 +14,8 @@ enum {
 static enum { STARTUP_NEW, STARTUP_INITIALIZED, STARTUP_FAILED, STARTUP_ACCEPTED } phase;
 static unsigned passed_checks;
 static esp_err_t failure;
+static bool nvs_initialized;
+static bool event_loop_owned;
 
 static esp_err_t fail_startup(esp_err_t err) {
     failure = err;
@@ -29,10 +31,12 @@ esp_err_t modula_platform_init(void) {
     if (!esp_psram_is_initialized()) return fail_startup(ESP_ERR_INVALID_STATE);
     esp_err_t err = nvs_flash_init();
     if (err != ESP_OK) return fail_startup(err);
+    nvs_initialized = true;
 
     // ESP-IDF returns INVALID_STATE if the default event loop already exists.
     err = esp_event_loop_create_default();
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return fail_startup(err);
+    event_loop_owned = err == ESP_OK;
     phase = STARTUP_INITIALIZED;
     return ESP_OK;
 }
@@ -52,6 +56,22 @@ esp_err_t modula_platform_report_startup(modula_startup_check check, esp_err_t r
 
 bool modula_platform_ready(void) {
     return (phase == STARTUP_INITIALIZED || phase == STARTUP_ACCEPTED) && passed_checks == REQUIRED_CHECKS;
+}
+
+esp_err_t modula_platform_cleanup_failed_startup(void) {
+    if (phase != STARTUP_FAILED) return ESP_ERR_INVALID_STATE;
+
+    if (event_loop_owned) {
+        esp_err_t err = esp_event_loop_delete_default();
+        if (err != ESP_OK) return err;
+        event_loop_owned = false;
+    }
+    if (nvs_initialized) {
+        esp_err_t err = nvs_flash_deinit();
+        if (err != ESP_OK) return err;
+        nvs_initialized = false;
+    }
+    return ESP_OK;
 }
 
 static esp_err_t confirm_pending_image(void) {

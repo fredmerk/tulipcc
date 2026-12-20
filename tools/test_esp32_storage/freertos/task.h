@@ -4,5 +4,6 @@
 
 typedef void *TaskHandle_t;
 TaskHandle_t xTaskGetCurrentTaskHandle(void);
+void vTaskSuspend(TaskHandle_t task);
 
 #endif

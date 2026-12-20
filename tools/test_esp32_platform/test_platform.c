@@ -8,11 +8,26 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef MODULA_TEST_NATIVE_STARTUP
+#include <setjmp.h>
+#include "native_storage.h"
+#include "freertos/task.h"
+static char trace[32];
+static size_t trace_length;
+static void record(char event) {
+    assert(trace_length + 1 < sizeof(trace));
+    trace[trace_length++] = event;
+}
+#define TRACE(event) record(event)
+#else
+#define TRACE(event) ((void)0)
+#endif
 
 // Each scenario is a separate process, matching the boot-lifetime state.
 // The SDK mocks count calls and inject results; they never access flash.
 static bool psram_ok = true;
 static esp_err_t nvs_result, event_result, state_result, mark_result;
+static esp_err_t nvs_cleanup_result, event_cleanup_result;
 static esp_ota_img_states_t image_state = ESP_OTA_IMG_PENDING_VERIFY;
 static int flash_chip;
 static esp_partition_t running_slot = {&flash_chip, ESP_PARTITION_TYPE_APP,
@@ -30,20 +45,35 @@ static const modula_startup_check checks[] = {
 };
 
 bool esp_psram_is_initialized(void) {
+    TRACE('P');
     ++psram_calls;
     return psram_ok;
 }
 
 esp_err_t nvs_flash_init(void) {
+    TRACE('N');
     assert(psram_calls == 1 && psram_ok);
     ++nvs_calls;
     return nvs_result;
 }
 
 esp_err_t esp_event_loop_create_default(void) {
+    TRACE('E');
     assert(nvs_calls == 1 && nvs_result == ESP_OK);
     ++event_calls;
     return event_result;
+}
+
+esp_err_t esp_event_loop_delete_default(void) {
+    TRACE('e');
+    assert(event_calls == 1 && event_result == ESP_OK);
+    return event_cleanup_result;
+}
+
+esp_err_t nvs_flash_deinit(void) {
+    TRACE('n');
+    assert(nvs_calls == 1 && nvs_result == ESP_OK);
+    return nvs_cleanup_result;
 }
 
 const esp_partition_t *esp_ota_get_running_partition(void) {
@@ -143,9 +173,130 @@ static void test_ota(esp_err_t expected, unsigned expected_state, unsigned expec
     assert(running_calls == 1 && state_calls == expected_state && boot_calls == expected_boot && mark_calls == expected_mark);
 }
 
+#ifdef MODULA_TEST_NATIVE_STARTUP
+static jmp_buf parked;
+static int system_result, user_result, unmount_result;
+static bool mounted[2];
+
+void app_main(void);
+
+int modula_storage_mount(modula_storage_volume volume) {
+    assert(volume == MODULA_STORAGE_SYSTEM || volume == MODULA_STORAGE_USER);
+    assert(event_calls == 1 && (event_result == ESP_OK || event_result == ESP_ERR_INVALID_STATE));
+    assert(!mounted[volume]);
+    if (volume == MODULA_STORAGE_USER) assert(mounted[MODULA_STORAGE_SYSTEM]);
+    TRACE(volume == MODULA_STORAGE_SYSTEM ? 'S' : 'U');
+    int result = volume == MODULA_STORAGE_SYSTEM ? system_result : user_result;
+    mounted[volume] = result == 0;
+    return result;
+}
+
+int modula_storage_unmount(modula_storage_volume volume) {
+    assert(volume == MODULA_STORAGE_SYSTEM || volume == MODULA_STORAGE_USER);
+    assert(mounted[volume]);
+    TRACE(volume == MODULA_STORAGE_SYSTEM ? 's' : 'u');
+    if (unmount_result == 0) mounted[volume] = false;
+    return unmount_result;
+}
+
+void vTaskSuspend(TaskHandle_t task) {
+    assert(task == NULL);
+    TRACE('W');
+    longjmp(parked, 1);
+}
+
+static void test_startup(const char *scenario) {
+    const char *expected_trace = "PNESUW";
+    esp_err_t expected = ESP_OK;
+    if (strcmp(scenario, "success") == 0) {
+        // Default mock results represent two successful mounts.
+    } else if (strcmp(scenario, "event-exists") == 0) {
+        event_result = ESP_ERR_INVALID_STATE;
+    } else if (strcmp(scenario, "psram") == 0) {
+        psram_ok = false;
+        expected = ESP_ERR_INVALID_STATE;
+        expected_trace = "PW";
+    } else if (strcmp(scenario, "nvs-full") == 0) {
+        nvs_result = ESP_ERR_NVS_NO_FREE_PAGES;
+        expected = nvs_result;
+        expected_trace = "PNW";
+    } else if (strcmp(scenario, "nvs-version") == 0) {
+        nvs_result = ESP_ERR_NVS_NEW_VERSION_FOUND;
+        expected = nvs_result;
+        expected_trace = "PNW";
+    } else if (strcmp(scenario, "event-error") == 0) {
+        event_result = ESP_ERR_NO_MEM;
+        expected = event_result;
+        expected_trace = "PNEnW";
+    } else if (strcmp(scenario, "system-missing") == 0) {
+        system_result = MODULA_STORAGE_NO_DEVICE;
+        expected = ESP_FAIL;
+        expected_trace = "PNESenW";
+    } else if (strcmp(scenario, "user-corrupt") == 0) {
+        user_result = -84;
+        expected = ESP_FAIL;
+        expected_trace = "PNESUsenW";
+    } else if (strcmp(scenario, "user-corrupt-existing-event") == 0) {
+        event_result = ESP_ERR_INVALID_STATE;
+        user_result = -84;
+        expected = ESP_FAIL;
+        expected_trace = "PNESUsnW";
+    } else if (strcmp(scenario, "unmount-error") == 0) {
+        user_result = -84;
+        unmount_result = MODULA_STORAGE_BUSY;
+        expected = ESP_FAIL;
+        expected_trace = "PNESUsenW";
+    } else if (strcmp(scenario, "event-cleanup-error") == 0) {
+        user_result = -84;
+        event_cleanup_result = ESP_ERR_INVALID_STATE;
+        expected = ESP_FAIL;
+        expected_trace = "PNESUseW";
+    } else if (strcmp(scenario, "nvs-cleanup-error") == 0) {
+        event_result = ESP_ERR_NO_MEM;
+        nvs_cleanup_result = ESP_ERR_INVALID_STATE;
+        expected = event_result;
+        expected_trace = "PNEnW";
+    } else {
+        assert(!"Unknown startup scenario");
+    }
+
+    if (setjmp(parked) == 0) {
+        app_main();
+        assert(!"The startup owner returned");
+    }
+    assert(strcmp(trace, expected_trace) == 0);
+    assert(!modula_platform_ready());
+    assert_no_ota();
+    if (expected == ESP_OK) {
+        assert(mounted[MODULA_STORAGE_SYSTEM] && mounted[MODULA_STORAGE_USER]);
+        assert(modula_platform_confirm_boot() == ESP_ERR_INVALID_STATE);
+        // The actual app_main has reported both storage checks, and only those.
+        for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); ++i) {
+            if (checks[i] == MODULA_STARTUP_SYSTEM_STORAGE || checks[i] == MODULA_STARTUP_USER_STORAGE) continue;
+            assert(!modula_platform_ready());
+            assert(modula_platform_report_startup(checks[i], ESP_OK) == ESP_OK);
+        }
+        assert(modula_platform_ready());
+    } else {
+        assert(!mounted[MODULA_STORAGE_USER]);
+        assert(mounted[MODULA_STORAGE_SYSTEM] == (unmount_result != 0));
+        expect_failure(expected);
+    }
+    assert_no_ota();
+    printf("Native startup test passed: %s (%s)\n", scenario, trace);
+}
+#endif
+
 int main(int argc, char **argv) {
     assert(argc >= 2);
     const char *scenario = argv[1];
+#ifdef MODULA_TEST_NATIVE_STARTUP
+    if (strcmp(scenario, "startup") == 0) {
+        assert(argc == 3);
+        test_startup(argv[2]);
+        return 0;
+    }
+#endif
     if (strcmp(scenario, "missing") == 0) {
         assert(argc == 3);
         test_missing_check((unsigned)atoi(argv[2]));

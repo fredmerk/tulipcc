@@ -26,6 +26,12 @@ esp_err_t modula_platform_init(void);
 esp_err_t modula_platform_report_startup(modula_startup_check check, esp_err_t result);
 bool modula_platform_ready(void);
 
+/* The startup owner calls this after a latched failure, once dependent
+ * services are quiescent. Release only the event loop it created and the NVS
+ * it initialized. Report cleanup errors separately; the original failure
+ * stays latched. The startup owner must exclusively own NVS initialization. */
+esp_err_t modula_platform_cleanup_failed_startup(void);
+
 /* Accept the boot only after all required checks succeed. Pending OTA images
  * are confirmed using the existing ESP-IDF API. Already-valid images and
  * factory/test applications succeed without a confirmation write. Failures
