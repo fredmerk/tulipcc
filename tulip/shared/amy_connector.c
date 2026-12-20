@@ -8,6 +8,9 @@
 
 #ifdef MODULA_NATIVE_LVGL
 #include "amy.h"
+#ifdef ESP_PLATFORM
+#include "pins.h"
+#endif
 #else
 #include "polyfills.h"
 #include "py/mphal.h"
@@ -313,7 +316,7 @@ void tulip_send_midi_out(uint8_t* buf, uint16_t len) {
 
 #ifndef AMY_IS_EXTERNAL
 
-#if (defined AMYBOARD) || (defined TULIP) || (defined AMYBOARD_VCV)
+#if !defined(MODULA_NATIVE_LVGL) && (defined(AMYBOARD) || defined(TULIP) || defined(AMYBOARD_VCV))
 #include "tulip_helpers.h"
 // map the mp_obj_t to a file handle
 
@@ -484,7 +487,9 @@ void mp_reboot_hook(uint8_t mode) {
 #endif
 }
 
-#if defined(GAMMA9001) && defined(ESP_PLATFORM)
+#endif  // VM hooks
+
+#if defined(GAMMA9001) && defined(ESP_PLATFORM) && (defined(AMYBOARD) || defined(TULIP) || defined(AMYBOARD_VCV))
 // Map the `drums` flash partition (raw drums.bin from the amy repo, flashed by
 // fs_create.py) into the data address space and hand it to AMY, which serves
 // the Gamma9001 bank presets (256+) straight out of it. If the partition is
@@ -507,8 +512,6 @@ static void mount_gamma9001_drums(void) {
     amy_set_gamma9001_pcm((const int16_t *)map);
 }
 #endif
-
-#endif  // hooks: AMYBOARD || TULIP || AMYBOARD_VCV
 
 #ifdef TULIP_NATIVE_MIDI_DEFAULTS
 void tulip_start_juno(uint8_t channel) {
@@ -549,6 +552,7 @@ int run_amy(uint8_t midi_out_pin) {
     amy_config_t amy_config = amy_default_config();
     amy_config.amy_external_midi_input_hook = tulip_midi_input_hook;
     amy_config.amy_external_render_hook = external_cv_render;
+#ifndef MODULA_NATIVE_LVGL
     amy_config.amy_external_fopen_hook = mp_fopen_hook;
     amy_config.amy_external_fseek_hook = mp_fseek_hook;
     amy_config.amy_external_fclose_hook = mp_fclose_hook;
@@ -560,6 +564,7 @@ int run_amy(uint8_t midi_out_pin) {
     amy_config.amy_external_overload_hook = tulip_amy_overload_hook;
     extern void tulip_amy_sequencer_hook(uint32_t tick_count);
     amy_config.amy_external_sequencer_hook = tulip_amy_sequencer_hook;
+#endif
     amy_config.audio = AMY_AUDIO_IS_I2S;
 #if defined(AMYBOARD) || defined(AMYBOARD_WEB)
     extern float cv_input_hook(uint16_t channel);

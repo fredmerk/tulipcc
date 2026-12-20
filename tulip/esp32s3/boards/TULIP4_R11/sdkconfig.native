@@ -1,0 +1,3 @@
+# The legacy VM owns vPortCleanUpTCB to remove its thread GC roots.
+# Keep SDK task cleanup and static allocation, without that application hook.
+CONFIG_FREERTOS_ENABLE_STATIC_TASK_CLEAN_UP=n

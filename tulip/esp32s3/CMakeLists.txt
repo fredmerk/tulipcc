@@ -1,7 +1,10 @@
-# Top-level cmake file for building MicroPython on ESP32.
+# ESP32 firmware build. The native R11 profile bypasses all VM generation.
 
 cmake_minimum_required(VERSION 3.12)
 
+option(MODULA_NATIVE "Build the native TULIP4_R11 firmware" OFF)
+
+if(NOT MODULA_NATIVE)
 execute_process(COMMAND bash -c "../shared/grab_submodules.sh"
                     WORKING_DIRECTORY ".."
                     OUTPUT_VARIABLE GIT_SUBMOD_RESULT)
@@ -20,6 +23,7 @@ execute_process(COMMAND bash -c "python3 ../../../lv_binding_micropython_tulip/g
 
 # We also have to copy over mpconfigport.h
 execute_process(COMMAND bash -c "cp ../mpconfigport.h ../../../micropython/ports/esp32/mpconfigport.h" WORKING_DIRECTORY ".")
+endif()
 
 # Turn this on for debugging submodules
 #file(WRITE "submod" "${GIT_SUBMOD_RESULT}")
@@ -28,6 +32,9 @@ execute_process(COMMAND bash -c "cp ../mpconfigport.h ../../../micropython/ports
 # Set the board if it's not already set.
 if(NOT MICROPY_BOARD)
     set(MICROPY_BOARD TULIP4_R11)
+endif()
+if(MODULA_NATIVE AND NOT MICROPY_BOARD STREQUAL "TULIP4_R11")
+    message(FATAL_ERROR "The native build supports TULIP4_R11 only")
 endif()
 
 # Set the board directory and check that it exists.
@@ -42,18 +49,23 @@ endif()
 set(SDKCONFIG ${CMAKE_BINARY_DIR}/sdkconfig)
 
 # Save the manifest file set from the cmake command line.
-set(MICROPY_USER_FROZEN_MANIFEST ${MICROPY_FROZEN_MANIFEST})
+if(NOT MODULA_NATIVE)
+    set(MICROPY_USER_FROZEN_MANIFEST ${MICROPY_FROZEN_MANIFEST})
+endif()
 
 # Include board config; this is expected to set (among other options):
 # - SDKCONFIG_DEFAULTS
 # - IDF_TARGET
 include(${MICROPY_BOARD_DIR}/mpconfigboard.cmake)
+if(MODULA_NATIVE)
+    list(APPEND SDKCONFIG_DEFAULTS boards/TULIP4_R11/sdkconfig.native)
+endif()
 
 # Set the frozen manifest file. Note if MICROPY_FROZEN_MANIFEST is set from the cmake
 # command line, then it will override the default and any manifest set by the board.
-if (MICROPY_USER_FROZEN_MANIFEST)
+if (NOT MODULA_NATIVE AND MICROPY_USER_FROZEN_MANIFEST)
     set(MICROPY_FROZEN_MANIFEST ${MICROPY_USER_FROZEN_MANIFEST})
-elseif (NOT MICROPY_FROZEN_MANIFEST)
+elseif (NOT MODULA_NATIVE AND NOT MICROPY_FROZEN_MANIFEST)
     set(MICROPY_FROZEN_MANIFEST ${CMAKE_CURRENT_LIST_DIR}/boards/manifest.py)
 endif()
 
@@ -72,6 +84,13 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Set the location of the main component for the project (one per target).
 #set(EXTRA_COMPONENT_DIRS main components)
 
-# Define the project.
-project(micropython)
+# Export the profile to IDF's early component-requirements expansion as well.
+idf_build_set_property(MODULA_NATIVE "${MODULA_NATIVE}")
+if(MODULA_NATIVE)
+    # Keep the existing IDF component selection and Kconfig (including ULP
+    # memory reservation). The native main component has its own source set.
+    project(modula)
+else()
+    project(micropython)
+endif()
 idf_build_set_property(COMPILE_OPTIONS "-fdiagnostics-color=always" APPEND)

@@ -1,13 +1,22 @@
 param(
     [switch]$PrepareOnly,
     [switch]$Flash,
-    [string]$Port = $env:TULIP_FLASH_PORT
+    [string]$Port = $env:TULIP_FLASH_PORT,
+    [switch]$Native
 )
 $ErrorActionPreference = 'Stop'
 if ($Port -and $Port -notmatch '^COM[1-9][0-9]*$') {
     throw 'Port invalide : utiliser COM3, COM4, etc., ou laisser vide pour la detection automatique.'
 }
 . (Join-Path $PSScriptRoot 'Enter-TulipIdf.ps1')
+
+if ($Native) {
+    if ($Flash) { throw 'Native linkage build has no hardware startup yet.' }
+    if ($PrepareOnly) { exit 0 }
+    & $tulipPython (Join-Path $env:IDF_PATH 'tools\idf.py') `
+        -B build/native -DMODULA_NATIVE=ON -DMICROPY_BOARD=TULIP4_R11 build
+    exit $LASTEXITCODE
+}
 
 # The bootstrap skips submodule setup when the marker exists and still patches mpy-cross.
 Push-Location (Join-Path $tulipRoot 'tulip\shared')
@@ -32,7 +41,7 @@ if ($PrepareOnly) {
     Write-Host 'Tulip CC is ready. Press Ctrl+Shift+B to build.'
     exit 0
 }
-$tulipIdfArgs = @('-DMICROPY_BOARD=TULIP4_R11')
+$tulipIdfArgs = @('-DMODULA_NATIVE=OFF', '-DMICROPY_BOARD=TULIP4_R11')
 if ($Port) { $tulipIdfArgs += @('-p', $Port) }
 $tulipIdfArgs += 'build'
 if ($Flash) { $tulipIdfArgs += 'flash' }

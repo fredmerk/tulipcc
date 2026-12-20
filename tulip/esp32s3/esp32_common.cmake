@@ -163,6 +163,7 @@ list(TRANSFORM MICROPY_SOURCE_BOARD PREPEND ${MICROPY_PORT_DIR}/)
 list(APPEND MICROPY_SOURCE_PORT ${CMAKE_BINARY_DIR}/pins.c)
 
 
+include(${CMAKE_CURRENT_LIST_DIR}/amy_sources.cmake)
 list(APPEND MICROPY_SOURCE_EXTMOD 
     ${TULIP_SHARED_DIR}/modtulip.c
     ${TULIP_SHARED_DIR}/polyfills.c
@@ -181,28 +182,7 @@ list(APPEND MICROPY_SOURCE_EXTMOD
     ${TULIP_SHARED_DIR}/u8fontdata.c
     ${TULIP_SHARED_DIR}/u8g2_fonts.c
     ${TULIP_SHARED_DIR}/amy_connector.c
-    ${AMY_DIR}/src/algorithms.c
-    ${AMY_DIR}/src/custom.c
-    ${AMY_DIR}/src/patches.c
-    ${AMY_DIR}/src/custom.c
-    ${AMY_DIR}/src/amy.c
-    ${AMY_DIR}/src/delay.c
-    ${AMY_DIR}/src/envelope.c
-    ${AMY_DIR}/src/filters.c
-    ${AMY_DIR}/src/oscillators.c
-    ${AMY_DIR}/src/amy_midi.c
-    ${AMY_DIR}/src/transfer.c
-    ${AMY_DIR}/src/api.c
-    ${AMY_DIR}/src/sequencer.c
-    ${AMY_DIR}/src/pcm.c
-    ${AMY_DIR}/src/i2s.c
-    ${AMY_DIR}/src/log2_exp2.c
-    ${AMY_DIR}/src/interp_partials.c
-    ${AMY_DIR}/src/parse.c
-    ${AMY_DIR}/src/instrument.c
-    ${AMY_DIR}/src/midi_mappings.c
-    ${AMY_DIR}/src/note_output.c
-    ${AMY_DIR}/src/cv_trigger.c
+    ${AMY_SOURCES}
 )
 
 list(APPEND MICROPY_SOURCE_QSTR
