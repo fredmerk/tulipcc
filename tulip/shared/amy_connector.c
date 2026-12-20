@@ -609,7 +609,15 @@ int run_amy(uint8_t midi_out_pin) {
 #if defined(GAMMA9001) && defined(ESP_PLATFORM)
     mount_gamma9001_drums();
 #endif
+    #ifdef AMY_CHECKED_CORE_INIT
+    amy_err_t core_result = amy_start_with_core_check(amy_config);
+    if (core_result != AMY_OK) {
+        fprintf(stderr, "AMY core initialization failed: %d\n", core_result);
+        return core_result;
+    }
+    #else
     amy_start(amy_config);
+    #endif
     #ifdef TULIP_NATIVE_MIDI_DEFAULTS
     start_midi_instruments();
     #endif
@@ -667,7 +675,15 @@ void run_amy(uint8_t capture_device_id, uint8_t playback_device_id) {
         amy_set_gamma9001_pcm(gamma9001_pcm_data);
     }
 #endif
+    #ifdef AMY_CHECKED_CORE_INIT
+    amy_err_t core_result = amy_start_with_core_check(amy_config);
+    if (core_result != AMY_OK) {
+        fprintf(stderr, "AMY core initialization failed: %d\n", core_result);
+        return;
+    }
+    #else
     amy_start(amy_config);
+    #endif
     #ifdef TULIP_NATIVE_MIDI_DEFAULTS
     start_midi_instruments();
     #endif

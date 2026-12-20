@@ -1,0 +1,216 @@
+/* SPDX-License-Identifier: MIT */
+/* Link with the actual Windows Debug objects, replacing the product main.
+ * GNU linker wrapping injects failures without changing AMY's allocators. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#include "amy.h"
+#include "modula/module.h"
+
+enum { MAX_TRACKED = 4096 };
+static void *allocations[MAX_TRACKED];
+static size_t live_allocations, allocation_attempts, mutex_attempts, live_mutexes;
+static size_t fail_allocation, fail_mutex;
+static bool tracking;
+static bool capture_amy_malloc_site;
+static void *amy_malloc_site;
+static LPCRITICAL_SECTION mutexes[2];
+extern uint16_t *voice_to_base_osc;
+
+void *__real_malloc(size_t size);
+void __real_free(void *ptr);
+
+void *__wrap_malloc(size_t size) {
+    void *caller = __builtin_return_address(0);
+    if (capture_amy_malloc_site) amy_malloc_site = caller;
+    bool amy_allocation = tracking && caller == amy_malloc_site;
+    if (amy_allocation && ++allocation_attempts == fail_allocation) return NULL;
+    void *ptr = __real_malloc(size);
+    if (amy_allocation && ptr) {
+        assert(live_allocations < MAX_TRACKED);
+        allocations[live_allocations++] = ptr;
+    }
+    return ptr;
+}
+
+void __wrap_free(void *ptr) {
+    if (tracking && ptr) {
+        size_t slot = 0;
+        while (slot < live_allocations && allocations[slot] != ptr) ++slot;
+        if (slot < live_allocations) {
+            allocations[slot] = allocations[--live_allocations];
+        }
+    }
+    __real_free(ptr);
+}
+
+/* MinGW directly references the imported Win32 function pointers. */
+extern BOOL (WINAPI *__real___imp_InitializeCriticalSectionAndSpinCount)(LPCRITICAL_SECTION, DWORD);
+extern void (WINAPI *__real___imp_DeleteCriticalSection)(LPCRITICAL_SECTION);
+
+static BOOL WINAPI injected_mutex_init(LPCRITICAL_SECTION mutex, DWORD spin) {
+    if (tracking && ++mutex_attempts == fail_mutex) return FALSE;
+    BOOL result = __real___imp_InitializeCriticalSectionAndSpinCount(mutex, spin);
+    if (tracking && result) {
+        assert(live_mutexes < 2);
+        mutexes[live_mutexes++] = mutex;
+    }
+    return result;
+}
+
+static void WINAPI tracked_mutex_delete(LPCRITICAL_SECTION mutex) {
+    if (tracking) {
+        for (size_t i = 0; i < live_mutexes; ++i) {
+            if (mutexes[i] == mutex) {
+                mutexes[i] = mutexes[--live_mutexes];
+                break;
+            }
+        }
+    }
+    __real___imp_DeleteCriticalSection(mutex);
+}
+
+BOOL (WINAPI *__wrap___imp_InitializeCriticalSectionAndSpinCount)(LPCRITICAL_SECTION, DWORD) = injected_mutex_init;
+void (WINAPI *__wrap___imp_DeleteCriticalSection)(LPCRITICAL_SECTION) = tracked_mutex_delete;
+
+/* These entry points must never be reached by the offline core or by
+ * a failed legacy core initialization. */
+void __wrap_amy_platform_init(void) { assert(0); }
+void __wrap_run_midi(void) { assert(0); }
+void __wrap_miniaudio_start(void) { assert(0); }
+void __wrap_transfer_init(void) { assert(0); }
+
+static amy_config_t offline_config(void) {
+    amy_config_t config = amy_default_config();
+    config.audio = AMY_AUDIO_IS_NONE;
+    config.midi = AMY_MIDI_IS_NONE;
+    config.platform.multicore = 0;
+    config.platform.multithread = 0;
+    config.features.default_synths = 0;
+    config.features.startup_bleep = 0;
+    return config;
+}
+
+static void begin(size_t fail_alloc, size_t fail_lock) {
+    assert(!tracking && !live_allocations && !live_mutexes);
+    allocation_attempts = mutex_attempts = 0;
+    fail_allocation = fail_alloc;
+    fail_mutex = fail_lock;
+    tracking = true;
+}
+
+static void assert_released(void) {
+    assert(!live_allocations && !live_mutexes);
+    assert(!amy_global.bus && !amy_global.volume);
+    assert(!synth && !msynth && !amy_in_block && !amy_external_in_block && !amy_out_block);
+    assert(!osc_to_voice && !voice_to_base_osc && !amy_global.delta_queue);
+    assert(amy_core_deinit() == AMY_OK);
+    tracking = false;
+}
+
+static size_t successful_cycle(amy_config_t config) {
+    begin(0, 0);
+    assert(amy_core_init(config) == AMY_OK);
+    assert(live_mutexes == 2 && mutex_attempts == 2);
+    assert(amy_core_init(config) == AMY_CORE_ERR_BUSY);
+    assert(!amy_global.running);
+    assert(!amy_global.config.amy_external_fopen_hook);
+    assert(!amy_global.config.amy_external_fread_hook);
+    assert(!amy_global.config.amy_external_fwrite_hook);
+    assert(!amy_global.config.amy_external_fclose_hook);
+    assert(!amy_global.config.amy_external_fseek_hook);
+    size_t count = allocation_attempts;
+    assert(amy_simple_fill_buffer() != NULL);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    return count;
+}
+
+static void test_failures(amy_config_t config) {
+    size_t allocations_per_start = successful_cycle(config);
+    for (size_t failure = 1; failure <= allocations_per_start; ++failure) {
+        begin(failure, 0);
+        assert(amy_start_with_core_check(config) == AMY_CORE_ERR_ALLOC);
+        assert(allocation_attempts >= failure);
+        amy_stop();
+        assert_released();
+        assert(successful_cycle(config) == allocations_per_start);
+    }
+    for (size_t failure = 1; failure <= 2; ++failure) {
+        begin(0, failure);
+        assert(amy_start_with_core_check(config) == AMY_CORE_ERR_LOCK);
+        assert(mutex_attempts == failure);
+        amy_stop();
+        assert_released();
+        successful_cycle(config);
+    }
+    printf("Checked core: %zu allocation failures and both mutex failures, cleanup and retry passed\n",
+           allocations_per_start);
+}
+
+static void test_juno(bool partial) {
+    amy_config_t config = offline_config();
+    if (partial) config.max_oscs = 30;
+    begin(0, 0);
+    assert(amy_core_init(config) == AMY_OK);
+    assert(modula_module_count() == 1);
+    assert(!strcmp(modula_module_at(0)->identifier, "juno"));
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    modula_module_result activated = modula_module_activate();
+    if (partial) {
+        assert(activated == MODULA_MODULE_ACTIVATE_FAILED);
+    } else {
+        assert(activated == MODULA_MODULE_OK);
+        uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+        assert(instrument_get_num_voices(1, voices) == 6);
+        unsigned total = 0;
+        for (unsigned v = 0; v < 6; ++v) {
+            for (unsigned prior = 0; prior < v; ++prior) assert(voices[v] != voices[prior]);
+            unsigned mapped = 0;
+            for (unsigned osc = 0; osc < AMY_OSCS; ++osc) {
+                if (osc_to_voice[osc] == voices[v]) ++mapped;
+            }
+            assert(mapped == 6);
+            total += mapped;
+        }
+        assert(total == 36);
+        printf("Six Juno voices, %u oscillator assignments\n", total);
+        assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    }
+    assert(!instrument_number_exists(1, NULL));
+    for (unsigned osc = 0; osc < AMY_OSCS; ++osc) {
+        assert(!AMY_IS_SET(osc_to_voice[osc]));
+    }
+    for (unsigned voice = 0; voice < config.max_voices; ++voice) {
+        assert(!AMY_IS_SET(voice_to_base_osc[voice]));
+    }
+    // Process queued oscillator frees on the single test owner.
+    assert(amy_simple_fill_buffer() != NULL);
+    for (unsigned osc = 0; osc < AMY_OSCS; ++osc) assert(!synth[osc]);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    printf("Juno offline %s: all instrument and oscillator assignments released\n",
+           partial ? "30-oscillator rollback" : "six-voice activation");
+}
+
+int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    // Distinguish the production malloc_caps call site from MinGW TLS/CRT
+    // bookkeeping allocations. All core heap acquisitions use this allocator.
+    capture_amy_malloc_site = true;
+    void *probe = malloc_caps(1, 0);
+    capture_amy_malloc_site = false;
+    assert(probe && amy_malloc_site);
+    free(probe);
+    amy_config_t config = offline_config();
+    test_failures(config);
+    config.max_buses = 2;
+    config.platform.multicore = 1;
+    test_failures(config);
+    test_juno(false);
+    test_juno(true);
+    return 0;
+}

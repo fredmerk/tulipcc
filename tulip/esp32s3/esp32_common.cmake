@@ -269,7 +269,7 @@ idf_component_register(
         ${CMAKE_BINARY_DIR}
         ${MICROPY_INC_TINYUSB}
         ../../tulip/shared
-        ../../amy/src
+        ${AMY_SOURCE_DIR}
         ${LV_BINDING_DIR}
         ${LVGL_DIR}/src
     REQUIRES

@@ -44,7 +44,7 @@ idf_component_register(
     INCLUDE_DIRS
         ${PORT_DIR}
         ${TULIP_SHARED_DIR}
-        ${AMY_DIR}/src
+        ${AMY_SOURCE_DIR}
         ${LITTLEFS_DIR}
         ${LV_BINDING_DIR}
         ${LVGL_DIR}/src
@@ -74,7 +74,7 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
 # M1-011G native-r11: preserve AMY's Tulip-specific allocation and placement
 # policies, except in the two translation units with VM parser branches.
 set(AMY_R11_SOURCES ${AMY_SOURCES})
-list(REMOVE_ITEM AMY_R11_SOURCES ${AMY_DIR}/src/amy_midi.c ${AMY_DIR}/src/parse.c)
+list(REMOVE_ITEM AMY_R11_SOURCES ${AMY_SOURCE_DIR}/amy_midi.c ${AMY_SOURCE_DIR}/parse.c)
 set_source_files_properties(${AMY_R11_SOURCES}
     ${TULIP_SHARED_DIR}/amy_connector.c
     ${TULIP_SHARED_DIR}/modula/juno_module.c
@@ -84,7 +84,7 @@ set_source_files_properties(${LVGL_SOURCES} ${DISPLAY_SOURCES}
 
 # Retain prepared APIs for the remaining startup stages through section GC.
 foreach(symbol IN ITEMS
-    run_amy amy_stop
+    run_amy amy_stop amy_core_init amy_core_deinit
     modula_platform_ready
     modula_platform_confirm_boot
     modula_storage_open

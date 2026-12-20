@@ -1,0 +1,804 @@
+diff --git a/algorithms.c b/algorithms.c
+--- a/algorithms.c
++++ b/algorithms.c
+@@ -260,13 +260,15 @@
+ 
+ void algo_deinit() {
+     free(scratch);
+-}
+-
+-void algo_init() {
++    scratch = NULL;
++}
++
++bool algo_init() {
+     // 16-byte aligned so zero()/copy() take the ESP32-S3 PIE vector path; each
+     // block stays aligned because AMY_BLOCK_SIZE*sizeof(SAMPLE) is a multiple of 16.
+     scratch = malloc_caps_block(sizeof(SAMPLE)*AMY_BLOCK_SIZE*SCRATCH_BLOCKS_PER_CORE*AMY_CORES,
+                                 amy_global.config.ram_caps_fbl);
++    return scratch != NULL;
+ }
+ 
+ SAMPLE render_algo(SAMPLE* buf, uint16_t osc, uint8_t core) {
+diff --git a/amy.c b/amy.c
+--- a/amy.c
++++ b/amy.c
+@@ -130,21 +130,24 @@
+ #include <emscripten/threading.h>
+ #include <emscripten/wasm_worker.h>
+ typedef emscripten_lock_t amy_lock_t;
+-static void lock_init(amy_lock_t *l) { emscripten_lock_init(l); }
++static bool lock_init(amy_lock_t *l) { emscripten_lock_init(l); return true; }
++static void lock_deinit(amy_lock_t *l) { (void)l; }
+ static void lock_take(amy_lock_t *l) { emscripten_lock_busyspin_wait_acquire(l, 100); }
+ static void lock_give(amy_lock_t *l) { emscripten_lock_release(l); }
+ #define AMY_THREAD_LOCAL AMY_TLS
+ 
+ #elif defined _WIN32
+ typedef CRITICAL_SECTION amy_lock_t;
+-static void lock_init(amy_lock_t *l) { InitializeCriticalSection(l); }
++static bool lock_init(amy_lock_t *l) { return InitializeCriticalSectionAndSpinCount(l, 0) != 0; }
++static void lock_deinit(amy_lock_t *l) { DeleteCriticalSection(l); }
+ static void lock_take(amy_lock_t *l) { EnterCriticalSection(l); }
+ static void lock_give(amy_lock_t *l) { LeaveCriticalSection(l); }
+ #define AMY_THREAD_LOCAL AMY_TLS
+ 
+ #elif defined _POSIX_THREADS
+ typedef pthread_mutex_t amy_lock_t;
+-static void lock_init(amy_lock_t *l) { pthread_mutex_init(l, NULL); }
++static bool lock_init(amy_lock_t *l) { return pthread_mutex_init(l, NULL) == 0; }
++static void lock_deinit(amy_lock_t *l) { pthread_mutex_destroy(l); }
+ static void lock_take(amy_lock_t *l) { pthread_mutex_lock(l); }
+ static void lock_give(amy_lock_t *l) { pthread_mutex_unlock(l); }
+ #define AMY_THREAD_LOCAL AMY_TLS
+@@ -156,7 +159,8 @@
+ // A FreeRTOS mutex, so a low-priority task holding it is boosted while the
+ // render task waits on it.
+ typedef SemaphoreHandle_t amy_lock_t;
+-static void lock_init(amy_lock_t *l) { *l = xSemaphoreCreateMutex(); }
++static bool lock_init(amy_lock_t *l) { *l = xSemaphoreCreateMutex(); return *l != NULL; }
++static void lock_deinit(amy_lock_t *l) { vSemaphoreDelete(*l); *l = NULL; }
+ static void lock_take(amy_lock_t *l) { xSemaphoreTake(*l, portMAX_DELAY); }
+ static void lock_give(amy_lock_t *l) { xSemaphoreGive(*l); }
+ #define AMY_THREAD_LOCAL AMY_TLS
+@@ -164,7 +168,8 @@
+ #else
+ // Single-threaded (or not yet locked) platforms.
+ typedef int amy_lock_t;
+-static void lock_init(amy_lock_t *l) { (void)l; }
++static bool lock_init(amy_lock_t *l) { (void)l; return true; }
++static void lock_deinit(amy_lock_t *l) { (void)l; }
+ static void lock_take(amy_lock_t *l) { (void)l; }
+ static void lock_give(amy_lock_t *l) { (void)l; }
+ // No threads to tell apart, and no promise of thread-local storage.
+@@ -194,9 +199,24 @@
+         lock_give(&amy_render_lock);
+ }
+ 
+-void amy_init_lock() {
+-    lock_init(&amy_queue_lock);
+-    lock_init(&amy_render_lock);
++static bool locks_initialized = false;
++
++static bool amy_init_lock() {
++    if (!lock_init(&amy_queue_lock)) return false;
++    if (!lock_init(&amy_render_lock)) {
++        lock_deinit(&amy_queue_lock);
++        return false;
++    }
++    locks_initialized = true;
++    return true;
++}
++
++static void amy_deinit_lock() {
++    if (!locks_initialized) return;
++    lock_deinit(&amy_render_lock);
++    lock_deinit(&amy_queue_lock);
++    locks_initialized = false;
++    render_lock_depth = 0;
+ }
+ 
+ 
+@@ -475,6 +495,7 @@
+     if (amy_global.bus[bus]->reverb.rev != NULL) {
+         deinit_stereo_reverb(amy_global.bus[bus]->reverb.rev);
+         delete_reverb(amy_global.bus[bus]->reverb.rev);
++        amy_global.bus[bus]->reverb.rev = NULL;
+     }
+ }
+ 
+@@ -570,9 +591,9 @@
+ }
+ 
+ 
+-void bus_reset(uint16_t bus) {
++bool bus_reset(uint16_t bus) {
+     config_eq(bus, F2S(1.0f), F2S(1.0f), F2S(1.0f));
+-    filters_init(bus);
++    if (!filters_init(bus)) return false;
+     reset_parametric(bus);
+     // Distortion defaults match the per-osc stage; state clears with them.
+     amy_global.bus[bus]->dist.stages = 0;
+@@ -593,16 +614,18 @@
+     if (AMY_HAS_CHORUS) config_chorus(bus, CHORUS_DEFAULT_LEVEL, CHORUS_DEFAULT_MAX_DELAY, CHORUS_DEFAULT_LFO_FREQ, CHORUS_DEFAULT_MOD_DEPTH);
+     if (AMY_HAS_REVERB) config_reverb(bus, REVERB_DEFAULT_LEVEL, REVERB_DEFAULT_LIVENESS, REVERB_DEFAULT_DAMPING, REVERB_DEFAULT_XOVER_HZ);
+     if (AMY_HAS_ECHO)   config_echo(bus, S2F(ECHO_DEFAULT_LEVEL), ECHO_DEFAULT_DELAY_MS, ECHO_DEFAULT_MAX_DELAY_MS, S2F(ECHO_DEFAULT_FEEDBACK), S2F(ECHO_DEFAULT_FILTER_COEF));
++    return true;
+ }
+ 
+ 
+ // Bus volume is supposed to max out at 10, so scale by 0.1.
+ #define BUS_VOLUME_SCALE(volume) MUL4_SS(F2S(0.1f), F2S(volume))
+ 
+-void buses_reset() {
++bool buses_reset() {
+     for (int i = 0; i < amy_global.config.max_buses; ++i) {
+-        bus_reset(i);
+-    }
++        if (!bus_reset(i)) return false;
++    }
++    return true;
+ }
+ 
+ int8_t global_init(amy_config_t c) {
+@@ -620,6 +643,7 @@
+     amy_global.overload_blocks = (uint16_t)(c.overload_ms * 1000.f / ((float)AMY_BLOCK_US));
+ 
+     amy_global.i2s_is_in_background = 0;
++    amy_global.running = 0;
+     amy_global.delta_queue = NULL;
+     amy_global.delta_qsize = 0;
+     // The per-bus tables are sized from max_buses; nothing about a bus is a
+@@ -628,10 +652,9 @@
+                                              amy_global.config.ram_caps_synth);
+     amy_global.bus = (bus_state_t **)malloc_caps(sizeof(bus_state_t *) * amy_global.config.max_buses,
+                                                  amy_global.config.ram_caps_synth);
+-    if (amy_global.volume == NULL || amy_global.bus == NULL) {
+-        fprintf(stderr, "unable to alloc %d buses\n", amy_global.config.max_buses);
+-        return -1;
+-    }
++    if (amy_global.bus)
++        bzero(amy_global.bus, sizeof(bus_state_t *) * amy_global.config.max_buses);
++    if (amy_global.volume == NULL || amy_global.bus == NULL) goto fail;
+     for (int bus = 0; bus < amy_global.config.max_buses; ++bus)
+         amy_global.volume[bus] = 1.0f;
+     amy_global.pitch_bend = 0;
+@@ -657,32 +680,37 @@
+ 
+     struct bus_state *bus_configs = malloc_caps(sizeof(struct bus_state) * amy_global.config.max_buses,
+                                                 amy_global.config.ram_caps_synth);
+-    if (bus_configs == NULL) {
+-        fprintf(stderr, "unable to alloc %d bus states\n", amy_global.config.max_buses);
+-        return -1;
+-    }
++    if (bus_configs == NULL) goto fail;
+     bzero(bus_configs, sizeof(struct bus_state) * amy_global.config.max_buses);
+     for (int i = 0; i < amy_global.config.max_buses; ++i) {
+         amy_global.bus[i] = bus_configs;
+         ++bus_configs;
+     }
+-    buses_reset();
+-    midi_mappings_init();  // Make sure arrays are clear.
+-    
+-    amy_init_lock();
+-
+-    return 0;
++    if (!buses_reset() || !midi_mappings_init()) goto fail;
++    if (!amy_init_lock()) {
++        global_deinit();
++        return AMY_CORE_ERR_LOCK;
++    }
++    return AMY_OK;
++
++fail:
++    global_deinit();
++    return AMY_CORE_ERR_ALLOC;
+ }
+ 
+ void global_deinit(void) {
+-    for (int bus = 0; bus < amy_global.config.max_buses; ++bus)  filters_deinit(bus);
++    midi_mappings_deinit();
++    if (amy_global.bus && amy_global.bus[0]) {
++        for (int bus = 0; bus < amy_global.config.max_buses; ++bus) filters_deinit(bus);
++        free(amy_global.bus[0]);  // One allocation for every bus_state.
++    }
+     free(fx_dry_block);
+     fx_dry_block = NULL;
+-    free(amy_global.bus[0]);  // One allocation for every bus_state; bus[i] points into it.
+     free(amy_global.bus);
+     free(amy_global.volume);
+     amy_global.bus = NULL;
+     amy_global.volume = NULL;
++    amy_deinit_lock();
+ }
+ 
+ // Drive rides a log2 rail, like freq and filter freq.  The wire and the CONST
+@@ -1363,7 +1391,7 @@
+     synth[i]->osc = i; // self-reference to make updating oscs easier
+ }
+ 
+-void amy_reset_oscs() {
++bool amy_reset_oscs() {
+     // Put the noise generator into a known state.
+     srand48(517730);
+     // We reset oscs by freeing them.
+@@ -1374,7 +1402,7 @@
+     for (int bus = 0; bus < amy_global.config.max_buses; ++bus)
+         amy_global.volume[bus] = 1.0f;
+     my_srand48(517730);
+-    buses_reset();
++    if (!buses_reset()) return false;
+     // Reset patches
+     patches_reset();
+     // Reset instruments (synths)
+@@ -1383,13 +1411,14 @@
+     pcm_unload_all_presets();
+     // Reset midi_mappings.
+     midi_mappings_deinit();
+-    midi_mappings_init();
++    bool mappings_ready = midi_mappings_init();
+     midi_active_channels_reset();
+     cv_trigger_deinit();
+     cv_trigger_init();
+     note_output_reset();
+     cv_from_osc_deinit();
+     cv_from_osc_init();
++    return mappings_ready;
+ }
+ 
+ 
+@@ -1519,6 +1548,9 @@
+ }
+ 
+ 
++static bool core_pcm_initialized = false;
++static bool core_custom_initialized = false;
++
+ // the synth object keeps held state, whereas deltas are only deltas/changes
+ int8_t oscs_init() {
+     // Reset the sample clock before anything (like sequencer_init) anchors
+@@ -1527,42 +1559,56 @@
+     amy_global.total_blocks = 0;
+     amy_global.total_samples = 0;
+     amy_global.time = 0;
+-    algo_init();
+-    patches_init(amy_global.config.max_memory_patches);
+-    instruments_init(amy_global.config.max_synths);
+-    sequencer_init(amy_global.config.max_sequencer_tags);
+-    if(pcm_samples)  pcm_init();
+-    if(AMY_HAS_CUSTOM)  custom_init();
++    if (!algo_init() ||
++        !patches_init(amy_global.config.max_memory_patches) ||
++        !instruments_init(amy_global.config.max_synths) ||
++        !sequencer_init(amy_global.config.max_sequencer_tags)) goto fail;
++    if (pcm_samples) {
++        pcm_init();
++        core_pcm_initialized = true;
++    }
++    if (AMY_HAS_CUSTOM) {
++        custom_init();
++        core_custom_initialized = true;
++    }
+     // synth and msynth are now pointers to arrays of pointers to dynamically-allocated synth structures.
+     synth = (struct synthinfo **) malloc_caps(sizeof(struct synthinfo *) * (AMY_OSCS + amy_global.config.max_buses), amy_global.config.ram_caps_synth);
++    if (!synth) goto fail;
+     bzero(synth, sizeof(struct synthinfo *) * (AMY_OSCS + amy_global.config.max_buses));
+     msynth = (struct mod_synthinfo **) malloc_caps(sizeof(struct mod_synthinfo *) * (AMY_OSCS + amy_global.config.max_buses), amy_global.config.ram_caps_synth);
++    if (!msynth) goto fail;
+     output_block_0 = (output_sample_type *) malloc_caps(sizeof(output_sample_type) * AMY_BLOCK_SIZE * AMY_NCHANS, amy_global.config.ram_caps_block);
++    if (!output_block_0) goto fail;
+     output_block_1 = (output_sample_type *) malloc_caps(sizeof(output_sample_type) * AMY_BLOCK_SIZE * AMY_NCHANS, amy_global.config.ram_caps_block);
++    if (!output_block_1) goto fail;
+     output_block = output_block_0;
+     amy_in_block = (output_sample_type*)malloc_caps(sizeof(output_sample_type)*AMY_BLOCK_SIZE*AMY_NCHANS, amy_global.config.ram_caps_block);
++    if (!amy_in_block) goto fail;
+     amy_external_in_block = (output_sample_type*)malloc_caps(sizeof(output_sample_type)*AMY_BLOCK_SIZE*AMY_NCHANS, amy_global.config.ram_caps_block);
++    if (!amy_external_in_block) goto fail;
+     // set all oscillators to their default values
+-    amy_reset_oscs();
++    if (!amy_reset_oscs()) goto fail;
+     // reset the deltas queue
+-    deltas_pool_init();
++    if (!deltas_pool_init()) goto fail;
+     amy_deltas_reset();
+ 
+-    midi_mappings_init();
++    if (!midi_mappings_init()) goto fail;
+     cv_trigger_init();
+     cv_from_osc_init();
+ 
+     // clear out both as local mode won't use fbl[1] 
+     for(uint16_t core=0;core<AMY_CORES;++core) {
+         fbl[core] = (SAMPLE**)malloc_caps(sizeof(SAMPLE*) * amy_global.config.max_buses, amy_global.config.ram_caps_fbl);
++        if (!fbl[core]) goto fail;
++        bzero(fbl[core], sizeof(SAMPLE*) * amy_global.config.max_buses);
+         per_osc_fb[core] = (SAMPLE**)malloc_caps(sizeof(SAMPLE*) * amy_global.config.max_buses, amy_global.config.ram_caps_fbl);
+-        if (fbl[core] == NULL || per_osc_fb[core] == NULL) {
+-            fprintf(stderr, "unable to alloc mix buffers for %d buses\n", amy_global.config.max_buses);
+-            return -1;
+-        }
++        if (!per_osc_fb[core]) goto fail;
++        bzero(per_osc_fb[core], sizeof(SAMPLE*) * amy_global.config.max_buses);
+         for (int bus = 0; bus < amy_global.config.max_buses; ++bus) {
+             per_osc_fb[core][bus] = (SAMPLE*)malloc_caps(sizeof(SAMPLE) * AMY_BLOCK_SIZE, amy_global.config.ram_caps_fbl);
++            if (!per_osc_fb[core][bus]) goto fail;
+             fbl[core][bus] = (SAMPLE*)malloc_caps(sizeof(SAMPLE) * AMY_BLOCK_SIZE * AMY_NCHANS, amy_global.config.ram_caps_fbl);
++            if (!fbl[core][bus]) goto fail;
+             bzero(fbl[core][bus], sizeof(SAMPLE) * AMY_BLOCK_SIZE * AMY_NCHANS);
+         }
+     }
+@@ -1575,7 +1621,11 @@
+ 
+     //printf("AMY online with %d oscillators, %d block size, %d cores, %d channels, %d pcm samples\n",
+     //    AMY_OSCS, AMY_BLOCK_SIZE, AMY_CORES, AMY_NCHANS, pcm_samples);
+-    return 0;
++    return AMY_OK;
++
++fail:
++    oscs_deinit();
++    return AMY_CORE_ERR_ALLOC;
+ }
+ 
+ #ifdef AMY_DEBUG
+@@ -1694,36 +1744,47 @@
+     cv_from_osc_deinit();
+     note_output_reset();
+     cv_trigger_deinit();
+-    midi_mappings_deinit();
+     for (int bus = 0; bus < amy_global.config.max_buses; ++bus) {
+         dealloc_chorus_delay_lines(bus);
+         dealloc_echo_delay_lines(bus);
+         dealloc_reverb_delay_lines(bus);
+     }
+-    for(int core = 0; core < AMY_CORES; ++core) {
++    for (int core = 0; core < AMY_CORES; ++core) {
+         for (int bus = 0; bus < amy_global.config.max_buses; ++bus) {
+-            free(fbl[core][bus]);
+-            free(per_osc_fb[core][bus]);
++            if (fbl[core]) free(fbl[core][bus]);
++            if (per_osc_fb[core]) free(per_osc_fb[core][bus]);
+         }
+         free(fbl[core]);
+         free(per_osc_fb[core]);
+         fbl[core] = NULL;
+         per_osc_fb[core] = NULL;
+     }
+-    deltas_pool_free();
+-    // Include chorus osc (osc=AMY_OSCS)
+-    for (int i = 0; i < AMY_OSCS + amy_global.config.max_buses; ++i) free_osc(i);
++    if (synth && msynth)
++        for (int i = 0; i < AMY_OSCS + amy_global.config.max_buses; ++i) free_osc(i);
+     free(amy_external_in_block);
+     free(amy_in_block);
+     free(output_block_1);
+     free(output_block_0);
+     free(msynth);
+     free(synth);
+-    if(AMY_HAS_CUSTOM)  custom_deinit();
+-    if(pcm_samples)  pcm_deinit();
++    amy_external_in_block = NULL;
++    amy_in_block = NULL;
++    output_block_1 = NULL;
++    output_block_0 = NULL;
++    output_block = NULL;
++    amy_out_block = NULL;
++    msynth = NULL;
++    synth = NULL;
++    if (core_custom_initialized) custom_deinit();
++    core_custom_initialized = false;
++    if (core_pcm_initialized) pcm_deinit();
++    core_pcm_initialized = false;
+     sequencer_deinit();
+     instruments_deinit();
+     patches_deinit();
++    amy_deltas_reset();
++    deltas_pool_free();
++    midi_mappings_deinit();
+     algo_deinit();
+ }
+ 
+@@ -3072,9 +3133,10 @@
+     free_deltas_pool = delta_blocks[next_delta_block++] = block;
+ }
+ 
+-void deltas_pool_init() {
++bool deltas_pool_init() {
+     deltas_pool_free();
+     deltas_add_pool_block();
++    return free_deltas_pool != NULL;
+ }
+ 
+ void deltas_pool_free() {
+diff --git a/amy.h b/amy.h
+--- a/amy.h
++++ b/amy.h
+@@ -442,6 +442,12 @@
+ 
+ #define AMY_OK 0
+ typedef int amy_err_t;
++
++// Modula M1-012B3A: checked core allocation and lock acquisition.
++#define AMY_CHECKED_CORE_INIT 1
++#define AMY_CORE_ERR_ALLOC (-1)
++#define AMY_CORE_ERR_LOCK (-2)
++#define AMY_CORE_ERR_BUSY (-3)
+ 
+ #ifndef MAX
+ #define MAX(a, b) ((a) > (b) ? (a) : (b))
+@@ -1347,7 +1353,7 @@
+ uint8_t wave_kind_of_wave(uint16_t wave);
+ osc_dist_t *osc_dist_alloc(uint16_t osc);
+ extern const osc_dist_t osc_dist_defaults;
+-void patches_init(int max_memory_patches);
++bool patches_init(int max_memory_patches);
+ void patches_deinit();
+ void parse_algo_source(char* message, int16_t *vals);
+ void hold_and_modify(uint16_t osc) ;
+@@ -1370,6 +1376,12 @@
+ size_t yield_event_from_message(char *message, amy_event *e, size_t pos);
+ void handle_ticks_message(char *message);
+ int amy_parse_message(char * message, amy_event *e);
++// Call from one owner with no render workers or MIDI ingress. No backend,
++// MIDI, file hooks, default synths or startup bleep are started by core_init.
++amy_err_t amy_core_init(amy_config_t);
++amy_err_t amy_core_deinit(void);
++// Legacy startup with a checked core result. Backend readiness is unchanged.
++amy_err_t amy_start_with_core_check(amy_config_t);
+ void amy_start(amy_config_t);
+ void amy_stop();
+ 
+@@ -1422,7 +1434,7 @@
+ 
+ // external functions
+ void amy_restart();
+-void amy_reset_oscs();
++bool amy_reset_oscs();
+ void amy_print_devices();
+ 
+ // ---- Which audio device ---------------------------------------------
+@@ -1485,7 +1497,7 @@
+ extern int midi_clear_mapping(int channel, int type, int code);
+ extern bool midi_fetch_mapping_command(int channel, int type, int code, char *s, size_t len);
+ extern void midi_mapping_debug();
+-extern void midi_mappings_init();
++extern bool midi_mappings_init();
+ extern void midi_mappings_deinit();
+ extern void midi_clear_channel_mappings(int channel, int type);
+ extern bool midi_mappings_exist_for_channel(int channel);
+@@ -1537,7 +1549,7 @@
+ 
+ 
+ extern float render_am_lut(float * buf, float step, float skip, float incoming_amp, float ending_amp, const float* lut, int16_t lut_size, float *mod, float bandwidth);
+-extern void algo_init();
++extern bool algo_init();
+ extern void algo_deinit();
+ extern void pcm_init();
+ extern void pcm_deinit();
+@@ -1601,7 +1613,7 @@
+ extern void patches_debug();
+ extern void patches_store_patch(amy_event *e, char * message);
+ extern int instruments_max_instruments();
+-extern void instruments_init(int num_instruments);
++extern bool instruments_init(int num_instruments);
+ extern void instruments_deinit();
+ extern void instruments_reset();
+ extern void instrument_add_new(int instrument_number, int num_voices, uint16_t *amy_voices, uint16_t patch_number, uint16_t oscs_per_voice, uint16_t bus, uint32_t flags);
+@@ -1707,7 +1719,7 @@
+ extern void pcm_unload_all_presets();
+ 
+ // filters
+-extern void filters_init(uint16_t bus);
++extern bool filters_init(uint16_t bus);
+ extern void filters_deinit(uint16_t bus);
+ extern SAMPLE filter_process(SAMPLE * block, uint16_t osc, SAMPLE max_value);
+ extern SAMPLE dist_block(SAMPLE * block, uint16_t len,
+@@ -1762,7 +1774,7 @@
+ extern void retrigger_mod_source(uint16_t osc);
+ 
+ // deltas
+-extern void deltas_pool_init();
++extern bool deltas_pool_init();
+ extern void deltas_pool_free();
+ extern struct delta *delta_get(struct delta *d);  // clone existing delta values if d not NULL.
+ extern struct delta *delta_release(struct delta *d);  // returns d->next of the node just released.
+diff --git a/api.c b/api.c
+--- a/api.c
++++ b/api.c
+@@ -565,19 +565,39 @@
+ extern void miniaudio_stop();
+ #endif
+ 
+-// Tracks whether the allocations made by amy_start() are still live, so that
+-// amy_stop() is idempotent: calling it twice in a row (e.g. a rejected live()
+-// followed by another live(), or amy.stop() twice from Python) would otherwise
+-// double-free the bus, filter, and osc arrays, which the deinit paths free
+-// without NULLing.
+-static int amy_started = 0;  // Must be int; uint8_t or bool causes bootloop (?).
+-
+-void amy_start(amy_config_t c) {
++// Core ownership belongs to the caller until the backend is started.
++static int amy_started = 0;
++static bool amy_core_ready = false;
++
++amy_err_t amy_core_init(amy_config_t c) {
++    if (amy_core_ready) return AMY_CORE_ERR_BUSY;
++    amy_err_t result = global_init(c);
++    if (result != AMY_OK) return result;
++    amy_profiles_init();
++    result = oscs_init();
++    if (result != AMY_OK) {
++        global_deinit();
++        return result;
++    }
++    amy_core_ready = true;
++    return AMY_OK;
++}
++
++amy_err_t amy_core_deinit(void) {
++    if (amy_started) return AMY_CORE_ERR_BUSY;
++    if (amy_core_ready) {
++        oscs_deinit();
++        global_deinit();
++        amy_core_ready = false;
++    }
++    return AMY_OK;
++}
++
++amy_err_t amy_start_with_core_check(amy_config_t c) {
++    amy_err_t result = amy_core_init(c);
++    if (result != AMY_OK) return result;
+     amy_started = 1;
+-    global_init(c);
+-    amy_profiles_init();
+     transfer_init();
+-    oscs_init();
+     amy_platform_init();
+     run_midi();  // Must be after platform_init in case F_CPU is modified on RP2040 Arduino.
+     if(AMY_HAS_DEFAULT_SYNTHS) amy_default_synths();
+@@ -591,6 +611,12 @@
+     if (amy_global.config.audio == AMY_AUDIO_IS_MINIAUDIO)
+         miniaudio_start();
+ #endif
++    return AMY_OK;
++}
++
++void amy_start(amy_config_t c) {
++    amy_err_t result = amy_start_with_core_check(c);
++    if (result != AMY_OK) fprintf(stderr, "AMY core initialization failed: %d\n", result);
+ }
+ 
+ void amy_stop() {
+@@ -602,8 +628,7 @@
+ #endif
+     stop_midi();
+     amy_platform_deinit();
+-    oscs_deinit();
+-    global_deinit();
++    amy_core_deinit();
+ }
+ 
+ 
+diff --git a/filters.c b/filters.c
+--- a/filters.c
++++ b/filters.c
+@@ -684,33 +684,44 @@
+ void filters_deinit(uint16_t bus) {
+     SAMPLE **eq_coeffs = amy_global.bus[bus]->eq.eq_coeffs;
+     SAMPLE ***eq_delay = amy_global.bus[bus]->eq.eq_delay;
+-    for(uint16_t i=0;i<AMY_NCHANS;i++) {
+-        for(uint16_t j=0;j<3;j++) free(eq_delay[i][j]);
+-        free(eq_delay[i]);
+-    }
+-    for(uint16_t i=0;i<3;i++) free(eq_coeffs[i]);
++    if (eq_delay) {
++        for (uint16_t i = 0; i < AMY_NCHANS; ++i) {
++            if (eq_delay[i]) {
++                for (uint16_t j = 0; j < 3; ++j) free(eq_delay[i][j]);
++                free(eq_delay[i]);
++            }
++        }
++    }
++    if (eq_coeffs)
++        for (uint16_t i = 0; i < 3; ++i) free(eq_coeffs[i]);
+     free(eq_coeffs);
+     free(eq_delay);
+     amy_global.bus[bus]->eq.eq_coeffs = NULL;
+     amy_global.bus[bus]->eq.eq_delay = NULL;
+ }
+ 
+-
+-void filters_init(uint16_t bus) {
++bool filters_init(uint16_t bus) {
+     SAMPLE ***p_eq_coeffs = &amy_global.bus[bus]->eq.eq_coeffs;
+     SAMPLE ****p_eq_delay = &amy_global.bus[bus]->eq.eq_delay;
+-    // bus_reset() runs at start and again on every RESET_ALL_OSCS: allocate
+-    // once (global_deinit() frees), and only clear the state below after that.
++    // Allocate once. Later RESET_ALL_OSCS calls only clear the existing state.
+     if (*p_eq_coeffs == NULL) {
+         *p_eq_coeffs = malloc_caps(sizeof(SAMPLE*)*3, amy_global.config.ram_caps_fbl);
++        if (!*p_eq_coeffs) goto fail;
++        bzero(*p_eq_coeffs, sizeof(SAMPLE*)*3);
+         *p_eq_delay = malloc_caps(sizeof(SAMPLE**)*AMY_NCHANS, amy_global.config.ram_caps_fbl);
+-        for(uint16_t i=0;i<3;i++) {
+-            (*p_eq_coeffs)[i] = malloc_caps(sizeof(SAMPLE) * 5, amy_global.config.ram_caps_fbl);
++        if (!*p_eq_delay) goto fail;
++        bzero(*p_eq_delay, sizeof(SAMPLE**)*AMY_NCHANS);
++        for (uint16_t i = 0; i < 3; ++i) {
++            (*p_eq_coeffs)[i] = malloc_caps(sizeof(SAMPLE)*5, amy_global.config.ram_caps_fbl);
++            if (!(*p_eq_coeffs)[i]) goto fail;
+         }
+-        for(uint16_t i=0;i<AMY_NCHANS;i++) {
+-            (*p_eq_delay)[i] = malloc_caps(sizeof(SAMPLE*) * 3, amy_global.config.ram_caps_fbl);
+-            for(uint16_t j=0;j<3;j++) {
+-                (*p_eq_delay)[i][j] = malloc_caps(sizeof(SAMPLE) * FILT_NUM_DELAYS, amy_global.config.ram_caps_fbl);
++        for (uint16_t i = 0; i < AMY_NCHANS; ++i) {
++            (*p_eq_delay)[i] = malloc_caps(sizeof(SAMPLE*)*3, amy_global.config.ram_caps_fbl);
++            if (!(*p_eq_delay)[i]) goto fail;
++            bzero((*p_eq_delay)[i], sizeof(SAMPLE*)*3);
++            for (uint16_t j = 0; j < 3; ++j) {
++                (*p_eq_delay)[i][j] = malloc_caps(sizeof(SAMPLE)*FILT_NUM_DELAYS, amy_global.config.ram_caps_fbl);
++                if (!(*p_eq_delay)[i][j]) goto fail;
+             }
+         }
+     }
+@@ -723,6 +734,11 @@
+         }
+     }
+     parametric_eq_update(bus);
++    return true;
++
++fail:
++    filters_deinit(bus);
++    return false;
+ }
+ 
+ 
+diff --git a/instrument.c b/instrument.c
+--- a/instrument.c
++++ b/instrument.c
+@@ -362,7 +362,9 @@
+     if (instruments != NULL)  {
+         instruments_reset();
+         free(instruments);
+-    }
++        instruments = NULL;
++    }
++    max_instruments = 0;
+     if (voice_level != NULL) {
+         free(voice_level);
+         voice_level = NULL;
+@@ -370,15 +372,25 @@
+     }
+ }
+ 
+-void instruments_init(int num_instruments) {
++bool instruments_init(int num_instruments) {
+     max_instruments = num_instruments;
+     instruments = (struct instrument_info **)malloc_caps(max_instruments * sizeof(struct instrument_info *), amy_global.config.ram_caps_synth);
++    if (!instruments) {
++        max_instruments = 0;
++        return false;
++    }
+     for(uint16_t i = 0; i < max_instruments; i++) {
+         instruments[i]  = NULL;
+     }
+     voice_level_size = amy_global.config.max_voices;
+     voice_level = (float *)malloc_caps(voice_level_size * sizeof(float), amy_global.config.ram_caps_synth);
++    if (!voice_level) {
++        voice_level_size = 0;
++        instruments_deinit();
++        return false;
++    }
+     for (int v = 0; v < voice_level_size; ++v)  voice_level[v] = 1.0f;
++    return true;
+ }
+ 
+ void instruments_reset() {
+diff --git a/midi_mappings.c b/midi_mappings.c
+--- a/midi_mappings.c
++++ b/midi_mappings.c
+@@ -366,7 +366,7 @@
+     }
+ }
+ 
+-void midi_mappings_init(void) {
++bool midi_mappings_init(void) {
+     midi_mappings_deinit();  // Release any earlier allocation; init is called more than once.
+     // A mapping channel is a synth number, so cover every synth, but never fewer
+     // than the 16 channels that can arrive over a MIDI cable.
+@@ -387,7 +387,7 @@
+         free(midi_cc_out_mapping_root_by_chan);
+         midi_cc_out_mapping_root_by_chan = NULL;
+         num_mapping_channels = 0;
+-        return;
++        return false;
+     }
+     for (int channel = 0; channel < num_mapping_channels + 1; ++channel) {
+         midi_cc_mapping_root_by_chan[channel] = NULL;
+@@ -395,6 +395,7 @@
+         midi_cc_out_mapping_root_by_chan[channel] = NULL;
+     }
+     mappings_inited = true;
++    return true;
+ }
+ 
+ void midi_mappings_deinit(void) {
+diff --git a/patches.c b/patches.c
+--- a/patches.c
++++ b/patches.c
+@@ -30,9 +30,10 @@
+     memory_patch_auto = NULL;
+     osc_to_voice = NULL;
+     voice_to_base_osc = NULL;
+-}
+-
+-void patches_init(int max_memory_patches) {
++    max_num_memory_patches = 0;
++}
++
++bool patches_init(int max_memory_patches) {
+     max_num_memory_patches = max_memory_patches;
+     uint8_t *alloc_base = malloc_caps(
+             max_num_memory_patches * sizeof(struct delta *)
+@@ -42,6 +43,10 @@
+             + max_num_memory_patches * sizeof(uint8_t),
+ 	    amy_global.config.ram_caps_synth
+     );
++    if (!alloc_base) {
++        max_num_memory_patches = 0;
++        return false;
++    }
+     memory_patch_deltas = (struct delta **)alloc_base;
+     memory_patch_oscs = (uint16_t *)(memory_patch_deltas + max_num_memory_patches);
+     osc_to_voice = (uint16_t *)(memory_patch_oscs + max_num_memory_patches);
+@@ -50,6 +55,7 @@
+     bzero(memory_patch_deltas, max_num_memory_patches * sizeof(struct delta *));
+     bzero(memory_patch_auto, max_num_memory_patches * sizeof(uint8_t));
+     patches_reset();
++    return true;
+ }
+ 
+ void patches_reset_patch(int patch_number) {
+diff --git a/sequencer.c b/sequencer.c
+--- a/sequencer.c
++++ b/sequencer.c
+@@ -68,7 +68,7 @@
+ // flag makes those nested calls no-ops so a tick is never processed twice.
+ static volatile bool wire_firing = false;
+ 
+-void sequencer_init(int max_sequencer_tags) {
++bool sequencer_init(int max_sequencer_tags) {
+     // These are statics, so a stop/start of AMY within one process needs them
+     // put back to their boot state (internal clock, running).
+     sequencer_running = true;
+@@ -79,6 +79,10 @@
+     int32_t total_slots = max_sequences + AMY_ANON_SEQUENCE_SLOTS;
+     sequences = (struct sequence_info_t *)malloc_caps(total_slots * sizeof(struct sequence_info_t),
+                                                       amy_global.config.ram_caps_synth);
++    if (!sequences) {
++        max_sequences = 0;
++        return false;
++    }
+     for (int32_t i = 0; i < total_slots; ++i) {
+         sequences[i].wire = NULL;
+         sequences[i].tick = 0;
+@@ -90,6 +94,7 @@
+     free_hint = 0;
+     // We are read to go.
+     sequencer_recompute();
++    return true;
+ }
+ 
+ void sequencer_reset() {
+diff --git a/sequencer.h b/sequencer.h
+--- a/sequencer.h
++++ b/sequencer.h
+@@ -5,7 +5,7 @@
+ #include "amy.h"
+ #define MIDI_SEQUENCER_PPQ 24  // MIDI clocks per quarter note
+ uint32_t sequencer_ticks();
+-void sequencer_init(int max_num_sequences);
++bool sequencer_init(int max_num_sequences);
+ void sequencer_deinit();
+ void sequencer_reset();
+ void sequencer_debug();

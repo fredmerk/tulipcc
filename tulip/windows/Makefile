@@ -16,6 +16,8 @@ endif
 HEADER_BUILD = $(BUILD)/genhdr
 PROG = $(BUILD)/tulip.exe
 MAIN_OBJ = $(BUILD)/tulip/windows/main.o
+AMY_CORE_DIR = $(BUILD)/amy_core
+AMY_CORE_INPUTS = $(wildcard ../../amy/src/*.c ../../amy/src/*.h ../../amy/src/*.inc)
 
 LVGL_BINDING_DIR = ../../lv_binding_micropython_tulip
 LVGL_DIR = $(LVGL_BINDING_DIR)/lvgl
@@ -40,7 +42,7 @@ SRC_C += $(filter-out $(LVGL_DIR)/src/stdlib/micropython/%, \
 # Keep object paths inside the configuration's build directory.
 OBJ = $(patsubst ../../%.c,$(BUILD)/%.o,$(SRC_C)) $(BUILD)/win_miniaudio.o
 
-INC = -I. -I$(BUILD) -I../shared -I../shared/desktop -I../../amy/src \
+INC = -I. -I$(BUILD) -I../shared -I../shared/desktop -I$(AMY_CORE_DIR) \
     -I$(LVGL_BINDING_DIR) -I$(LVGL_DIR)/src -I$(LVGL_DIR)/src/libs/lodepng $(SDL_INC)
 CWARN = -Wall -Wno-error -Wextra -Wno-unused-parameter -Wno-unused-variable \
     -Wno-old-style-declaration -Wno-unused-but-set-parameter -Wpointer-arith \
@@ -67,6 +69,21 @@ LDFLAGS += -Wl,--gc-sections -mwindows
 all: $(PROG)
 
 # GCC emits prerequisites for incremental rebuilds, including system headers.
+$(AMY_CORE_DIR)/.prepared: $(AMY_CORE_INPUTS) ../../tools/prepare_amy_core.py ../../tools/amy_core_init_a3bd14b.patch
+	$(Q)$(PYTHON) ../../tools/prepare_amy_core.py "$(AMY_CORE_DIR)"
+	$(Q)touch "$@"
+
+# Keep the existing object paths while compiling the checked local sources.
+$(BUILD)/amy/src/%.o: $(AMY_CORE_DIR)/%.c $(AMY_CORE_DIR)/.prepared Makefile
+	@echo "CC $<"
+	$(Q)mkdir -p "$(dir $@)"
+	$(Q)$(CC) $(CFLAGS) -MD -MP -MF "$(@:.o=.P)" -c "$<" -o "$@"
+
+$(AMY_CORE_DIR)/%.c: $(AMY_CORE_DIR)/.prepared
+	$(Q)test -f "$@"
+
+$(OBJ): | $(AMY_CORE_DIR)/.prepared
+
 $(BUILD)/%.o: ../../%.c Makefile
 	@echo "CC $<"
 	$(Q)mkdir -p "$(dir $@)"
