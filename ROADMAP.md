@@ -36,7 +36,8 @@ Native Windows build, simulator, audio/MIDI/UI smoke tests and revision identifi
 - [M1-012B3 AMY, I2S and instrument activation](docs/M1_012B3_RESULTS.md): blocked by the pinned AMY ESP32-S3 initialization and shutdown contract. Allocation, I2S and render-task failures are not propagated, and teardown can release resources while the fill task is still using them. Native audio/Juno activation remains deferred until a reviewed engine lifecycle fix provides checked startup and confirmed render quiescence. Pending human review.
 - [M1-012B3A checked AMY core initialization](docs/M1_012B3A_RESULTS.md) introduces a versioned build-local patch at the existing AMY pin. Checked allocation and mutex acquisition, partial cleanup, offline restart, and shared Juno six-voice allocation and rollback are validated on Windows. Pending human review.
 - [M1-012B3B checked I2S startup and cooperative shutdown](docs/M1_012B3B_RESULTS.md) implements checked AMY backend acquisition, first-block submission readiness, bounded stop acknowledgements and retention after timeout using the existing two audio tasks. Concurrent host fault injection and both R11 firmware builds passed. Pinned ESP-IDF internal allocation failure paths require review and target fault validation before activation. Pending human review.
-- M1-012B3C: after review of the backend and the pinned SDK allocation blockers, integrate the checked audio backend and single shared Juno-6 instrument with native startup. Keep external MIDI, file operations and OTA confirmation inactive.
+- [M1-012B3B1 targeted ESP-IDF I2S backports](docs/M1_012B3B1_RESULTS.md) applies the verified upstream DMA allocation and cleanup and PM lock failure corrections to a build-local v5.4.1 component. Focused host tests and the AMY backend regression suite passed. Pending human review and actual ESP32-S3 fault-injection validation.
+- M1-012B3C: after review and target fault-injection validation of the backend and SDK corrections, integrate the checked audio backend and single shared Juno-6 instrument with native startup. Keep external MIDI, file operations and OTA confirmation inactive.
 - M1-012B4: USB and MIDI ownership.
 - M1-012B5: complete startup and failure handling. Preserve service task affinities and keep AMY file operations deferred against the technical debt prerequisites.
 - M1-012C: hardware validation. Flashing requires explicit approval.
@@ -69,6 +70,8 @@ Native Windows build, simulator, audio/MIDI/UI smoke tests and revision identifi
 ## M4 — Modula 1.0.0 (Windows prototype)
 
 Minimal static module API, first playable subtractive instrument, responsive UI, audio/MIDI and basic presets. Reproducible build and revision identity; no unresolved critical defects or licensing blockers affecting distribution. Human approval before setting VERSION to 1.0.0 and tagging v1.0.0. Not a claim of hardware readiness.
+
+After Modula 1.0.0 stabilization, evaluate migration to ESP-IDF 6.1 for API and firmware compatibility, task/audio/display timing, flash and RAM consumption, and retirement of the I2S backports. Any dependency migration requires human approval after validation.
 
 ## M5 — Ambient machine
 

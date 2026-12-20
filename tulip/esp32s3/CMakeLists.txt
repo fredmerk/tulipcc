@@ -79,6 +79,7 @@ configure_file(${CMAKE_BINARY_DIR}/sdkconfig.combined.in ${CMAKE_BINARY_DIR}/sdk
 set(SDKCONFIG_DEFAULTS ${CMAKE_BINARY_DIR}/sdkconfig.combined)
 
 # Include main IDF cmake file.
+include(${CMAKE_CURRENT_LIST_DIR}/idf_i2s_backport.cmake)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 # Set the location of the main component for the project (one per target).
@@ -92,5 +93,9 @@ if(MODULA_NATIVE)
     project(modula)
 else()
     project(micropython)
+endif()
+idf_component_get_property(IDF_I2S_SELECTED esp_driver_i2s COMPONENT_DIR)
+if(NOT IDF_I2S_SELECTED STREQUAL IDF_I2S_OVERRIDE)
+    message(FATAL_ERROR "Expected the verified build-local I2S component")
 endif()
 idf_build_set_property(COMPILE_OPTIONS "-fdiagnostics-color=always" APPEND)
