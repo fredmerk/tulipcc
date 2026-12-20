@@ -16,7 +16,7 @@ static struct mock_task startup;
 static esp_lcd_touch_t controller;
 static bool bus_installed, io_open, controller_open;
 static unsigned fail_attempts, attempts, reads, coordinate_reads, polls;
-static unsigned publications, reports, notifications, deletes;
+static unsigned publications, reports, notifications, deletes, releases;
 static unsigned controller_closes, io_closes, bus_closes;
 static esp_err_t reported_result;
 
@@ -102,9 +102,13 @@ bool esp_lcd_touch_get_coordinates(esp_lcd_touch_handle_t touch, uint16_t *x,
 void delay_ms(uint32_t ms) { assert(ms > 0); }
 uint32_t get_ticks_ms(void) { return polls * 10; }
 void vTaskDelay(TickType_t ticks) { assert(ticks == 10); polls++; }
-void vTaskDelete(TaskHandle_t task) { assert(!task); deletes++; }
+void vTaskDelete(TaskHandle_t task) { assert(!task && releases == 1); deletes++; }
 void xTaskNotifyGive(TaskHandle_t task) { assert(task == &startup && reports == 1); notifications++; }
 void native_ui_report_touch(esp_err_t result) { reports++; reported_result = result; }
+void native_ui_touch_released(void) {
+    assert(notifications == 1 && !bus_installed && !io_open && !controller_open);
+    releases++;
+}
 native_ui_status native_ui_get_status(void) {
     assert(reports == 1 && reported_result == ESP_OK);
     return (native_ui_status) { .state = polls < 2 ? NATIVE_UI_READY : NATIVE_UI_STOPPING };

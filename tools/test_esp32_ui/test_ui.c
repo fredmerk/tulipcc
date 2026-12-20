@@ -216,6 +216,7 @@ int main(int argc, char **argv) {
         native_ui_report_touch(touch_result);
         native_ui_report_touch(touch_result == ESP_OK ? ESP_FAIL : ESP_OK);
         assert(native_ui_get_status().touch_result == touch_result);
+        assert(!native_ui_get_status().touch_released);
         assert(native_ui_start_failed(ESP_ERR_NO_MEM) == ESP_ERR_INVALID_STATE);
         assert(native_ui_run(&startup) == ESP_ERR_INVALID_STATE);
         await_count(&waits, 1);
@@ -283,6 +284,13 @@ int main(int argc, char **argv) {
         if (racer) join(racer);
         SetEvent(cleanup_gate);
         finish(thread, stop_error, stop_error == ESP_OK);
+        if (!strcmp(test, "touch-error")) {
+            // A late controller cleanup acknowledgement remains observable
+            // even after the display owner has exited.
+            assert(!native_ui_get_status().touch_released);
+            native_ui_touch_released();
+            assert(native_ui_get_status().touch_released);
+        }
     }
     puts(test);
     return 0;

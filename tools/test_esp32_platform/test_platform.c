@@ -177,8 +177,19 @@ static void test_ota(esp_err_t expected, unsigned expected_state, unsigned expec
 static jmp_buf parked;
 static int system_result, user_result, unmount_result;
 static bool mounted[2];
+static esp_err_t ui_startup_result;
+static bool retain_ui_resources;
 
 void app_main(void);
+
+/* Isolate the B1 owner tests from the B2 service implementation. */
+esp_err_t native_ui_startup(bool *quiesced) {
+    assert(mounted[MODULA_STORAGE_SYSTEM] && mounted[MODULA_STORAGE_USER]);
+    *quiesced = ui_startup_result != ESP_OK && !retain_ui_resources;
+    esp_err_t result = modula_platform_report_startup(MODULA_STARTUP_DISPLAY, ui_startup_result);
+    if (result != ESP_OK) return result;
+    return modula_platform_report_startup(MODULA_STARTUP_TOUCH, ESP_OK);
+}
 
 int modula_storage_mount(modula_storage_volume volume) {
     assert(volume == MODULA_STORAGE_SYSTEM || volume == MODULA_STORAGE_USER);
@@ -256,6 +267,15 @@ static void test_startup(const char *scenario) {
         nvs_cleanup_result = ESP_ERR_INVALID_STATE;
         expected = event_result;
         expected_trace = "PNEnW";
+    } else if (strcmp(scenario, "ui-failure-released") == 0) {
+        ui_startup_result = ESP_FAIL;
+        expected = ESP_FAIL;
+        expected_trace = "PNESUusenW";
+    } else if (strcmp(scenario, "ui-failure-retained") == 0) {
+        ui_startup_result = ESP_FAIL;
+        retain_ui_resources = true;
+        expected = ESP_FAIL;
+        expected_trace = "PNESUW";
     } else {
         assert(!"Unknown startup scenario");
     }
@@ -270,16 +290,18 @@ static void test_startup(const char *scenario) {
     if (expected == ESP_OK) {
         assert(mounted[MODULA_STORAGE_SYSTEM] && mounted[MODULA_STORAGE_USER]);
         assert(modula_platform_confirm_boot() == ESP_ERR_INVALID_STATE);
-        // The actual app_main has reported both storage checks, and only those.
+        // The actual app_main has reported storage and invoked the mocked UI
+        // stage, which reports display and touch. The other four checks are pending.
         for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); ++i) {
-            if (checks[i] == MODULA_STARTUP_SYSTEM_STORAGE || checks[i] == MODULA_STARTUP_USER_STORAGE) continue;
+            if (checks[i] == MODULA_STARTUP_SYSTEM_STORAGE || checks[i] == MODULA_STARTUP_USER_STORAGE ||
+                checks[i] == MODULA_STARTUP_DISPLAY || checks[i] == MODULA_STARTUP_TOUCH) continue;
             assert(!modula_platform_ready());
             assert(modula_platform_report_startup(checks[i], ESP_OK) == ESP_OK);
         }
         assert(modula_platform_ready());
     } else {
-        assert(!mounted[MODULA_STORAGE_USER]);
-        assert(mounted[MODULA_STORAGE_SYSTEM] == (unmount_result != 0));
+        assert(mounted[MODULA_STORAGE_USER] == retain_ui_resources);
+        assert(mounted[MODULA_STORAGE_SYSTEM] == (unmount_result != 0 || retain_ui_resources));
         expect_failure(expected);
     }
     assert_no_ota();

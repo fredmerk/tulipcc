@@ -5,6 +5,7 @@
 #include "freertos/task.h"
 #include "native_platform.h"
 #include "native_storage.h"
+#include "native_ui.h"
 
 TaskHandle_t display_handle;
 
@@ -26,9 +27,10 @@ static void unmount_storage(modula_storage_volume volume, const char *label) {
     if (result != 0) printf("Storage unmount %s failed (%d)\n", label, result);
 }
 
-static esp_err_t start_platform_storage(void) {
+static esp_err_t start_native(void) {
     bool system_mounted = false;
     bool user_mounted = false;
+    bool quiesced = true;
     esp_err_t err = modula_platform_init();
     if (err == ESP_OK) {
         err = mount_storage(MODULA_STORAGE_SYSTEM, MODULA_STARTUP_SYSTEM_STORAGE,
@@ -38,8 +40,14 @@ static esp_err_t start_platform_storage(void) {
         err = mount_storage(MODULA_STORAGE_USER, MODULA_STARTUP_USER_STORAGE,
                             "vfs", &user_mounted);
     }
+    if (err == ESP_OK) {
+        err = native_ui_startup(&quiesced);
+    }
     if (err != ESP_OK) {
-        // No file handles or other services have been started at this stage.
+        if (!quiesced) {
+            puts("UI shutdown unconfirmed. Retaining display, storage and platform resources.");
+            return err;
+        }
         if (user_mounted) unmount_storage(MODULA_STORAGE_USER, "vfs");
         if (system_mounted) unmount_storage(MODULA_STORAGE_SYSTEM, "system");
         esp_err_t cleanup = modula_platform_cleanup_failed_startup();
@@ -49,9 +57,9 @@ static esp_err_t start_platform_storage(void) {
 }
 
 void app_main(void) {
-    esp_err_t result = start_platform_storage();
+    esp_err_t result = start_native();
     if (result == ESP_OK) {
-        puts("Modula platform and storage ready. Remaining startup pending.");
+        puts("Modula platform, storage, display and touch ready. Remaining startup pending.");
     } else {
         printf("Modula startup failed (%d)\n", result);
     }

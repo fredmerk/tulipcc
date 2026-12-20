@@ -17,6 +17,9 @@ typedef struct {
 } lv_indev_data_t;
 enum { LV_INDEV_TYPE_POINTER, LV_INDEV_STATE_RELEASED, LV_INDEV_STATE_PRESSED };
 #define LV_NO_TIMER_READY UINT32_MAX
+bool display_init(void);
+void display_teardown(void);
+void run_esp32s3_display(void *startup_task);
 void lv_init(void);
 void lv_deinit(void);
 void lv_tick_set_cb(uint32_t (*cb)(void));

@@ -28,6 +28,7 @@ set(DISPLAY_SOURCES
 idf_component_register(
     SRCS
         ${PORT_DIR}/native_main.c
+        ${PORT_DIR}/native_ui_startup.c
         ${PORT_DIR}/native_platform.c
         ${PORT_DIR}/native_storage.c
         ${PORT_DIR}/native_amy_storage.c
@@ -89,8 +90,6 @@ foreach(symbol IN ITEMS
     modula_storage_open
     modula_storage_read modula_storage_write modula_storage_seek
     modula_storage_sync modula_storage_close modula_storage_mkdir modula_storage_remove
-    display_init display_teardown run_esp32s3_display run_gt911
-    native_ui_prepare native_ui_start_failed native_ui_get_status native_ui_request_stop
     modula_module_count modula_module_at modula_module_load modula_module_activate
     modula_module_deactivate modula_module_unload
 )

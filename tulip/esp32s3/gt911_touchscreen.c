@@ -175,6 +175,7 @@ void run_gt911(void *param) {
     native_ui_report_touch(touch_result);
     if (param) xTaskNotifyGive((TaskHandle_t)param);
     if (touch_result != ESP_OK) {
+        native_ui_touch_released();
         vTaskDelete(NULL);
         return;
     }
@@ -275,6 +276,7 @@ void run_gt911(void *param) {
     #ifdef MODULA_NATIVE_LVGL
     gt911_held = 0;
     native_touch_close();
+    native_ui_touch_released();
     vTaskDelete(NULL);
     #endif
 }

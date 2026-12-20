@@ -21,7 +21,13 @@ typedef struct {
     esp_err_t error;
     esp_err_t touch_result;
     bool display_released;
+    bool touch_released;
 } native_ui_status;
+
+/* The startup owner allocates buffers, starts display and then touch, and
+ * reports their actual readiness. On failure, quiesced indicates whether
+ * buffers and both consumers have been safely released. */
+esp_err_t native_ui_startup(bool *quiesced);
 
 /* All functions use non-audio task context. Once per boot, before creating
  * the existing display task. The startup caller owns the shared display
@@ -44,6 +50,9 @@ esp_err_t native_ui_request_stop(void);
  * queue fails the UI explicitly, since silently dropping a release is unsafe. */
 esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed);
 void native_ui_report_touch(esp_err_t result);
+/* GT911 calls this after releasing its resources and making its final
+ * startup notification, before deleting itself. No further publication. */
+void native_ui_touch_released(void);
 
 /* Platform implementation in esp32s3_display.c. Only native_ui_run calls
  * these, on the task/core that owns the panel. */

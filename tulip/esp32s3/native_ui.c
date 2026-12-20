@@ -77,6 +77,13 @@ void native_ui_report_touch(esp_err_t result) {
     xSemaphoreGive(mutex);
 }
 
+void native_ui_touch_released(void) {
+    if (!mutex) return;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    status.touch_released = true;
+    xSemaphoreGive(mutex);
+}
+
 esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed) {
     if (!mutex) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(mutex, portMAX_DELAY);
