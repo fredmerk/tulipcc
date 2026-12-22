@@ -14,7 +14,7 @@ if ($Native) {
     if ($Flash) { throw 'Native linkage build has no hardware startup yet.' }
     if ($PrepareOnly) { exit 0 }
     & $tulipPython (Join-Path $env:IDF_PATH 'tools\idf.py') `
-        -B build/native -DMODULA_NATIVE=ON -DMICROPY_BOARD=TULIP4_R11 build
+        -B build/native -DMODULA_NATIVE=ON -DMODULA_NATIVE_AUDIO=OFF -DMICROPY_BOARD=TULIP4_R11 build
     exit $LASTEXITCODE
 }
 

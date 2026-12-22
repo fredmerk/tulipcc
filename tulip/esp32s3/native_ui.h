@@ -29,6 +29,10 @@ typedef struct {
  * buffers and both consumers have been safely released. */
 esp_err_t native_ui_startup(bool *quiesced);
 
+/* Startup owner only, after a successful native_ui_startup(), when a later
+ * startup stage fails. False retains the buffers for unconfirmed consumers. */
+bool native_ui_shutdown(void);
+
 /* All functions use non-audio task context. Once per boot, before creating
  * the existing display task. The startup caller owns the shared display
  * buffers and initializes them first. */

@@ -60,6 +60,7 @@ struct mock_task {
     volatile LONG state;
 };
 static struct mock_task owner;
+void park_main(void);
 
 TaskHandle_t xTaskGetCurrentTaskHandle(void) {
     return current_task ? current_task : &owner;
@@ -131,6 +132,7 @@ TickType_t xTaskGetTickCount(void) { return (TickType_t)GetTickCount64(); }
 void vTaskSuspend(TaskHandle_t task) {
     assert(!task);
     TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    if (self == &owner) park_main();  // app_main parking its owner task.
     assert(self->role == RENDER || self->role == FILL);
     // The production task has already published its final ack. Simulate a
     // delayed suspend to prove the owner also checks the actual task state.
@@ -949,6 +951,8 @@ static void test_native_audio_stalled_render(void) {
            NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS);
 }
 
+#include "test_native_main.inc"
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     InitializeCriticalSection(&render_lock);
@@ -986,6 +990,14 @@ int main(int argc, char **argv) {
         assert(native_audio_stop() == AMY_ESP_ERR_DRIVER_STATE);
         assert(native_audio_get_state() == NATIVE_AUDIO_RETAINED && read_long(&channels) == 1);
         puts("Native owner treats ambiguous driver ownership as terminal and retained");
+        return 0;
+    }
+    if (argc == 2 && !strncmp(argv[1], "main-", 5)) {
+        InterlockedExchange(&expected_capture, 0);
+        if (!strcmp(argv[1], "main-runtime")) test_main_runtime();
+        else if (!strcmp(argv[1], "main-start-failure")) test_main_start_failure();
+        else if (!strcmp(argv[1], "main-start-retained")) test_main_start_retained();
+        else return 2;
         return 0;
     }
     assert(argc == 1);

@@ -54,6 +54,10 @@ static bool stop_ui(bool touch_started) {
     }
 }
 
+bool native_ui_shutdown(void) {
+    return stop_ui(true);
+}
+
 esp_err_t native_ui_startup(bool *quiesced) {
     *quiesced = true;
     if (!display_init()) {

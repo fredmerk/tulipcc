@@ -1,0 +1,202 @@
+/* SPDX-License-Identifier: MIT */
+/* Actual audio-enabled native_main.c over the actual native_audio.c, module
+ * slot and patched backend. Included by test_backend.c; one mode per process. */
+#include <setjmp.h>
+#include "native_platform.h"
+#include "native_storage.h"
+#include "native_ui.h"
+
+#define MAIN_FAULT_BIT (1u << 31)
+
+enum {
+    BASE_CHECKS = MODULA_STARTUP_DISPLAY | MODULA_STARTUP_TOUCH |
+                  MODULA_STARTUP_SYSTEM_STORAGE | MODULA_STARTUP_USER_STORAGE,
+};
+
+void app_main(void);
+
+/* Platform, storage and UI boundaries. The disabled default path and the real
+ * platform module are covered by tools/test_esp32_platform. */
+static jmp_buf main_parked;
+static unsigned passed_checks, mounted_volumes, platform_cleanups, ui_shutdowns;
+static bool platform_failed, ui_running;
+static unsigned owner_step;
+
+esp_err_t modula_platform_init(void) { return ESP_OK; }
+
+esp_err_t modula_platform_report_startup(modula_startup_check check, esp_err_t result) {
+    if (platform_failed) return ESP_FAIL;
+    if (result != ESP_OK) {
+        platform_failed = true;
+        return result;
+    }
+    passed_checks |= check;
+    return ESP_OK;
+}
+
+esp_err_t modula_platform_cleanup_failed_startup(void) {
+    assert(platform_failed && !ui_running && !mounted_volumes);
+    ++platform_cleanups;
+    return ESP_OK;
+}
+
+int modula_storage_mount(modula_storage_volume volume) {
+    mounted_volumes |= 1u << volume;
+    return 0;
+}
+
+int modula_storage_unmount(modula_storage_volume volume) {
+    assert(platform_failed && !ui_running);
+    mounted_volumes &= ~(1u << volume);
+    return 0;
+}
+
+esp_err_t native_ui_startup(bool *quiesced) {
+    *quiesced = false;
+    ui_running = true;
+    assert(modula_platform_report_startup(MODULA_STARTUP_DISPLAY, ESP_OK) == ESP_OK);
+    return modula_platform_report_startup(MODULA_STARTUP_TOUCH, ESP_OK);
+}
+
+bool native_ui_shutdown(void) {
+    // Audio is fully released before any earlier stage is unwound.
+    assert(platform_failed && ui_running);
+    assert(native_audio_get_state() == NATIVE_AUDIO_STOPPED && !amy_esp_platform_owned());
+    ui_running = false;
+    ++ui_shutdowns;
+    return true;
+}
+
+static void reset_main_mocks(void) {
+    passed_checks = mounted_volumes = platform_cleanups = ui_shutdowns = owner_step = 0;
+    platform_failed = ui_running = false;
+}
+
+void park_main(void) { longjmp(main_parked, 1); }
+
+static DWORD WINAPI release_later(LPVOID arg) {
+    struct delayed_release *release = arg;
+    Sleep(3000);  // After the first release attempt, before the next one.
+    release_gate(release->gate, release->hold);
+    return 0;
+}
+
+static void run_app_main(void) {
+    if (!setjmp(main_parked)) app_main();
+}
+
+static void expect_audio_running(void) {
+    expect_native(NATIVE_AUDIO_RUNNING);
+    assert(passed_checks == (BASE_CHECKS | MODULA_STARTUP_AUDIO) && !platform_failed);
+}
+
+static BaseType_t deliver_fault(uint32_t *value) {
+    assert((uint32_t)read_long(&fault_bits) == MAIN_FAULT_BIT);
+    assert(read_long(&fault_notifications) == 1);
+    *value = MAIN_FAULT_BIT;
+    return pdTRUE;
+}
+
+static void inject_write_fault(void) {
+    reset_fault_notifications();
+    InterlockedExchange(&fault, WRITE_SHORT);
+    wait_event(fault_event);
+    InterlockedExchange(&fault, NONE);
+}
+
+/* Scripts the owner's waits; each step checks the previous recovery. */
+BaseType_t xTaskNotifyWait(uint32_t clear_entry, uint32_t clear_exit, uint32_t *value,
+                           TickType_t ticks) {
+    assert(xTaskGetCurrentTaskHandle() == &owner);
+    assert(!clear_entry && clear_exit == MAIN_FAULT_BIT);
+    switch (owner_step++) {
+    case 0:  // A counting UI notification is not a fault.
+        expect_audio_running();
+        assert(ticks == portMAX_DELAY);
+        *value = 1;
+        return pdTRUE;
+    case 1:
+        assert(ticks == portMAX_DELAY);
+        inject_write_fault();
+        return deliver_fault(value);
+    case 2:
+        expect_audio_running();
+        assert(ticks == portMAX_DELAY && native_audio_first_fault() == AMY_ESP_ERR_IO);
+        stall_render_and_wait_fault();
+        return deliver_fault(value);
+    case 3:  // Retained: a timed wait, and nothing restarted.
+        assert(native_audio_get_state() == NATIVE_AUDIO_RETAINED && ticks == 1000);
+        assert(read_long(&instrument_active) && read_long(&core_allocated));
+        assert(read_long(&tasks) == 2);
+        release_gate(render_gate, &hold_render);
+        return pdFALSE;
+    case 4:
+        expect_audio_running();
+        assert(ticks == portMAX_DELAY);
+        inject_write_fault();  // The restart budget is now exhausted.
+        return deliver_fault(value);
+    default:
+        assert(!"Owner waited after the terminal result");
+        return pdFALSE;
+    }
+}
+
+static void test_main_runtime(void) {
+    reset_main_mocks();
+    run_app_main();
+    assert(owner_step == 5);
+    assert(native_audio_get_state() == NATIVE_AUDIO_STOPPED);
+    check_released();
+    // The audio gate closes; a runtime failure does not unwind UI or storage.
+    assert(platform_failed && ui_running && !ui_shutdowns && !platform_cleanups);
+    assert(mounted_volumes);
+    puts("Main owner: fault wake, no restart while retained, terminal stop passed");
+}
+
+static void expect_unwound(void) {
+    assert(native_audio_get_state() == NATIVE_AUDIO_STOPPED);
+    check_released();
+    assert(platform_failed && !(passed_checks & MODULA_STARTUP_AUDIO));
+    assert(!ui_running && ui_shutdowns == 1 && !mounted_volumes && platform_cleanups == 1);
+    assert(!owner_step);
+}
+
+static void test_main_start_failure(void) {
+    reset_main_mocks();
+    InterlockedExchange(&fault, CREATE_FILL);
+    run_app_main();
+    InterlockedExchange(&fault, NONE);
+    expect_unwound();
+
+    reset_main_mocks();
+    InterlockedExchange(&fail_instrument_activate, 1);
+    run_app_main();
+    InterlockedExchange(&fail_instrument_activate, 0);
+    expect_unwound();
+    puts("Main startup failure released audio, then UI, storage and platform");
+}
+
+static void test_main_start_retained(void) {
+    reset_main_mocks();
+    reset_gate(write_gate, write_entered, &hold_write);
+    run_app_main();
+    assert(native_audio_get_state() == NATIVE_AUDIO_RETAINED);
+    check_retained();
+    assert(platform_failed && ui_running && !ui_shutdowns && mounted_volumes);
+    assert(!platform_cleanups && !owner_step);
+    release_gate(write_gate, &hold_write);
+    assert(native_audio_stop() == AMY_OK);
+    check_released();
+
+    // Released between bounded attempts: the normal unwind then runs.
+    reset_main_mocks();
+    reset_gate(write_gate, write_entered, &hold_write);
+    struct delayed_release release = { .gate = write_gate, .hold = &hold_write };
+    HANDLE helper = CreateThread(NULL, 0, release_later, &release, 0, NULL);
+    assert(helper);
+    run_app_main();
+    wait_event(helper);
+    CloseHandle(helper);
+    expect_unwound();
+    puts("Main startup timeout retained everything until release was confirmed");
+}

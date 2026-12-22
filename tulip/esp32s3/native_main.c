@@ -6,6 +6,9 @@
 #include "native_platform.h"
 #include "native_storage.h"
 #include "native_ui.h"
+#ifdef MODULA_NATIVE_AUDIO
+#include "native_audio.h"
+#endif
 
 TaskHandle_t display_handle;
 
@@ -27,6 +30,46 @@ static void unmount_storage(modula_storage_volume volume, const char *label) {
     if (result != 0) printf("Storage unmount %s failed (%d)\n", label, result);
 }
 
+#ifdef MODULA_NATIVE_AUDIO
+/* The main task is the only audio control owner. The fault bit is out of reach
+ * of the counting notifications that UI startup sends to the same task. */
+#define AUDIO_FAULT_BIT (UINT32_C(1) << 31)
+enum { AUDIO_RETRY_MS = 1000 };
+
+static esp_err_t start_audio(void) {
+    // AMY_OK means a submitted first block and an active instrument.
+    amy_err_t result = native_audio_start(xTaskGetCurrentTaskHandle(), AUDIO_FAULT_BIT);
+    if (result != AMY_OK) printf("Native audio startup failed (%d)\n", result);
+    return modula_platform_report_startup(MODULA_STARTUP_AUDIO,
+                                          result == AMY_OK ? ESP_OK : ESP_FAIL);
+}
+
+// Releases a failed startup without restarting. False retains everything.
+static bool release_audio(void) {
+    for (unsigned attempt = 0; attempt < NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS; ++attempt) {
+        if (attempt) vTaskDelay(pdMS_TO_TICKS(AUDIO_RETRY_MS));
+        if (native_audio_stop() == AMY_OK) return true;
+    }
+    return false;
+}
+
+// Returns only after the service's recovery budget is exhausted.
+static void own_audio(void) {
+    TickType_t wait = portMAX_DELAY;
+    for (;;) {
+        uint32_t events = 0;
+        if (xTaskNotifyWait(0, AUDIO_FAULT_BIT, &events, wait) == pdTRUE &&
+            !(events & AUDIO_FAULT_BIT)) continue;
+        // The service never restarts while earlier resources are retained.
+        amy_err_t result = native_audio_recover();
+        if (result == NATIVE_AUDIO_ERR_TERMINAL) break;
+        wait = result == AMY_OK ? portMAX_DELAY : pdMS_TO_TICKS(AUDIO_RETRY_MS);
+    }
+    printf("Native audio stopped after fault %d\n", native_audio_first_fault());
+    (void)modula_platform_report_startup(MODULA_STARTUP_AUDIO, ESP_FAIL);
+}
+#endif
+
 static esp_err_t start_native(void) {
     bool system_mounted = false;
     bool user_mounted = false;
@@ -43,9 +86,16 @@ static esp_err_t start_native(void) {
     if (err == ESP_OK) {
         err = native_ui_startup(&quiesced);
     }
+#ifdef MODULA_NATIVE_AUDIO
+    if (err == ESP_OK) {
+        err = start_audio();
+        // Unwind in reverse order, only past resources confirmed released.
+        if (err != ESP_OK) quiesced = release_audio() && native_ui_shutdown();
+    }
+#endif
     if (err != ESP_OK) {
         if (!quiesced) {
-            puts("UI shutdown unconfirmed. Retaining display, storage and platform resources.");
+            puts("Shutdown unconfirmed. Retaining resources, storage and platform.");
             return err;
         }
         if (user_mounted) unmount_storage(MODULA_STORAGE_USER, "vfs");
@@ -59,7 +109,12 @@ static esp_err_t start_native(void) {
 void app_main(void) {
     esp_err_t result = start_native();
     if (result == ESP_OK) {
+#ifdef MODULA_NATIVE_AUDIO
+        puts("Modula platform, storage, display, touch and audio ready. Remaining startup pending.");
+        own_audio();
+#else
         puts("Modula platform, storage, display and touch ready. Remaining startup pending.");
+#endif
     } else {
         printf("Modula startup failed (%d)\n", result);
     }

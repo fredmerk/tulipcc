@@ -74,12 +74,20 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
 
 # M1-011G native-r11: preserve AMY's Tulip-specific allocation and placement
 # policies, except in the two translation units with VM parser branches.
+# Audio startup stays out of the image until the B3C-2 target gates pass.
+option(MODULA_NATIVE_AUDIO "Start native I2S audio and Juno at boot" OFF)
+if(MODULA_NATIVE_AUDIO)
+    message(WARNING "Native audio startup is enabled. Do not flash before the B3C-2 gates pass.")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE MODULA_NATIVE_AUDIO)
+endif()
+
 set(AMY_R11_SOURCES ${AMY_SOURCES})
 list(REMOVE_ITEM AMY_R11_SOURCES ${AMY_SOURCE_DIR}/amy_midi.c ${AMY_SOURCE_DIR}/parse.c)
 set_source_files_properties(${AMY_R11_SOURCES}
     ${TULIP_SHARED_DIR}/amy_connector.c
     ${TULIP_SHARED_DIR}/modula/juno_module.c
     ${PORT_DIR}/native_audio.c
+    ${PORT_DIR}/native_main.c
     PROPERTIES COMPILE_DEFINITIONS TULIP)
 set_source_files_properties(${LVGL_SOURCES} ${DISPLAY_SOURCES}
     PROPERTIES COMPILE_OPTIONS "-include;${LVGL_DIR}/src/lv_conf_internal.h")

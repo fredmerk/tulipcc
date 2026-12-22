@@ -203,5 +203,16 @@ int main(int argc, char **argv) {
         if (test == DISPLAY_STOP_TIMEOUT || test == TOUCH_STOP_TIMEOUT) assert(ticks - stop_tick == 15000);
     }
     printf("UI startup %s passed (result %d, quiesced %d, ticks %u)\n", argv[1], result, quiesced, (unsigned)ticks);
+
+    // A later startup stage can fail after a successful UI startup.
+    if (test == SUCCESS || test == SPURIOUS_WAKE) {
+        bool retain = test == SPURIOUS_WAKE;
+        if (retain) test = TOUCH_STOP_TIMEOUT;
+        report_error = ESP_FAIL;
+        assert(native_ui_shutdown() == !retain);
+        assert(stop_requested && buffers == retain && teardown_calls == !retain);
+        if (retain) assert(ticks - stop_tick == 15000);
+        printf("UI shutdown after later failure passed (retained %d)\n", retain);
+    }
     return 0;
 }
