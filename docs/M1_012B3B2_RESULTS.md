@@ -1,8 +1,66 @@
-# M1-012B3B2 — Reversible R11 I2S fault-validation procedure
+# M1-012B3B2 — Reversible R11 I2S fault-validation procedure and results
 
-**Status — prepared for human approval.** No device has been contacted.
-The following procedure is for a later explicitly authorized hardware
-session. Native audio activation remains deferred.
+**Status — hardware validation passed on December 21, 2026, based on the
+operator report; raw evidence reconciliation pending.** The
+[hardware validation result](#hardware-validation-result--2026-12-21) is
+recorded first. The later sections retain the artifact inspection,
+procedure and offline checks as prepared before the hardware session. Any
+repeat hardware session requires new explicit approval. Native audio
+activation remains deferred.
+
+## Hardware validation result — 2026-12-21
+
+**Provenance:** the results and procedure deviation in this section were
+reported by the operator, who performed the validation on another
+workstation. The raw evidence is not available on the documentation
+workstation and has **not been independently inspected**. No hardware
+access, build or test was repeated to prepare this record.
+
+| Item | Operator-reported result |
+| --- | --- |
+| Hardware | TULIP4_R11, ESP32-S3 |
+| Target DMA descriptor and buffer array fault cases | PASS |
+| Target PM lock fault, mutex release and new-channel retry | PASS |
+| Test execution | Completed within 972 ms |
+| Authorized write range | `[0x3A0000, 0x3D7000)` |
+| Pre-boot flash verification | Passed |
+| Post-test flash verification | Passed |
+| Protected flash regions | All remained intact |
+| Flash restoration | Complete 32 MiB verified byte-for-byte |
+| Restored flash SHA-256 | `e66ba89afbddeb65382988e450c1e543b78d47bc9d1d84af7208feaf4cdb73aa` |
+| Original backups | Both preserved |
+| Normal Tulip operation | Confirmed by the operator |
+
+The reported write range matches the OTA 1 footprint calculated under
+[Execution strategy](#execution-strategy). This is a comparison with this
+document only, not an inspection of the session's plan.
+
+### Procedure deviation
+
+Opening the serial monitor triggered a boot despite `--no-reset`. Both
+expected results were captured. No second test boot was attempted. A future
+procedure must not assume that `--no-reset` prevents a boot when the monitor
+opens.
+
+### Raw evidence reconciliation — pending
+
+The original evidence files are retained on the other workstation:
+
+- `hardware-validation-results.md`
+- `test-boot-console-transcript.txt`
+
+Reconciliation must compare these files with the results above and establish
+the details absent from the report: tested repository revision and dirty
+state, test image SHA-256, device identity and security preflight, selected
+OTA slot, original backup hashes and their agreement with the restored hash,
+test application banner and exact pass messages.
+
+### Validation scope
+
+The standalone test configures I2S channels but never enables one or starts
+AMY. The reported pass covers the targeted SDK allocation and PM lock failure
+paths. It does not validate the AMY backend on target, I2S timing, audio task
+scheduling or acknowledged audio shutdown.
 
 ## Inspected artifacts and compatibility
 
@@ -369,4 +427,6 @@ The complete backup is available for a separately reviewed recovery.
 Evidence is under `tulip/esp32s3/build/m1-012b3b2/`, including the
 compatibility-only build log, candidate image, and
 `offline-plan-tests.log`. The pinned SDK installation remains clean.
-The next step is human approval for the read-only device preflight.
+At preparation time, the next step was human approval for the read-only
+device preflight. The later outcome is recorded in the
+[hardware validation result](#hardware-validation-result--2026-12-21).
