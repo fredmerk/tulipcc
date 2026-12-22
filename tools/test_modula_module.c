@@ -9,6 +9,7 @@ enum { SMALL_SIZE = 3, LARGE_SIZE = MODULA_MODULE_STATE_CAPACITY };
 static unsigned char *slot_address;
 static bool fail_init;
 static bool fail_activate;
+static bool fail_deactivate;
 static bool corrupt_on_activate;
 static char calls[32];
 static size_t call_count;
@@ -47,10 +48,15 @@ static bool activate(unsigned char *state) {
     return true;
 }
 
-static void deactivate(unsigned char *state) {
+static bool deactivate(unsigned char *state) {
     assert(state[0] == 2);
+    if (fail_deactivate) {
+        record_call('x');
+        return false;
+    }
     state[0] = 1;
     record_call('p');
+    return true;
 }
 
 static void deinit(unsigned char *state) {
@@ -133,6 +139,12 @@ static void test_lifecycle(void) {
     assert(modula_module_activate() == MODULA_MODULE_OK);
     assert(modula_module_activate() == MODULA_MODULE_BAD_STATE);
     assert(modula_module_unload() == MODULA_MODULE_BAD_STATE);
+    // A failed deactivation keeps the module active and retryable.
+    fail_deactivate = true;
+    assert(modula_module_deactivate() == MODULA_MODULE_DEACTIVATE_FAILED);
+    assert(modula_module_unload() == MODULA_MODULE_BAD_STATE);
+    assert(modula_module_activate() == MODULA_MODULE_BAD_STATE);
+    fail_deactivate = false;
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
     assert(modula_module_activate() == MODULA_MODULE_OK);
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
@@ -144,7 +156,7 @@ static void test_lifecycle(void) {
     assert(modula_module_unload() == MODULA_MODULE_OK);
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     assert(modula_module_unload() == MODULA_MODULE_OK);
-    assert(strcmp(calls, "iiaapapdIapdid") == 0);
+    assert(strcmp(calls, "iiaaxpapdIapdid") == 0);
 }
 
 static void test_corruption(bool before_callback) {

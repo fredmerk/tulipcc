@@ -32,6 +32,7 @@ idf_component_register(
         ${PORT_DIR}/native_platform.c
         ${PORT_DIR}/native_storage.c
         ${PORT_DIR}/native_amy_storage.c
+        ${PORT_DIR}/native_audio.c
         ${LITTLEFS_DIR}/lfs2.c
         ${LITTLEFS_DIR}/lfs2_util.c
         ${AMY_SOURCES}
@@ -78,6 +79,7 @@ list(REMOVE_ITEM AMY_R11_SOURCES ${AMY_SOURCE_DIR}/amy_midi.c ${AMY_SOURCE_DIR}/
 set_source_files_properties(${AMY_R11_SOURCES}
     ${TULIP_SHARED_DIR}/amy_connector.c
     ${TULIP_SHARED_DIR}/modula/juno_module.c
+    ${PORT_DIR}/native_audio.c
     PROPERTIES COMPILE_DEFINITIONS TULIP)
 set_source_files_properties(${LVGL_SOURCES} ${DISPLAY_SOURCES}
     PROPERTIES COMPILE_OPTIONS "-include;${LVGL_DIR}/src/lv_conf_internal.h")
@@ -86,6 +88,8 @@ set_source_files_properties(${LVGL_SOURCES} ${DISPLAY_SOURCES}
 foreach(symbol IN ITEMS
     run_amy amy_stop amy_core_init amy_core_deinit
     amy_esp_audio_start amy_esp_audio_stop amy_esp_audio_status
+    native_audio_start native_audio_recover native_audio_stop
+    native_audio_get_state native_audio_first_fault
     modula_platform_ready
     modula_platform_confirm_boot
     modula_storage_open

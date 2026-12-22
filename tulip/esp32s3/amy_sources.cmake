@@ -3,7 +3,8 @@
 set(AMY_CORE_PREPARE ${CMAKE_CURRENT_LIST_DIR}/../../tools/prepare_amy_core.py)
 set(AMY_CORE_PATCHES
     ${CMAKE_CURRENT_LIST_DIR}/../../tools/amy_core_init_a3bd14b.patch
-    ${CMAKE_CURRENT_LIST_DIR}/../../tools/amy_esp_i2s_a3bd14b.patch)
+    ${CMAKE_CURRENT_LIST_DIR}/../../tools/amy_esp_i2s_a3bd14b.patch
+    ${CMAKE_CURRENT_LIST_DIR}/../../tools/amy_lifecycle_b3c1a_a3bd14b.patch)
 set(AMY_SOURCE_DIR ${CMAKE_BINARY_DIR}/amy_core)
 if(NOT CMAKE_SCRIPT_MODE_FILE)
     file(GLOB AMY_CORE_ORIGINALS CONFIGURE_DEPENDS

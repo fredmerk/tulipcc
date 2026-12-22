@@ -4,6 +4,9 @@
 #include "amy_connector.h"
 
 enum { JUNO_CHANNEL = 1 };
+/* Far above one render block on either target, but bounded for the control
+ * owner when a render worker stalls while holding the render lock. */
+enum { JUNO_LOCK_TIMEOUT_MS = 100 };
 
 static bool juno_init(unsigned char *state) {
     *state = JUNO_CHANNEL;
@@ -34,7 +37,13 @@ static void juno_release(uint8_t channel) {
 
 static bool juno_activate(unsigned char *state) {
     uint8_t channel = *state;
-    amy_grab_render_lock();
+    // The render lock exists only while the core is initialized. The pin
+    // keeps ESP core teardown away until this instrument is released.
+    if (amy_core_pin() != AMY_OK) return false;
+    if (!amy_try_grab_render_lock(JUNO_LOCK_TIMEOUT_MS)) {
+        amy_core_unpin();
+        return false;
+    }
     bool activated = false;
     if (!instrument_number_exists(channel, NULL)) {
         tulip_start_juno(channel);
@@ -42,13 +51,17 @@ static bool juno_activate(unsigned char *state) {
         if (!activated) juno_release(channel);
     }
     amy_release_render_lock();
+    if (!activated) amy_core_unpin();
     return activated;
 }
 
-static void juno_deactivate(unsigned char *state) {
-    amy_grab_render_lock();
+static bool juno_deactivate(unsigned char *state) {
+    // The active pin keeps the core and its render lock valid here.
+    if (!amy_try_grab_render_lock(JUNO_LOCK_TIMEOUT_MS)) return false;
     juno_release(*state);
     amy_release_render_lock();
+    amy_core_unpin();
+    return true;
 }
 
 static void juno_deinit(unsigned char *state) {

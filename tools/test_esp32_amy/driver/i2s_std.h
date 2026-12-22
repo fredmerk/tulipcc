@@ -13,6 +13,7 @@ enum {
 typedef struct {
     int id, role;
     unsigned dma_desc_num, dma_frame_num;
+    bool auto_clear_after_cb, auto_clear_before_cb;
 } i2s_chan_config_t;
 typedef struct {
     struct { unsigned sample_rate_hz; } clk_cfg;

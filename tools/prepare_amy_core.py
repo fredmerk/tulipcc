@@ -13,6 +13,7 @@ AMY = ROOT / "amy"
 PATCHES = (
     ROOT / "tools/amy_core_init_a3bd14b.patch",
     ROOT / "tools/amy_esp_i2s_a3bd14b.patch",
+    ROOT / "tools/amy_lifecycle_b3c1a_a3bd14b.patch",
 )
 
 

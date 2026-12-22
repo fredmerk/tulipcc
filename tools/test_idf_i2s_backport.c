@@ -42,7 +42,7 @@ typedef struct channel {
         unsigned desc_num, buf_size;
     } dma;
     int dir, state, mode, mutex;
-    void *mode_info, *pm_lock;
+    void *mode_info, *pm_lock, *dma_chan;
 } *i2s_chan_handle_t;
 
 static unsigned attempt, fail_at, live;
@@ -97,8 +97,13 @@ static esp_err_t i2s_std_set_clock(i2s_chan_handle_t handle, const void *cfg) {
 static esp_err_t i2s_std_set_gpio(i2s_chan_handle_t handle, const void *cfg) {
     (void)handle; (void)cfg; return ESP_OK;
 }
+/* The SDK error path keeps this interrupt/DMA channel until i2s_del_channel(),
+ * so a second initialization of the same handle would acquire another one. */
 static esp_err_t i2s_init_dma_intr(i2s_chan_handle_t handle, unsigned flags) {
-    (void)handle; (void)flags; return ESP_OK;
+    (void)flags;
+    assert(!handle->dma_chan);
+    handle->dma_chan = tracked_calloc(1, 1);
+    return ESP_OK;
 }
 static esp_err_t esp_pm_lock_create(esp_pm_lock_type_t type, int arg,
                                    const char *name, void **lock) {
@@ -119,6 +124,15 @@ static void assert_empty(i2s_chan_handle_t channel) {
     assert(!channel->dma.desc && !channel->dma.bufs);
     assert(channel->dma.buf_size == 0);
     assert(live == 0);
+}
+
+/* Releases what standard-mode initialization acquired, as i2s_del_channel() does. */
+static void delete_channel(i2s_chan_handle_t channel) {
+    tracked_free(channel->mode_info);
+    tracked_free(channel->pm_lock);
+    tracked_free(channel->dma_chan);
+    assert(i2s_free_dma_desc(channel) == ESP_OK);
+    memset(channel, 0, sizeof(*channel));
 }
 
 int main(void) {
@@ -147,20 +161,21 @@ int main(void) {
     puts("14 DMA allocation failures, independent NULL cleanup, retry and teardown passed");
 
     i2s_std_config_t config = {0};
-    channel.state = I2S_CHAN_STATE_REGISTER;
+    struct channel failed = { .dir = I2S_DIR_TX, .state = I2S_CHAN_STATE_REGISTER };
     fail_pm = true;
-    assert(i2s_channel_init_std_mode(&channel, &config) == ESP_ERR_NO_MEM);
+    assert(i2s_channel_init_std_mode(&failed, &config) == ESP_ERR_NO_MEM);
     assert(mutex_releases == 1 && !mutex_held);
-    assert(channel.state == I2S_CHAN_STATE_REGISTER && !channel.pm_lock);
-    tracked_free(channel.mode_info);
-    channel.mode_info = NULL;
+    assert(failed.state == I2S_CHAN_STATE_REGISTER && !failed.pm_lock && failed.dma_chan);
+    delete_channel(&failed);
     assert(!live);
+    // Retry on a newly created channel, as the target test and AMY require.
     fail_pm = false;
-    assert(i2s_channel_init_std_mode(&channel, &config) == ESP_OK);
-    assert(mutex_releases == 2 && !mutex_held && channel.state == I2S_CHAN_STATE_READY);
-    tracked_free(channel.mode_info);
-    tracked_free(channel.pm_lock);
+    struct channel fresh = { .dir = I2S_DIR_TX, .state = I2S_CHAN_STATE_REGISTER };
+    assert(i2s_channel_init_std_mode(&fresh, &config) == ESP_OK);
+    assert(mutex_releases == 2 && !mutex_held && fresh.state == I2S_CHAN_STATE_READY);
+    assert(fresh.pm_lock && fresh.dma_chan);
+    delete_channel(&fresh);
     assert(!live);
-    puts("PM allocation failure returns OOM, releases mutex and supports successful initialization");
+    puts("PM allocation failure returns OOM and releases the mutex; deletion and a new channel succeed");
     return 0;
 }

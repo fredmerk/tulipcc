@@ -10,6 +10,8 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "driver/i2s_std.h"
+#include "modula/module_registry.h"
+#include "native_audio.h"
 
 enum { OWNER, RENDER, FILL, ROLE_COUNT };
 enum Fault {
@@ -32,6 +34,9 @@ static volatile LONG hold_render, hold_write, hold_park[ROLE_COUNT];
 static volatile LONG request_self_stop, self_stop_rejected;
 static volatile LONG expected_capture;
 static volatile LONG legacy;
+static HANDLE fault_event;
+static volatile LONG fault_bits, fault_notifications;
+static volatile LONG instrument_active, fail_instrument_activate;
 
 static LONG read_long(volatile LONG *value) {
     return InterlockedCompareExchange(value, 0, 0);
@@ -155,6 +160,17 @@ void vTaskDelete(TaskHandle_t task) {
     InterlockedDecrement(&tasks);
 }
 
+// Native owner notification. Only an AMY audio task may raise it.
+BaseType_t xTaskNotify(TaskHandle_t task, uint32_t value, eNotifyAction action) {
+    TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    assert(task == &owner && action == eSetBits && value);
+    assert(self->role == RENDER || self->role == FILL);
+    InterlockedOr(&fault_bits, (LONG)value);
+    InterlockedIncrement(&fault_notifications);
+    SetEvent(fault_event);
+    return pdPASS;
+}
+
 SemaphoreHandle_t xSemaphoreCreateBinary(void) {
     assert(!completion);
     if (failing(CREATE_SEM)) return NULL;
@@ -202,6 +218,8 @@ esp_err_t i2s_new_channel(const i2s_chan_config_t *config, i2s_chan_handle_t *tx
                          i2s_chan_handle_t *rx) {
     assert(config->id == I2S_NUM_AUTO && config->role == I2S_ROLE_MASTER);
     assert(config->dma_desc_num == 6 && config->dma_frame_num == 256);
+    // Sent DMA buffers must be zeroed so a stopped writer leaves silence.
+    assert(config->auto_clear_after_cb && !config->auto_clear_before_cb);
     assert(tx && !!rx == !!read_long(&expected_capture));
     assert(!*tx && (!rx || !*rx));
     if (failing(NEW_TX)) return ESP_ERR_NO_MEM;
@@ -312,10 +330,19 @@ void oscs_deinit(void) {
 }
 void global_deinit(void) {
     assert_no_consumers();
+    assert(!read_long(&instrument_active));  // Never free a core an instrument uses.
     assert(InterlockedExchange(&core_allocated, 0) == 1);
 }
 void amy_grab_render_lock(void) { EnterCriticalSection(&render_lock); }
 void amy_release_render_lock(void) { LeaveCriticalSection(&render_lock); }
+bool amy_try_grab_render_lock(uint32_t timeout_ms) {
+    ULONGLONG start = GetTickCount64();
+    while (!TryEnterCriticalSection(&render_lock)) {
+        if (GetTickCount64() - start >= timeout_ms) return false;
+        Sleep(1);
+    }
+    return true;
+}
 void amy_execute_deltas(void) {
     assert(read_long(&core_allocated));
     InterlockedExchange(&rendered_cores, 0);
@@ -383,6 +410,47 @@ void parse_transfer_message(char *message, uint16_t len) {
     (void)message; (void)len; assert(0);
 }
 void handle_ticks_message(char *message) { (void)message; assert(0); }
+
+/* A registered "juno" with the production instrument's core pin and bounded
+ * render-lock protocol. Engine access asserts that the core is still alive. */
+enum { INSTRUMENT_LOCK_MS = 100 };
+static bool test_instrument_init(unsigned char *state) { state[0] = 0; return true; }
+static void test_instrument_deinit(unsigned char *state) { assert(state[0] == 0); }
+static bool test_instrument_activate(unsigned char *state) {
+    if (amy_core_pin() != AMY_OK) return false;
+    if (!amy_try_grab_render_lock(INSTRUMENT_LOCK_MS)) {
+        amy_core_unpin();
+        return false;
+    }
+    assert(read_long(&core_allocated));
+    bool activated = !read_long(&fail_instrument_activate);
+    amy_release_render_lock();
+    if (!activated) {
+        amy_core_unpin();
+        return false;
+    }
+    state[0] = 1;
+    InterlockedExchange(&instrument_active, 1);
+    return true;
+}
+static bool test_instrument_deactivate(unsigned char *state) {
+    assert(state[0] == 1);
+    if (!amy_try_grab_render_lock(INSTRUMENT_LOCK_MS)) return false;
+    assert(read_long(&core_allocated));
+    amy_release_render_lock();
+    amy_core_unpin();
+    state[0] = 0;
+    InterlockedExchange(&instrument_active, 0);
+    return true;
+}
+static const modula_module_descriptor test_instrument = {
+    .identifier = "juno", .name = "Juno test", .version = "1",
+    .state_size = 1, .state_alignment = 1,
+    .init = test_instrument_init, .deinit = test_instrument_deinit,
+    .activate = test_instrument_activate, .deactivate = test_instrument_deactivate,
+};
+static const modula_module_descriptor *const test_instruments[] = { &test_instrument };
+const modula_module_registry modula_instruments = { test_instruments, 1 };
 
 static amy_config_t config(bool capture) {
     amy_config_t c = amy_default_config();
@@ -698,6 +766,189 @@ static void test_legacy_modes(void) {
     puts("Legacy synchronous I2S and caller-paced non-I2S success modes passed");
 }
 
+static void reset_fault_notifications(void) {
+    ResetEvent(fault_event);
+    InterlockedExchange(&fault_bits, 0);
+    InterlockedExchange(&fault_notifications, 0);
+}
+
+static volatile LONG notified_fault;
+static void *volatile notified_context;
+static void record_fault(amy_err_t error, void *context) {
+    TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    assert(self->role == RENDER || self->role == FILL);
+    InterlockedExchange(&notified_fault, error);
+    notified_context = context;
+    InterlockedIncrement(&fault_notifications);
+    SetEvent(fault_event);
+}
+
+static void test_fault_notifier(void) {
+    static int marker;
+    reset_fault_notifications();
+    assert(amy_esp_audio_set_fault_notifier(record_fault, &marker) == AMY_OK);
+    // Owner-detected failures are returned directly, without a notification.
+    InterlockedExchange(&fault, CREATE_FILL);
+    assert(amy_esp_audio_start(config(false)) == AMY_ESP_ERR_TASK);
+    InterlockedExchange(&fault, NONE);
+    check_released();
+    assert(!read_long(&fault_notifications) && amy_esp_audio_fault() == AMY_ESP_ERR_TASK);
+
+    assert(amy_esp_audio_start(config(false)) == AMY_OK);
+    assert(amy_esp_audio_fault() == AMY_OK);
+    assert(amy_esp_audio_set_fault_notifier(NULL, NULL) == AMY_CORE_ERR_BUSY);
+    InterlockedExchange(&fault, WRITE_SHORT);
+    wait_event(fault_event);
+    InterlockedExchange(&fault, NONE);
+    assert(read_long(&notified_fault) == AMY_ESP_ERR_IO && notified_context == &marker);
+    assert(amy_esp_audio_stop() == AMY_OK);
+    check_released();
+    // One notification per start; the cause survives the successful stop.
+    assert(read_long(&fault_notifications) == 1 && amy_esp_audio_fault() == AMY_ESP_ERR_IO);
+    assert(amy_esp_audio_start(config(false)) == AMY_OK);
+    assert(amy_esp_audio_fault() == AMY_OK);
+    assert(amy_esp_audio_stop() == AMY_OK);
+    check_released();
+    assert(amy_esp_audio_set_fault_notifier(NULL, NULL) == AMY_OK);
+    puts("Audio-task fault notified once with its cause; owner failures returned directly");
+}
+
+static void test_pinned_core(void) {
+    assert(amy_core_pin() == AMY_CORE_ERR_NOT_READY);
+    assert(amy_esp_audio_start(config(false)) == AMY_OK);
+    assert(amy_core_pin() == AMY_OK);
+    // The backend is released, but a pinned core is never freed.
+    assert(amy_esp_audio_stop() == AMY_CORE_ERR_BUSY);
+    assert(!read_long(&tasks) && !completion && !read_long(&channels));
+    assert(read_long(&core_allocated) && !amy_esp_platform_owned());
+    assert(amy_core_deinit() == AMY_CORE_ERR_BUSY);
+    assert(amy_esp_audio_start(config(false)) == AMY_CORE_ERR_BUSY);
+    amy_core_unpin();
+    assert(amy_esp_audio_stop() == AMY_OK);
+    check_released();
+
+    InterlockedExchange(&legacy, 1);
+    assert(amy_start_with_core_check(config(false)) == AMY_OK);
+    assert(amy_core_pin() == AMY_OK);
+    assert(amy_stop_checked() == AMY_CORE_ERR_BUSY);
+    assert(read_long(&core_allocated) && !read_long(&tasks));
+    amy_core_unpin();
+    assert(amy_stop_checked() == AMY_OK);
+    check_released();
+    InterlockedExchange(&legacy, 0);
+    puts("Pinned core retained after backend release; unpinned retry released it");
+}
+
+enum { NATIVE_FAULT_BIT = 1u << 2 };
+
+static void expect_native(native_audio_state expected) {
+    assert(native_audio_get_state() == expected);
+    if (expected == NATIVE_AUDIO_RUNNING) {
+        assert(read_long(&instrument_active) && amy_esp_audio_status() == AMY_OK);
+        assert(amy_core_deinit() == AMY_CORE_ERR_BUSY);
+    }
+}
+
+static void inject_runtime_fault(void) {
+    reset_fault_notifications();
+    InterlockedExchange(&fault, WRITE_SHORT);
+    wait_event(fault_event);
+    InterlockedExchange(&fault, NONE);
+    assert(read_long(&fault_bits) == NATIVE_FAULT_BIT && read_long(&fault_notifications) == 1);
+}
+
+static void test_native_audio_cycle(void) {
+    InterlockedExchange(&expected_capture, 0);
+    reset_fault_notifications();
+    assert(native_audio_start(NULL, NATIVE_FAULT_BIT) == AMY_ESP_ERR_CONFIG);
+    assert(native_audio_start(&owner, NATIVE_FAULT_BIT) == AMY_OK);
+    expect_native(NATIVE_AUDIO_RUNNING);
+    assert(native_audio_start(&owner, NATIVE_FAULT_BIT) == AMY_CORE_ERR_BUSY);
+    assert(native_audio_recover() == AMY_OK);  // No fault recorded: stale wake.
+    assert(native_audio_stop() == AMY_OK);
+    expect_native(NATIVE_AUDIO_STOPPED);
+    assert(!read_long(&instrument_active));
+    check_released();
+    assert(native_audio_recover() == AMY_OK && !read_long(&fault_notifications));
+
+    InterlockedExchange(&fail_instrument_activate, 1);
+    assert(native_audio_start(&owner, NATIVE_FAULT_BIT) == NATIVE_AUDIO_ERR_MODULE);
+    InterlockedExchange(&fail_instrument_activate, 0);
+    expect_native(NATIVE_AUDIO_STOPPED);
+    check_released();
+    assert(native_audio_start(&owner, NATIVE_FAULT_BIT) == AMY_OK);  // Slot was unloaded.
+    assert(native_audio_stop() == AMY_OK);
+    check_released();
+    puts("Native audio owner start/stop and instrument activation failure passed");
+}
+
+static void test_native_audio_runtime_fault(void) {
+    assert(native_audio_start(&owner, NATIVE_FAULT_BIT) == AMY_OK);
+    for (unsigned restart = 1; restart <= NATIVE_AUDIO_MAX_RESTARTS; ++restart) {
+        inject_runtime_fault();
+        assert(native_audio_recover() == AMY_OK);
+        expect_native(NATIVE_AUDIO_RUNNING);
+        assert(native_audio_first_fault() == AMY_ESP_ERR_IO);
+    }
+    inject_runtime_fault();
+    assert(native_audio_recover() == NATIVE_AUDIO_ERR_TERMINAL);
+    expect_native(NATIVE_AUDIO_STOPPED);
+    check_released();
+    assert(native_audio_recover() == NATIVE_AUDIO_ERR_TERMINAL);
+    assert(native_audio_first_fault() == AMY_ESP_ERR_IO);
+    assert(native_audio_stop() == AMY_OK);
+    printf("Runtime fault notified the owner; %d bounded restarts, then terminal stop\n",
+           NATIVE_AUDIO_MAX_RESTARTS);
+}
+
+static void stall_render_and_wait_fault(void) {
+    reset_fault_notifications();
+    reset_gate(render_gate, render_entered, &hold_render);
+    wait_event(render_entered);
+    wait_event(fault_event);  // The fill task's bounded join reports the stall.
+    assert(amy_esp_audio_fault() == AMY_ESP_ERR_TIMEOUT);
+}
+
+static void expect_retained_instrument(void) {
+    expect_native(NATIVE_AUDIO_RETAINED);
+    assert(read_long(&instrument_active) && read_long(&core_allocated));
+    assert(read_long(&tasks) == 2 && amy_core_deinit() == AMY_CORE_ERR_BUSY);
+}
+
+static void test_native_audio_stalled_render(void) {
+    assert(native_audio_start(&owner, NATIVE_FAULT_BIT) == AMY_OK);
+    stall_render_and_wait_fault();
+    // The fill task still holds the render lock: bounded deactivation fails,
+    // the stop deadline expires, and everything stays retained.
+    ULONGLONG started = GetTickCount64();
+    assert(native_audio_recover() == AMY_ESP_ERR_TIMEOUT);
+    ULONGLONG elapsed = GetTickCount64() - started;
+    assert(elapsed >= 1000 && elapsed < 2500);
+    expect_retained_instrument();
+    release_gate(render_gate, &hold_render);
+    assert(native_audio_recover() == AMY_OK);
+    expect_native(NATIVE_AUDIO_RUNNING);
+    assert(native_audio_first_fault() == AMY_ESP_ERR_TIMEOUT);
+    assert(native_audio_stop() == AMY_OK);
+    check_released();
+
+    assert(native_audio_start(&owner, NATIVE_FAULT_BIT) == AMY_OK);
+    stall_render_and_wait_fault();
+    for (unsigned attempt = 0; attempt < NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS; ++attempt) {
+        assert(native_audio_recover() == AMY_ESP_ERR_TIMEOUT);
+    }
+    started = GetTickCount64();
+    assert(native_audio_recover() == NATIVE_AUDIO_ERR_TERMINAL);
+    assert(GetTickCount64() - started < 50);  // No further engine or driver calls.
+    expect_retained_instrument();
+    release_gate(render_gate, &hold_render);
+    assert(native_audio_stop() == AMY_OK);
+    assert(!read_long(&instrument_active));
+    check_released();
+    printf("Stalled render: bounded instrument lock, retained resources, %d release attempts\n",
+           NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     InitializeCriticalSection(&render_lock);
@@ -714,6 +965,8 @@ int main(int argc, char **argv) {
         assert(park_gate[role] && park_entered[role]);
     }
     assert(write_gate && write_entered && render_gate && render_entered && done_dropped);
+    fault_event = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(fault_event);
     if (argc == 2 && !strcmp(argv[1], "pm-retain")) {
         InterlockedExchange(&fault, INIT_PM_OOM);
         assert(amy_esp_audio_start(config(false)) == AMY_ESP_ERR_DRIVER_STATE);
@@ -722,6 +975,18 @@ int main(int argc, char **argv) {
         assert(amy_esp_audio_stop() == AMY_ESP_ERR_DRIVER_STATE);
         puts("Ambiguous SDK configuration OOM retained without deleting mutex/channel");
         return 0;  // Isolated process models the required external recovery.
+    }
+    if (argc == 2 && !strcmp(argv[1], "native-pm-retain")) {
+        InterlockedExchange(&expected_capture, 0);
+        InterlockedExchange(&fault, INIT_PM_OOM);
+        assert(native_audio_start(&owner, NATIVE_FAULT_BIT) == AMY_ESP_ERR_DRIVER_STATE);
+        assert(native_audio_get_state() == NATIVE_AUDIO_RETAINED);
+        check_retained();
+        assert(native_audio_recover() == NATIVE_AUDIO_ERR_TERMINAL);
+        assert(native_audio_stop() == AMY_ESP_ERR_DRIVER_STATE);
+        assert(native_audio_get_state() == NATIVE_AUDIO_RETAINED && read_long(&channels) == 1);
+        puts("Native owner treats ambiguous driver ownership as terminal and retained");
+        return 0;
     }
     assert(argc == 1);
     test_config_guard();
@@ -743,6 +1008,11 @@ int main(int argc, char **argv) {
     assert(!read_long(&midi_starts) && !read_long(&transfers));
     test_legacy();
     test_legacy_modes();
+    test_fault_notifier();
+    test_pinned_core();
+    test_native_audio_cycle();
+    test_native_audio_runtime_fault();
+    test_native_audio_stalled_render();
     printf("Driver release failures, repeated cycles, and %ld consumer-quiescence checks passed\n",
            read_long(&release_checks));
     return 0;

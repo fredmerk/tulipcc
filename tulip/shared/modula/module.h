@@ -19,7 +19,9 @@ typedef struct {
     bool (*init)(unsigned char *state);
     void (*deinit)(unsigned char *state);
     bool (*activate)(unsigned char *state);
-    void (*deactivate)(unsigned char *state);
+    /* False keeps the module active, for example when a bounded engine lock
+     * cannot be acquired. The owner may retry or retain it. */
+    bool (*deactivate)(unsigned char *state);
 } modula_module_descriptor;
 
 typedef enum {
@@ -29,6 +31,7 @@ typedef enum {
     MODULA_MODULE_INIT_FAILED,
     MODULA_MODULE_CORRUPT,
     MODULA_MODULE_ACTIVATE_FAILED,
+    MODULA_MODULE_DEACTIVATE_FAILED,
 } modula_module_result;
 
 size_t modula_module_count(void);

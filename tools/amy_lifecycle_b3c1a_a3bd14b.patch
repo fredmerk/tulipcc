@@ -1,0 +1,257 @@
+diff --git a/amy.c b/amy.c
+--- a/amy.c
++++ b/amy.c
+@@ -133,6 +133,7 @@ typedef emscripten_lock_t amy_lock_t;
+ static bool lock_init(amy_lock_t *l) { emscripten_lock_init(l); return true; }
+ static void lock_deinit(amy_lock_t *l) { (void)l; }
+ static void lock_take(amy_lock_t *l) { emscripten_lock_busyspin_wait_acquire(l, 100); }
++static bool lock_try(amy_lock_t *l, uint32_t ms) { return emscripten_lock_busyspin_wait_acquire(l, ms); }
+ static void lock_give(amy_lock_t *l) { emscripten_lock_release(l); }
+ #define AMY_THREAD_LOCAL AMY_TLS
+ 
+@@ -141,14 +142,34 @@ typedef CRITICAL_SECTION amy_lock_t;
+ static bool lock_init(amy_lock_t *l) { return InitializeCriticalSectionAndSpinCount(l, 0) != 0; }
+ static void lock_deinit(amy_lock_t *l) { DeleteCriticalSection(l); }
+ static void lock_take(amy_lock_t *l) { EnterCriticalSection(l); }
++// Critical sections have no timed acquire. Control callers only.
++static bool lock_try(amy_lock_t *l, uint32_t ms) {
++    ULONGLONG start = GetTickCount64();
++    while (!TryEnterCriticalSection(l)) {
++        if (GetTickCount64() - start >= ms) return false;
++        Sleep(1);
++    }
++    return true;
++}
+ static void lock_give(amy_lock_t *l) { LeaveCriticalSection(l); }
+ #define AMY_THREAD_LOCAL AMY_TLS
+ 
+ #elif defined _POSIX_THREADS
++#include <unistd.h>
++// ESP-IDF also takes this branch. Its pthread_mutex_timedlock derives ticks
++// from CLOCK_REALTIME, so a clock step could make that wait unbounded.
+ typedef pthread_mutex_t amy_lock_t;
+ static bool lock_init(amy_lock_t *l) { return pthread_mutex_init(l, NULL) == 0; }
+ static void lock_deinit(amy_lock_t *l) { pthread_mutex_destroy(l); }
+ static void lock_take(amy_lock_t *l) { pthread_mutex_lock(l); }
++// Sleeping 1 ms retries, bounded by count. Control callers only.
++static bool lock_try(amy_lock_t *l, uint32_t ms) {
++    for (uint32_t waited = 0; pthread_mutex_trylock(l) != 0; ++waited) {
++        if (waited >= ms) return false;
++        usleep(1000);
++    }
++    return true;
++}
+ static void lock_give(amy_lock_t *l) { pthread_mutex_unlock(l); }
+ #define AMY_THREAD_LOCAL AMY_TLS
+ 
+@@ -162,6 +183,9 @@ typedef SemaphoreHandle_t amy_lock_t;
+ static bool lock_init(amy_lock_t *l) { *l = xSemaphoreCreateMutex(); return *l != NULL; }
+ static void lock_deinit(amy_lock_t *l) { vSemaphoreDelete(*l); *l = NULL; }
+ static void lock_take(amy_lock_t *l) { xSemaphoreTake(*l, portMAX_DELAY); }
++static bool lock_try(amy_lock_t *l, uint32_t ms) {
++    return xSemaphoreTake(*l, pdMS_TO_TICKS(ms)) == pdTRUE;
++}
+ static void lock_give(amy_lock_t *l) { xSemaphoreGive(*l); }
+ #define AMY_THREAD_LOCAL AMY_TLS
+ 
+@@ -171,6 +195,7 @@ typedef int amy_lock_t;
+ static bool lock_init(amy_lock_t *l) { (void)l; return true; }
+ static void lock_deinit(amy_lock_t *l) { (void)l; }
+ static void lock_take(amy_lock_t *l) { (void)l; }
++static bool lock_try(amy_lock_t *l, uint32_t ms) { (void)l; (void)ms; return true; }
+ static void lock_give(amy_lock_t *l) { (void)l; }
+ // No threads to tell apart, and no promise of thread-local storage.
+ #define AMY_THREAD_LOCAL
+@@ -198,6 +223,17 @@ void amy_release_render_lock() {
+     if (--render_lock_depth == 0)
+         lock_give(&amy_render_lock);
+ }
++// Bounded form for a control owner that must not wait on a stalled render.
++// On success it nests and is released exactly like amy_grab_render_lock().
++bool amy_try_grab_render_lock(uint32_t timeout_ms) {
++    if (render_lock_depth > 0) {
++        ++render_lock_depth;
++        return true;
++    }
++    if (!lock_try(&amy_render_lock, timeout_ms)) return false;
++    render_lock_depth = 1;
++    return true;
++}
+ 
+ static bool locks_initialized = false;
+ 
+diff --git a/amy.h b/amy.h
+--- a/amy.h
++++ b/amy.h
+@@ -448,6 +448,8 @@ typedef int amy_err_t;
+ #define AMY_CORE_ERR_ALLOC (-1)
+ #define AMY_CORE_ERR_LOCK (-2)
+ #define AMY_CORE_ERR_BUSY (-3)
++// Modula M1-012B3C-1a: core pin requested without an initialized core.
++#define AMY_CORE_ERR_NOT_READY (-4)
+ 
+ #ifndef MAX
+ #define MAX(a, b) ((a) > (b) ? (a) : (b))
+@@ -1287,6 +1289,8 @@ void amy_release_lock();
+ // a patch load; recursive for its owner. Take it before the queue lock.
+ void amy_grab_render_lock();
+ void amy_release_render_lock();
++// Bounded acquisition for control owners; false on timeout, with no change.
++bool amy_try_grab_render_lock(uint32_t timeout_ms);
+ void amy_deltas_reset();
+ void add_delta_to_queue(struct delta *d, struct delta **queue);
+ void amy_add_event_internal(amy_event *e, uint16_t base_osc);
+@@ -1380,6 +1384,10 @@ int amy_parse_message(char * message, amy_event *e);
+ // MIDI, file hooks, default synths or startup bleep are started by core_init.
+ amy_err_t amy_core_init(amy_config_t);
+ amy_err_t amy_core_deinit(void);
++// The serialized core owner pins the core while an instrument holds engine
++// state. On ESP, amy_core_deinit() and amy_esp_audio_stop() keep a pinned core.
++amy_err_t amy_core_pin(void);
++void amy_core_unpin(void);
+ // Legacy startup with a checked core result and checked ESP backend readiness.
+ amy_err_t amy_start_with_core_check(amy_config_t);
+ void amy_start(amy_config_t);
+@@ -1398,10 +1406,17 @@ void amy_stop();
+ 
+ // Serialized owner API for background I2S, without MIDI or file hook setup.
+ // A failed start/stop can retain the core; retry stop before another start.
++// Stop returns AMY_CORE_ERR_BUSY after releasing the backend if the core is pinned.
+ amy_err_t amy_esp_audio_start(amy_config_t config);
+ amy_err_t amy_esp_audio_stop(void);
+ // AMY_OK after the first rendered block is submitted; later failures revoke readiness.
+ amy_err_t amy_esp_audio_status(void);
++// Called once per start, on the AMY audio task that records the first runtime
++// failure. It must not block, allocate or call AMY. Set only while stopped.
++typedef void (*amy_esp_audio_fault_fn)(amy_err_t fault, void *context);
++amy_err_t amy_esp_audio_set_fault_notifier(amy_esp_audio_fault_fn fn, void *context);
++// First failure since the last start, kept after stop until the next start.
++amy_err_t amy_esp_audio_fault(void);
+ amy_err_t amy_stop_checked(void);  // legacy owner, checked stop result
+ 
+ // Platform lifecycle used after checked core initialization.
+diff --git a/api.c b/api.c
+--- a/api.c
++++ b/api.c
+@@ -568,11 +568,23 @@ extern void miniaudio_stop();
+ // Core ownership belongs to the caller until the backend is started.
+ static int amy_started = 0;
+ static bool amy_core_ready = false;
++// Owner-context count of instruments that still reference the core.
++static int amy_core_pins = 0;
+ #ifdef ESP_PLATFORM
+ static bool esp_audio_owned = false;
+ static bool esp_legacy_midi_started = false;
+ #endif
+ 
++amy_err_t amy_core_pin(void) {
++    if (!amy_core_ready) return AMY_CORE_ERR_NOT_READY;
++    ++amy_core_pins;
++    return AMY_OK;
++}
++
++void amy_core_unpin(void) {
++    if (amy_core_pins > 0) --amy_core_pins;
++}
++
+ amy_err_t amy_core_init(amy_config_t c) {
+     if (amy_core_ready) return AMY_CORE_ERR_BUSY;
+     amy_err_t result = global_init(c);
+@@ -591,12 +603,15 @@ amy_err_t amy_core_deinit(void) {
+     if (amy_started) return AMY_CORE_ERR_BUSY;
+ #ifdef ESP_PLATFORM
+     if (amy_esp_platform_owned()) return AMY_CORE_ERR_BUSY;
++    // An active instrument still references engine state and the render lock.
++    if (amy_core_pins) return AMY_CORE_ERR_BUSY;
+ #endif
+     if (amy_core_ready) {
+         oscs_deinit();
+         global_deinit();
+         amy_core_ready = false;
+     }
++    amy_core_pins = 0;
+     return AMY_OK;
+ }
+ 
+@@ -626,8 +641,10 @@ amy_err_t amy_esp_audio_stop(void) {
+     if (!esp_audio_owned) return AMY_OK;
+     amy_err_t result = amy_esp_platform_stop();
+     if (result != AMY_OK) return result;
+-    esp_audio_owned = false;
+-    return amy_core_deinit();
++    // A pinned core stays owned; stop again after the instrument releases it.
++    result = amy_core_deinit();
++    if (result == AMY_OK) esp_audio_owned = false;
++    return result;
+ }
+ #endif
+ 
+@@ -683,7 +700,9 @@ amy_err_t amy_stop_checked(void) {
+         esp_legacy_midi_started = false;
+     }
+     amy_started = 0;
+-    return amy_core_deinit();
++    result = amy_core_deinit();
++    if (result != AMY_OK) amy_started = 1;  // Keep ownership for a retry.
++    return result;
+ }
+ #endif
+ 
+diff --git a/i2s.c b/i2s.c
+--- a/i2s.c
++++ b/i2s.c
+@@ -121,6 +121,9 @@ amy_err_t esp32_setup_i2s(void) {
+     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+     chan_cfg.dma_desc_num = AMY_I2S_DMA_BLOCKS;
+     chan_cfg.dma_frame_num = AMY_BLOCK_SIZE;
++    // Zero each DMA buffer once sent, before it is returned to the writer, so
++    // a stopped or failed writer leaves silence instead of a replayed ring.
++    chan_cfg.auto_clear_after_cb = true;
+     if (tx_handle || rx_handle) return AMY_CORE_ERR_BUSY;
+     // IDF may publish TX successfully and then fail RX allocation. The
+     // non-NULL returned handles remain owned even on an error result.
+@@ -188,6 +191,7 @@ amy_err_t esp32_setup_i2s(void) {
+     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_SLAVE);  // ************* I2S_ROLE_SLAVE - needs external I2S clock input.
+     chan_cfg.dma_desc_num = AMY_I2S_DMA_BLOCKS;
+     chan_cfg.dma_frame_num = AMY_BLOCK_SIZE;
++    chan_cfg.auto_clear_after_cb = true;  // Silence, not replay, after a failure.
+     if (tx_handle || rx_handle) return AMY_CORE_ERR_BUSY;
+     esp_err_t result = i2s_new_channel(&chan_cfg, &tx_handle, &rx_handle);
+     if (result != ESP_OK) return result;
+@@ -361,6 +365,9 @@ static bool esp_backend_owned;
+ static bool fill_parked;
+ static bool render_parked;
+ static bool render_exit;
++// Set by the owner while stopped; read by the audio tasks after their creation.
++static amy_esp_audio_fault_fn fault_notifier;
++static void *fault_context;
+ 
+ static bool backend_consumers_active(void) {
+     return amy_fill_buffer_handle || amy_render_handle ||
+@@ -378,9 +385,24 @@ static void request_stop(void) {
+ 
+ static void backend_fail(amy_err_t error) {
+     int expected = AMY_OK;
+-    __atomic_compare_exchange_n(&esp_audio_error, &expected, error, false,
+-                                __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
++    bool first = __atomic_compare_exchange_n(&esp_audio_error, &expected, error, false,
++                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+     request_stop();
++    // Owner-detected failures are returned directly. Only a failure found by
++    // an audio task needs to wake the owner, once per start.
++    if (first && fault_notifier && amy_esp_platform_is_audio_task())
++        fault_notifier(error, fault_context);
++}
++
++amy_err_t amy_esp_audio_set_fault_notifier(amy_esp_audio_fault_fn fn, void *context) {
++    if (amy_esp_platform_owned()) return AMY_CORE_ERR_BUSY;
++    fault_notifier = fn;
++    fault_context = context;
++    return AMY_OK;
++}
++
++amy_err_t amy_esp_audio_fault(void) {
++    return __atomic_load_n(&esp_audio_error, __ATOMIC_ACQUIRE);
+ }
+ 
+ bool amy_esp_platform_owned(void) {

@@ -93,9 +93,12 @@ modula_module_result modula_module_activate(void) {
 modula_module_result modula_module_deactivate(void) {
     modula_module_result result = require_phase(SLOT_ACTIVE);
     if (result != MODULA_MODULE_OK) return result;
-    loaded_module->deactivate(state_bytes);
+    bool deactivated = loaded_module->deactivate(state_bytes);
+    result = check_guards();
+    if (result != MODULA_MODULE_OK) return result;
+    if (!deactivated) return MODULA_MODULE_DEACTIVATE_FAILED;
     phase = SLOT_INACTIVE;
-    return check_guards();
+    return MODULA_MODULE_OK;
 }
 
 modula_module_result modula_module_unload(void) {

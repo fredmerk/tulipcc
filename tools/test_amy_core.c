@@ -196,6 +196,77 @@ static void test_juno(bool partial) {
            partial ? "30-oscillator rollback" : "six-voice activation");
 }
 
+static HANDLE lock_held, lock_release;
+
+static DWORD WINAPI hold_render_lock(LPVOID arg) {
+    (void)arg;
+    amy_grab_render_lock();
+    SetEvent(lock_held);
+    assert(WaitForSingleObject(lock_release, 5000) == WAIT_OBJECT_0);
+    amy_release_render_lock();
+    return 0;
+}
+
+// Another thread holds the render lock, as a stalled render block would.
+static HANDLE start_lock_holder(void) {
+    ResetEvent(lock_held);
+    ResetEvent(lock_release);
+    HANDLE holder = CreateThread(NULL, 0, hold_render_lock, NULL, 0, NULL);
+    assert(holder && WaitForSingleObject(lock_held, 5000) == WAIT_OBJECT_0);
+    return holder;
+}
+
+static void stop_lock_holder(HANDLE holder) {
+    SetEvent(lock_release);
+    assert(WaitForSingleObject(holder, 5000) == WAIT_OBJECT_0);
+    CloseHandle(holder);
+}
+
+static void assert_bounded_wait(ULONGLONG started) {
+    ULONGLONG elapsed = GetTickCount64() - started;
+    assert(elapsed >= 85 && elapsed < 1000);
+}
+
+static void test_juno_lock_contention(void) {
+    lock_held = CreateEvent(NULL, TRUE, FALSE, NULL);
+    lock_release = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(lock_held && lock_release);
+    // Without a core there is no render lock: activation fails before using it.
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_ACTIVATE_FAILED);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    HANDLE holder = start_lock_holder();
+    ULONGLONG started = GetTickCount64();
+    assert(modula_module_activate() == MODULA_MODULE_ACTIVATE_FAILED);
+    assert_bounded_wait(started);
+    assert(!instrument_number_exists(1, NULL));
+    stop_lock_holder(holder);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(instrument_get_num_voices(1, NULL) == 6);
+
+    holder = start_lock_holder();
+    started = GetTickCount64();
+    assert(modula_module_deactivate() == MODULA_MODULE_DEACTIVATE_FAILED);
+    assert_bounded_wait(started);
+    // Still active and retryable; nothing was released under contention.
+    assert(instrument_get_num_voices(1, NULL) == 6);
+    assert(modula_module_unload() == MODULA_MODULE_BAD_STATE);
+    stop_lock_holder(holder);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(!instrument_number_exists(1, NULL));
+    assert(amy_simple_fill_buffer() != NULL);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    CloseHandle(lock_held);
+    CloseHandle(lock_release);
+    puts("Juno render-lock contention: bounded activation/deactivation failure and retry passed");
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     // Distinguish the production malloc_caps call site from MinGW TLS/CRT
@@ -212,5 +283,6 @@ int main(void) {
     test_failures(config);
     test_juno(false);
     test_juno(true);
+    test_juno_lock_contention();
     return 0;
 }

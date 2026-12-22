@@ -22,13 +22,17 @@ def run():
     subprocess.run([
         str(GCC), "-std=gnu99", "-O0", "-g", "-ffunction-sections", "-fdata-sections",
         "-D", "ESP_PLATFORM", "-D", "TULIP", "-D", "CONFIG_PM_ENABLE=1",
+        "-D", "TULIP4_R11", "-D", "MAKERFABS",
         "-D", "__USE_MINGW_ANSI_STDIO=1", "-I" + str(MOCK),
         "-I" + str(ROOT / "tools/test_esp32_ui"), "-I" + str(CORE),
+        "-I" + str(ROOT / "tulip/shared"), "-I" + str(ROOT / "tulip/esp32s3"),
         str(MOCK / "test_backend.c"), str(CORE / "api.c"), str(CORE / "i2s.c"),
+        str(ROOT / "tulip/esp32s3/native_audio.c"),
+        str(ROOT / "tulip/shared/modula/module.c"),
         "-Wl,--gc-sections", "-lm", "-o", str(executable),
     ], env=env, check=True)
-    for args in ([], ["pm-retain"]):
-        subprocess.run([str(executable), *args], env=env, check=True, timeout=45)
+    for args in ([], ["pm-retain"], ["native-pm-retain"]):
+        subprocess.run([str(executable), *args], env=env, check=True, timeout=90)
 
 
 if __name__ == "__main__":
