@@ -1,8 +1,9 @@
 # M1-012B3C-1c — Standalone R11 audio validation preparation
 
-**Status — standalone image built and inspected offline, pending human review.** Target
-execution and all B3C-2 validation gates remain pending. The production
-native audio default is OFF.
+**Status — standalone image built and inspected offline, pending human review.**
+The B3B2 evidence has since been [independently reconciled](M1_012B3B2_RESULTS.md#independent-raw-evidence-reconciliation--m1-012b3c-2a)
+in B3C-2a. Standalone target execution and the remaining B3C-2 validation
+gates remain pending. The production native audio default is OFF.
 
 ## Identity and scope
 
@@ -85,9 +86,9 @@ The standalone test has no representative UI, display scanout or storage
 load, and its assertions and instrumentation alter execution time. The
 heap threshold is a deliberately small smoke-test tolerance selected for
 this isolated image, and any unexplained loss requires investigation.
-Actual integrated image validation, overload behavior, all required B3C-2
-timing and memory evidence and the prior raw hardware evidence review
-remain open. No production readiness gate has been removed.
+Actual integrated image validation, overload behavior and all required
+B3C-2 timing and memory evidence remain open. B3B2 raw evidence review is
+recorded in B3C-2a, pending human review of that reconciliation.
 
 ## Offline build and inspection
 
@@ -96,16 +97,22 @@ The initial debug-profile image was built successfully after adding the
 connector's existing IDF driver dependency. The review candidate is the
 separate performance-profile image `r11-perf/amy_r11_audio_test.bin`.
 
-From the repository root in a native Windows PowerShell process launched
-with `-NoProfile -ExecutionPolicy Bypass`:
+For future reproduction, from the repository root in a native Windows
+PowerShell process launched with `-NoProfile -ExecutionPolicy Bypass`.
+The activation script changes the current directory to `tulip/esp32s3`,
+so the paths below are resolved from the repository root beforehand. The
+existing reviewed `.bin` and `.elf` are available and require no rebuild
+for the next hardware session.
 
 ```powershell
-. .vscode/Enter-TulipIdf.ps1
-$testRoot = (Resolve-Path ../../tools/test_esp32_amy_target).Path.Replace('\','/')
-$profile = (Resolve-Path ../../tools/test_idf_i2s_target/sdkconfig.r11-validation).Path.Replace('\','/')
+$Repo = (Resolve-Path .).Path
+$testRoot = (Resolve-Path (Join-Path $Repo 'tools/test_esp32_amy_target')).Path.Replace('\','/')
+$profile = (Resolve-Path (Join-Path $Repo 'tools/test_idf_i2s_target/sdkconfig.r11-validation')).Path.Replace('\','/')
+$buildRoot = Join-Path $Repo 'tulip/esp32s3/build/m1-012b3c1c/r11-perf'
+. (Join-Path $Repo '.vscode/Enter-TulipIdf.ps1')
 $defaults = "$profile;$testRoot/sdkconfig.defaults"
 & $tulipPython (Join-Path $env:IDF_PATH 'tools/idf.py') -C $testRoot `
-    -B "$PWD/build/m1-012b3c1c/r11-perf" -D "SDKCONFIG_DEFAULTS=$defaults" build
+    -B $buildRoot -D "SDKCONFIG_DEFAULTS=$defaults" build
 if ($LASTEXITCODE -ne 0) { throw 'Standalone audio build failed' }
 ```
 
@@ -182,15 +189,33 @@ OTA slot chosen by the planner. The test's own bootloader, partition table,
 OTA data and full-project flash arguments stay on the host. Use a new local
 private backup directory for this run; do not reuse the existing B3B2 dumps.
 
+The B3C-2a procedure review verified that the existing performance-profile
+image and ELF match the SHA-256 values above, their app-only ranges fit both
+OTA slots and their mapped segments are compatible. The B3B2 installed
+bootloader was accepted through a documented, exact, session-specific
+exception after the original planner rejected it. If it remains installed,
+the unmodified planner will reject that identity again. Recheck the fresh
+backup bootloader against the verified references, reproduce the byte-level
+compatibility review as needed, and obtain a new explicit session-specific
+approval before proceeding with that exact identity. Use a freshly reviewed
+session-specific planner invocation with the new backup directory, new
+candidate hash and approved exact bootloader hash in that process only.
+The saved B3B2 `review_bootloader.py` has the historical session identities
+and output locations and serves as review evidence. The general planner
+allowlist remains unchanged.
+
 1. Obtain explicit approval for read-only device identification and backups.
-   Follow B3B2 step 1, substituting the B3C-1c `Backup`, `Image` and
-   `Expected` variables below before the commands. Keep its security,
+   Follow B3B2 step 1, substituting the B3C-1c `Backup`, `Image`, `Expected`
+   and `Link` variables below before the commands. Keep its security,
    chip revision, MAC, exact partition/bootloader, stable OTA and matching
    32 MiB backup checks. Inspect the chosen slot and plan. Any incompatible
    result requires review. Present the calculated range and backup hashes
    for approval before writing.
 2. With approval for the exact planned app-sector write and its restoration,
-   execute B3B2 step 2 (MAC, saved plan and payload hash rechecks, app-only
+   recheck the MAC, security and flash identity as in the actual B3B2
+   session. Take a fresh pre-write full-flash baseline using the command
+   below and require exact equality with the original backup. Then execute
+   B3B2 step 2 (MAC, saved plan and payload hash rechecks, app-only
    write, full flash readback and `written` verification). Require the
    entire outside range, including OTA metadata, unchanged. The test image
    never requests flash writes.
@@ -205,14 +230,27 @@ private backup directory for this run; do not reuse the existing B3B2 dumps.
    for review without normal boot or an automatic full-flash write. Preserve
    both dumps, all readbacks, plan, transcript and test artifacts.
 
-Replace the three corresponding assignments in B3B2 step 1 with the
+Replace the four corresponding assignments in B3B2 step 1 with the
 following values, keeping the existing `New-Item` for the new backup folder
-and all other preflight commands:
+and all other preflight commands. The actual B3B2 session used the stable
+115200 transfer rate after the 460800 attempt failed. Allow approximately
+51 minutes for each complete 32 MiB read at that rate, based on the earlier
+session. The 60-second boot observation limit below applies only to the
+application boot and test, with flash transfers outside that interval.
 
 ```powershell
 $Backup = Join-Path $Root ("tulip/esp32s3/build/m1-012b3c1c/device-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $Image = Join-Path $Root 'tulip/esp32s3/build/m1-012b3c1c/r11-perf/amy_r11_audio_test.bin'
 $Expected = '89286d9f2e4a35e95348e1f39196b6d19ef6580d076d8dc30f1d431143fde140'
+$Link = @('--chip','esp32s3','--port',$Port,'--baud','115200','--before','default_reset','--after','no_reset')
+```
+
+Immediately before B3B2 step 2, after re-identification and write approval:
+
+```powershell
+Invoke-ESPT @('read_flash','--flash_size','32MB','0x0','0x2000000',"$Backup/flash-prewrite-baseline.bin")
+& $Py $Planner restored $Backup "$Backup/flash-prewrite-baseline.bin"
+if ($LASTEXITCODE -ne 0) { throw 'Live baseline differs from original; stop for review' }
 ```
 
 After pre-boot verification, use the same confirmed UART0 interface at
@@ -233,7 +271,18 @@ try {
 } finally { Pop-Location }
 ```
 
-Use at most 30 s from the monitored boot to observe the test. Capture the
+Use at most **60 s from the monitored boot** to observe the test, with a
+progress check at 30 s. The earlier 30-second limit came from the shorter
+B3B2 SDK test and is insufficient as a conservative outer deadline for the
+full standalone AMY sequence. Eight checked start/stop cycles alone permit
+up to 25.6 s (2 s start and 1.2 s stop each). The six failed starts, the
+native service warm-up and recovery, two notification waits, retained
+release, heap checks, boot and console output add further time. The 60 s
+limit is an operator cutoff with margin. A worst-case bound for the complete
+sequence has yet to be established. All per-case assertions and timing
+criteria remain unchanged. If
+there is no final marker by 60 s, treat the run as incomplete and restore
+without another test reset. Capture the
 SDK banner identifying `amy_r11_audio_test`, `BEGIN M1-012B3C-1c R11 audio
 validation (app-only)`, every required case and timing/heap line, and the
 last two exact messages from the same boot:
@@ -258,10 +307,12 @@ actual capture timing and any limits of correlation to the software trace.
 
 The operator must provide the full transcript, device identity, original
 and restored flash hashes and all measured results for human review.
-B3C-2 also requires reconciliation of the earlier B3B2 raw hardware evidence,
-target validation of the interrupt clear cost, scheduler, render lock and
-notification timing, heap capabilities, I2S timing and acknowledged stop,
-then integrated firmware validation with explicit approval. Production
-audio remains OFF until its activation gate is approved.
+B3C-2a records the independent B3B2 raw evidence reconciliation. B3C-2
+still requires human review of that record, target validation of the public
+SDK allocation cases, interrupt clear cost, silent DMA output, scheduler,
+bounded render lock and notification timing, bounded recovery, heap
+capabilities, I2S timing and acknowledged stop, then integrated firmware
+validation with explicit approval. Production audio remains OFF until its
+activation gate is approved.
 
 No hardware access, flash, dependency update, commit or push was performed.

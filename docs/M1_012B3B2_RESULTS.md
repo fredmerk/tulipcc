@@ -1,7 +1,8 @@
 # M1-012B3B2 — Reversible R11 I2S fault-validation procedure and results
 
-**Status — hardware validation passed on December 21, 2026, based on the
-operator report; raw evidence reconciliation pending.** The
+**Status — hardware validation passed on December 21, 2026. Original local
+evidence was independently reconciled in M1-012B3C-2a on December 22, 2026,
+pending human review of the reconciliation.** The
 [hardware validation result](#hardware-validation-result--2026-12-21) is
 recorded first. The later sections retain the artifact inspection,
 procedure and offline checks as prepared before the hardware session. Any
@@ -10,11 +11,10 @@ activation remains deferred.
 
 ## Hardware validation result — 2026-12-21
 
-**Provenance:** the results and procedure deviation in this section were
-reported by the operator, who performed the validation on another
-workstation. The raw evidence is not available on the documentation
-workstation and has **not been independently inspected**. No hardware
-access, build or test was repeated to prepare this record.
+**Provenance:** the results and procedure deviation in this table were
+originally transcribed from the operator's report. The later independent
+reconciliation below compares the original local evidence with that report.
+No hardware access, build or test was repeated during reconciliation.
 
 | Item | Operator-reported result |
 | --- | --- |
@@ -32,8 +32,8 @@ access, build or test was repeated to prepare this record.
 | Normal Tulip operation | Confirmed by the operator |
 
 The reported write range matches the OTA 1 footprint calculated under
-[Execution strategy](#execution-strategy). This is a comparison with this
-document only, not an inspection of the session's plan.
+[Execution strategy](#execution-strategy) and the original session plan,
+both verified during independent reconciliation.
 
 ### Procedure deviation
 
@@ -42,18 +42,63 @@ expected results were captured. No second test boot was attempted. A future
 procedure must not assume that `--no-reset` prevents a boot when the monitor
 opens.
 
-### Raw evidence reconciliation — pending
+### Independent raw evidence reconciliation — M1-012B3C-2a
 
-The original evidence files are retained on the other workstation:
+**Result — confirmed.** Reviewed on December 22, 2026, using the original
+ignored local session directory
+`tulip/esp32s3/build/m1-012b3b2/device-20261221-192242/`. The recorded
+hardware session ran on `main` at
+`8c36a097078bc72b087d6581d5ddbf53db5bab08`, Modula `0.0.0-dev`, with the
+pre-existing untracked `.vscode/settings.json`. The preserved candidate's
+project description reports `tulip-windows-baseline-50-geda227b4-dirty`
+(build baseline `eda227b4a7a2109cbb75919be946bf952e0dd174`), target
+`esp32s3`. It predates the session commit. Reconciliation ran on
+`modula/m1-012b3c-native-audio-integration` at
+`75c4afd083ef13409c94c94df005f3c20180f4ba`, dirty with these documentation
+changes and the existing local settings. No source or binary was rebuilt.
 
-- `hardware-validation-results.md`
-- `test-boot-console-transcript.txt`
+| Check | Independent evidence and result |
+| --- | --- |
+| Device identity | Eleven saved identity, security, flash-ID and write logs agree on COM7, the same full approved MAC (suffix `d1:14`), ESP32-S3 revision 0.2. The original selected app contains the expected `TULIP4_R11` and `82e69df-dirty` identity strings. The operator records the CH340K bridge and target board. |
+| Security / flash | Initial and pre-write security and flash-ID records are identical. Both eFuse JSON files are byte-identical. All eleven readable fields agree: eFuse block revision 1.3, `FLASH_TYPE=1`, `SECURE_BOOT_EN=0`, `SPI_BOOT_CRYPT_CNT=0`, `SECURE_VERSION=0`, `ENABLE_SECURITY_DOWNLOAD=0`, `DIS_DOWNLOAD_MODE=0`. Security flags zero; 32 MiB octal flash, manufacturer `c2`, device `8039`, 3.3 V. Ordinary ROM download was permitted. |
+| Image identity | Candidate size 223,552 bytes, SHA-256 `286873212d1c735a2991758f2b9009637e493cd20beab95cf4155bda5c8323cb` matches the actual local candidate, plan and exact app bytes in both test readbacks. Parsed checksum `0x3e`, validation digest `2d16e6a0c4cc5fe7c02c590bb7903049d570ae5b3a1ce710e0567c88eab7d0b1` and mapped-segment alignment are valid. The original selected app checksum, digest and alignment also pass. The saved ELF SHA-256 `3a93f848b8701714ea6363682c7c0ea5481b6417b9ed54bd4b706470a7148a6e` agrees with the full image-info record and the abbreviated hash in the boot transcript. |
+| Installed bootloader and review | The initial exact-identity gate rejected the installed bootloader. Its 18,352-byte image is the exact original backup prefix and saved session reference, SHA-256 `51883a24c23e81a0944a6b720dd7a84fca776c6d9cb42b5c789d1037b9cb17ce`. Recomputed the checksum and appended digest and compared every byte to both known product bootloaders and the JSON review. The 42 legacy-reference and 43 native-reference differences are exclusively 9/10 compile-timestamp bytes, one checksum byte and 32 digest bytes. All executable segments, non-timestamp configuration and other bytes match. The preflight and operator reports document the human-approved exception for this exact image and session only. The original planner SHA-256 `bd31b6278868bd68d9ca03378f69f01498bae9b509356afb6c416fc8e52d970e` remains unchanged, with its original two-image allowlist. |
+| Authorized write range | Both OTA records are VALID with recomputed CRCs `0x4743989a` and `0x55f63774` for sequences 1 and 2; the highest sequence selects OTA 1. The saved plan, preflight report, recorded human authorization and both esptool write logs agree on `[0x3a0000, 0x3d7000)`, 225,280 bytes / 55 sectors. Both write logs report only that erase range, exact byte count, data hash verified and stayed in ROM. The test and restore payloads match the plan hashes; the 1,728-byte sector tail is preserved. |
+| Expected target results | One captured boot contains the correct project, version, compile time and ELF prefix, exactly the three expected allocation/PM errors and both exact PASS messages. `app_main()` entered at 946 ms and returned at 972 ms since boot (26 ms elapsed inside it). The transcript also confirms OPI/DTR, 16 MiB PSRAM at 120 MHz and its successful memory test. No panic, assertion, watchdog or second boot appears in the preserved transcript. |
+| Full-flash and protected regions | Both independent original dumps, live pre-write baseline and restored readback compare byte-for-byte over 33,554,432 bytes. Pre-boot and post-test snapshots compare byte-for-byte with each other and contain the exact planned payload. Every byte outside the authorized range matches both original dumps, including bootloader/reserved space, partition sector, NVS, OTA metadata, PHY, OTA 0, OTA 1 tail, both filesystems and drums. |
+| Monitor deviation | `test-boot-capture-notes.txt` and the transcript agree that opening the monitor at 115200 with `--no-reset` unexpectedly produced the single POWERON/SPI_FAST_FLASH_BOOT before manual reset or monitor-native log activation. The terminal transcript is normalized for ANSI and wrapping. Its content includes both results and normal app return. The notes record monitor exit and immediate ROM re-entry without another requested application boot. The physical cause of the reset is unestablished. |
 
-Reconciliation must compare these files with the results above and establish
-the details absent from the report: tested repository revision and dirty
-state, test image SHA-256, device identity and security preflight, selected
-OTA slot, original backup hashes and their agreement with the restored hash,
-test application banner and exact pass messages.
+Full-flash hashes were recomputed from the actual six 32 MiB files:
+
+| Readbacks | SHA-256 |
+| --- | --- |
+| `flash-before-a.bin`, `flash-before-b.bin`, `flash-prewrite-baseline.bin`, `flash-restored.bin` | `e66ba89afbddeb65382988e450c1e543b78d47bc9d1d84af7208feaf4cdb73aa` |
+| `flash-test-written.bin`, `flash-after-test.bin` | `9a28c6911738af655ab27fde9d4086e4ff78c9dca4ee6f130f8f7d4f51c87bf9` |
+
+The product partition-table hash is
+`796ceb41bedd953b00f0ceccefcc43e8971573f12e6b3c95e01f10dfc0c7fb7b`.
+The test-write and restoration payloads independently match
+`13d48f379935883d7aa245813fbe75995c702c0ab0dfb30ad7c531b9d85f20f9`
+and `081b0a19b40ead98c8386926410278ace48bf13fbcc4c2867c69ca4a6a6f8b16`,
+respectively. No mismatch was found among 26 explicitly named evidence-file
+hashes checked against the hardware and preflight reports. Read-only
+verification logs are under ignored `build/m1-012b3c2a/`. All original
+raw flash backups, readbacks and evidence remain in their original location.
+`git diff --check` passed.
+
+Authorization and normal Tulip operation after restoration are documented
+human confirmations in the preserved reports. The original approval message
+and a separate normal-product boot transcript are absent from the directory.
+The reconciliation verifies the recorded plan, observed write range and
+flash restoration and corroborates the recorded test outcome. It relies on
+the recorded human confirmations for those two facts and the normalized
+terminal capture for the monitored test. The earlier bootloader exception
+applies only to the recorded hardware session.
+
+The B3B2 raw evidence reconciliation requirement is satisfied for this
+session, subject to human review. The remaining B3C-2 requirements are
+unchanged. See [B3C-1c](M1_012B3C1C_RESULTS.md#later-hardware-execution-and-restoration--explicit-approval-required)
+for the reviewed next validation procedure.
 
 ### Validation scope
 
