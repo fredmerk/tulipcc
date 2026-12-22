@@ -2,19 +2,22 @@ param(
     [switch]$PrepareOnly,
     [switch]$Flash,
     [string]$Port = $env:TULIP_FLASH_PORT,
-    [switch]$Native
+    [switch]$Native,
+    [switch]$NativeAudio
 )
 $ErrorActionPreference = 'Stop'
+if ($NativeAudio -and -not $Native) { throw 'NativeAudio requires -Native.' }
 if ($Port -and $Port -notmatch '^COM[1-9][0-9]*$') {
     throw 'Port invalide : utiliser COM3, COM4, etc., ou laisser vide pour la detection automatique.'
 }
 . (Join-Path $PSScriptRoot 'Enter-TulipIdf.ps1')
 
 if ($Native) {
-    if ($Flash) { throw 'Native linkage build has no hardware startup yet.' }
+    if ($Flash) { throw 'Native flashing is not enabled in this wrapper.' }
     if ($PrepareOnly) { exit 0 }
+    $audio = if ($NativeAudio) { 'ON' } else { 'OFF' }
     & $tulipPython (Join-Path $env:IDF_PATH 'tools\idf.py') `
-        -B build/native -DMODULA_NATIVE=ON -DMODULA_NATIVE_AUDIO=OFF -DMICROPY_BOARD=TULIP4_R11 build
+        -B build/native -DMODULA_NATIVE=ON "-DMODULA_NATIVE_AUDIO=$audio" -DMICROPY_BOARD=TULIP4_R11 build
     exit $LASTEXITCODE
 }
 

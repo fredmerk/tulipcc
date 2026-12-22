@@ -997,6 +997,9 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "main-runtime")) test_main_runtime();
         else if (!strcmp(argv[1], "main-start-failure")) test_main_start_failure();
         else if (!strcmp(argv[1], "main-start-retained")) test_main_start_retained();
+        else if (!strcmp(argv[1], "main-start-ambiguous")) test_main_start_ambiguous();
+        else if (!strcmp(argv[1], "main-runtime-retained")) test_main_runtime_retained();
+        else if (!strcmp(argv[1], "main-restart-failure")) test_main_restart_failure();
         else return 2;
         return 0;
     }

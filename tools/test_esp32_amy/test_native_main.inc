@@ -21,6 +21,7 @@ static jmp_buf main_parked;
 static unsigned passed_checks, mounted_volumes, platform_cleanups, ui_shutdowns;
 static bool platform_failed, ui_running;
 static unsigned owner_step;
+static bool retain_runtime, fail_restart;
 
 esp_err_t modula_platform_init(void) { return ESP_OK; }
 
@@ -29,6 +30,12 @@ esp_err_t modula_platform_report_startup(modula_startup_check check, esp_err_t r
     if (result != ESP_OK) {
         platform_failed = true;
         return result;
+    }
+    if (check == MODULA_STARTUP_AUDIO) {
+        assert(passed_checks == BASE_CHECKS && ui_running && mounted_volumes);
+        assert(native_audio_get_state() == NATIVE_AUDIO_RUNNING);
+        assert(amy_esp_audio_status() == AMY_OK && read_long(&instrument_active));
+        assert(read_long(&submissions) > 0);
     }
     passed_checks |= check;
     return ESP_OK;
@@ -88,6 +95,13 @@ static void run_app_main(void) {
 static void expect_audio_running(void) {
     expect_native(NATIVE_AUDIO_RUNNING);
     assert(passed_checks == (BASE_CHECKS | MODULA_STARTUP_AUDIO) && !platform_failed);
+    const amy_config_t *config = &amy_global.config;
+    assert(config->i2s_lrc == 2 && config->i2s_bclk == 8 && config->i2s_dout == 5);
+    assert(config->i2s_din == -1 && config->i2s_mclk == -1);
+    assert(config->audio == AMY_AUDIO_IS_I2S && config->midi == AMY_MIDI_IS_NONE);
+    assert(config->platform.multithread && config->platform.multicore);
+    assert(!config->features.audio_in && !config->features.default_synths && !config->features.startup_bleep);
+    assert(!read_long(&midi_starts) && !read_long(&transfers));
 }
 
 static BaseType_t deliver_fault(uint32_t *value) {
@@ -117,20 +131,46 @@ BaseType_t xTaskNotifyWait(uint32_t clear_entry, uint32_t clear_exit, uint32_t *
         return pdTRUE;
     case 1:
         assert(ticks == portMAX_DELAY);
+        if (retain_runtime) {
+            stall_render_and_wait_fault();
+            return deliver_fault(value);
+        }
         inject_write_fault();
+        if (fail_restart) InterlockedExchange(&fault, CREATE_FILL);
         return deliver_fault(value);
     case 2:
+        if (fail_restart) {
+            assert(ticks == 1000 && native_audio_get_state() == NATIVE_AUDIO_STOPPED);
+            check_released();
+            InterlockedExchange(&fault, NONE);
+            return pdFALSE;
+        }
+        if (retain_runtime) {
+            assert(ticks == 1000);
+            expect_retained_instrument();
+            return pdFALSE;
+        }
         expect_audio_running();
         assert(ticks == portMAX_DELAY && native_audio_first_fault() == AMY_ESP_ERR_IO);
         stall_render_and_wait_fault();
         return deliver_fault(value);
     case 3:  // Retained: a timed wait, and nothing restarted.
+        if (fail_restart) {
+            expect_audio_running();
+            inject_write_fault();
+            return deliver_fault(value);
+        }
         assert(native_audio_get_state() == NATIVE_AUDIO_RETAINED && ticks == 1000);
         assert(read_long(&instrument_active) && read_long(&core_allocated));
         assert(read_long(&tasks) == 2);
-        release_gate(render_gate, &hold_render);
+        if (!retain_runtime) release_gate(render_gate, &hold_render);
         return pdFALSE;
     case 4:
+        if (retain_runtime) {
+            assert(ticks == 1000);
+            expect_retained_instrument();
+            return pdFALSE;
+        }
         expect_audio_running();
         assert(ticks == portMAX_DELAY);
         inject_write_fault();  // The restart budget is now exhausted.
@@ -151,6 +191,31 @@ static void test_main_runtime(void) {
     assert(platform_failed && ui_running && !ui_shutdowns && !platform_cleanups);
     assert(mounted_volumes);
     puts("Main owner: fault wake, no restart while retained, terminal stop passed");
+}
+
+static void test_main_runtime_retained(void) {
+    retain_runtime = true;
+    reset_main_mocks();
+    run_app_main();
+    assert(owner_step == 5 && platform_failed && ui_running && mounted_volumes);
+    assert(!ui_shutdowns && !platform_cleanups);
+    expect_retained_instrument();
+    assert(native_audio_first_fault() == AMY_ESP_ERR_TIMEOUT);
+    release_gate(render_gate, &hold_render);
+    assert(native_audio_stop() == AMY_OK);
+    check_released();
+    puts("Main runtime release budget exhausted with resources retained");
+}
+
+static void test_main_restart_failure(void) {
+    fail_restart = true;
+    reset_main_mocks();
+    run_app_main();
+    assert(owner_step == 4 && platform_failed && ui_running && mounted_volumes);
+    assert(native_audio_first_fault() == AMY_ESP_ERR_IO);
+    expect_native(NATIVE_AUDIO_STOPPED);
+    check_released();
+    puts("Main failed restart retried within the restart budget");
 }
 
 static void expect_unwound(void) {
@@ -199,4 +264,16 @@ static void test_main_start_retained(void) {
     CloseHandle(helper);
     expect_unwound();
     puts("Main startup timeout retained everything until release was confirmed");
+}
+
+static void test_main_start_ambiguous(void) {
+    reset_main_mocks();
+    InterlockedExchange(&fault, INIT_PM_OOM);
+    run_app_main();
+    assert(native_audio_get_state() == NATIVE_AUDIO_RETAINED);
+    check_retained();
+    assert(!read_long(&tasks) && !completion && read_long(&channels) == 1);
+    assert(platform_failed && ui_running && mounted_volumes);
+    assert(!ui_shutdowns && !platform_cleanups && !owner_step);
+    puts("Main ambiguous driver ownership retained for external recovery");
 }

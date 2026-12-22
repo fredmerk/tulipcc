@@ -78,7 +78,6 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
 option(MODULA_NATIVE_AUDIO "Start native I2S audio and Juno at boot" OFF)
 if(MODULA_NATIVE_AUDIO)
     message(WARNING "Native audio startup is enabled. Do not flash before the B3C-2 gates pass.")
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE MODULA_NATIVE_AUDIO)
 endif()
 
 set(AMY_R11_SOURCES ${AMY_SOURCES})
@@ -89,6 +88,9 @@ set_source_files_properties(${AMY_R11_SOURCES}
     ${PORT_DIR}/native_audio.c
     ${PORT_DIR}/native_main.c
     PROPERTIES COMPILE_DEFINITIONS TULIP)
+if(MODULA_NATIVE_AUDIO)
+    set_property(SOURCE ${PORT_DIR}/native_main.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_AUDIO)
+endif()
 set_source_files_properties(${LVGL_SOURCES} ${DISPLAY_SOURCES}
     PROPERTIES COMPILE_OPTIONS "-include;${LVGL_DIR}/src/lv_conf_internal.h")
 

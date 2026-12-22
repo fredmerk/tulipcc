@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "tulip/esp32s3/build/m1-012b3b/host"
+OUT = ROOT / "tulip/esp32s3/build/m1-012b3c1b/host"
 MOCK = ROOT / "tools/test_esp32_amy"
 CORE = OUT / "amy_core"
 GCC = Path(os.environ.get("TULIP_DESKTOP_TOOLCHAIN",
@@ -25,6 +25,7 @@ def run():
     subprocess.run([
         str(GCC), "-std=gnu99", "-O0", "-g", "-Wall", "-Wextra", "-Werror",
         "-D", "MODULA_NATIVE_AUDIO", "-D", "ESP_PLATFORM", "-D", "TULIP",
+        "-D", "TULIP4_R11", "-D", "MAKERFABS",
         "-D", "__USE_MINGW_ANSI_STDIO=1", *main_includes, "-I" + str(CORE),
         "-c", str(ROOT / "tulip/esp32s3/native_main.c"), "-o", str(main_object),
     ], env=env, check=True)
@@ -41,8 +42,11 @@ def run():
         str(main_object),
         "-Wl,--gc-sections", "-lm", "-o", str(executable),
     ], env=env, check=True)
-    for args in ([], ["pm-retain"], ["native-pm-retain"], ["main-runtime"],
-                 ["main-start-failure"], ["main-start-retained"]):
+    cases = ([case] for case in sys.argv[1:]) if len(sys.argv) > 1 else (
+        [], ["pm-retain"], ["native-pm-retain"], ["main-runtime"],
+        ["main-start-failure"], ["main-start-retained"], ["main-start-ambiguous"],
+        ["main-runtime-retained"], ["main-restart-failure"])
+    for args in cases:
         subprocess.run([str(executable), *args], env=env, check=True, timeout=90)
 
 

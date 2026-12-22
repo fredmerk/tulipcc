@@ -36,19 +36,13 @@ static void unmount_storage(modula_storage_volume volume, const char *label) {
 #define AUDIO_FAULT_BIT (UINT32_C(1) << 31)
 enum { AUDIO_RETRY_MS = 1000 };
 
-static esp_err_t start_audio(void) {
-    // AMY_OK means a submitted first block and an active instrument.
-    amy_err_t result = native_audio_start(xTaskGetCurrentTaskHandle(), AUDIO_FAULT_BIT);
-    if (result != AMY_OK) printf("Native audio startup failed (%d)\n", result);
-    return modula_platform_report_startup(MODULA_STARTUP_AUDIO,
-                                          result == AMY_OK ? ESP_OK : ESP_FAIL);
-}
-
 // Releases a failed startup without restarting. False retains everything.
-static bool release_audio(void) {
+static bool release_audio(amy_err_t result) {
     for (unsigned attempt = 0; attempt < NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS; ++attempt) {
+        if (result == AMY_ESP_ERR_DRIVER_STATE) return false;
         if (attempt) vTaskDelay(pdMS_TO_TICKS(AUDIO_RETRY_MS));
-        if (native_audio_stop() == AMY_OK) return true;
+        result = native_audio_stop();
+        if (result == AMY_OK) return true;
     }
     return false;
 }
@@ -62,10 +56,11 @@ static void own_audio(void) {
             !(events & AUDIO_FAULT_BIT)) continue;
         // The service never restarts while earlier resources are retained.
         amy_err_t result = native_audio_recover();
-        if (result == NATIVE_AUDIO_ERR_TERMINAL) break;
+        if (result == NATIVE_AUDIO_ERR_TERMINAL || result == AMY_ESP_ERR_DRIVER_STATE) break;
         wait = result == AMY_OK ? portMAX_DELAY : pdMS_TO_TICKS(AUDIO_RETRY_MS);
     }
-    printf("Native audio stopped after fault %d\n", native_audio_first_fault());
+    printf("Native audio recovery ended after fault %d (%s)\n", native_audio_first_fault(),
+           native_audio_get_state() == NATIVE_AUDIO_RETAINED ? "resources retained" : "released");
     (void)modula_platform_report_startup(MODULA_STARTUP_AUDIO, ESP_FAIL);
 }
 #endif
@@ -88,9 +83,13 @@ static esp_err_t start_native(void) {
     }
 #ifdef MODULA_NATIVE_AUDIO
     if (err == ESP_OK) {
-        err = start_audio();
+        // AMY_OK means a submitted first block and an active instrument.
+        amy_err_t audio_result = native_audio_start(xTaskGetCurrentTaskHandle(), AUDIO_FAULT_BIT);
+        if (audio_result != AMY_OK) printf("Native audio startup failed (%d)\n", audio_result);
+        err = modula_platform_report_startup(MODULA_STARTUP_AUDIO,
+                                             audio_result == AMY_OK ? ESP_OK : ESP_FAIL);
         // Unwind in reverse order, only past resources confirmed released.
-        if (err != ESP_OK) quiesced = release_audio() && native_ui_shutdown();
+        if (err != ESP_OK) quiesced = release_audio(audio_result) && native_ui_shutdown();
     }
 #endif
     if (err != ESP_OK) {

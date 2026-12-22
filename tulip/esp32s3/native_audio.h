@@ -7,9 +7,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-/* Native AMY audio and single-instrument owner, prepared for B3C-1b.
+/* Native AMY audio and single-instrument owner.
  * One serialized owner task calls every function, never an ISR or an AMY
- * audio task. Nothing in native startup calls this yet. */
+ * audio task. Native startup calls this only when audio is enabled. */
 
 #define NATIVE_AUDIO_ERR_MODULE (-30)    /* instrument load or activation failed */
 #define NATIVE_AUDIO_ERR_TERMINAL (-31)  /* recovery budget exhausted, no AMY calls */
