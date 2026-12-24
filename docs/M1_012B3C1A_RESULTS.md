@@ -1,10 +1,13 @@
 # M1-012B3C-1a — Audio lifecycle review findings
 
-**Status — implemented offline and host validated. Native audio remains
-disabled. Pending human review.** This milestone resolves the three MAJOR
-findings of the accepted independent B3B/B3B1 review and prepares the owner
-interface for B3C-1b. Nothing in native startup calls it. All B3C-2 target
-validation gates remain open.
+**Historical result — implemented offline and host validated.** This
+milestone addressed the three major findings of the B3B/B3B1 review and
+prepared the owner interface subsequently wired into B3C-1b. The
+[consolidated R11 results](M1_012B3C2C_VALIDATION.md#conditional-development-acceptance-and-consolidation-review)
+record the later target evidence and conditional development acceptance.
+Production native audio remains disabled by default. The later consolidation
+scoped TX DMA auto-clear to native ESP32 builds and records the remaining
+production gates.
 
 ## Identity
 
@@ -156,11 +159,11 @@ These submodule changes are retained. Evidence logs are under the ignored
 
 ## Remaining limits
 
-Host mocks approximate FreeRTOS. None of the following is validated on
-target: the scheduler, pthread mutex timing, notification delivery, the
-interrupt `memset` cost or the audible silence after a fault. These are B3C-2
-items, with flashing subject to approval. Remaining minor findings are in the
-[technical debt register](TECHNICAL_DEBT.md).
+The B3C-1a host mocks approximated FreeRTOS. Later target runs measured
+scheduler behavior, pthread lock timeout, notification and recovery, and
+DMA clear probe cycles. Physical post-fault silence, absolute interrupt
+timing and real-time qualification remain open. See the [current technical
+debt register](TECHNICAL_DEBT.md#r11-hardware-qualification-and-activation).
 
 ## Reproduction
 

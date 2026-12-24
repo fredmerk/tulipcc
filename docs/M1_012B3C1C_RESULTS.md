@@ -1,9 +1,11 @@
 # M1-012B3C-1c — Standalone R11 audio validation preparation
 
-**Status — standalone image built and inspected offline, pending human review.**
+**Historical result — standalone image built and inspected offline.**
 The B3B2 evidence has since been [independently reconciled](M1_012B3B2_RESULTS.md#independent-raw-evidence-reconciliation--m1-012b3c-2a)
-in B3C-2a. Standalone target execution and the remaining B3C-2 validation
-gates remain pending. The production native audio default is OFF.
+in B3C-2a. The [standalone run](M1_012B3C2B_RESULTS.md) and [integrated
+consolidation](M1_012B3C2C_VALIDATION.md#conditional-development-acceptance-and-consolidation-review)
+record subsequent execution and the gates still open. The production native
+audio default is OFF.
 
 ## Identity and scope
 
@@ -72,7 +74,7 @@ overlap, so these values must not be added together. Minimum free is since
 boot. Per-core render times exclude the intentional gate wait. Recovery and
 startup delays can affect maxima; the 200 ms normal observation is a smoke
 test, and these measurements do not qualify the production render deadline.
-Numerical target values are pending hardware execution.
+Numerical target values are recorded in [B3C-2b](M1_012B3C2B_RESULTS.md#measured-timing-and-heap).
 
 ### Limits of this test
 
@@ -88,7 +90,7 @@ heap threshold is a deliberately small smoke-test tolerance selected for
 this isolated image, and any unexplained loss requires investigation.
 Actual integrated image validation, overload behavior and all required
 B3C-2 timing and memory evidence remain open. B3B2 raw evidence review is
-recorded in B3C-2a, pending human review of that reconciliation.
+recorded in B3C-2a and incorporated in the later conditional development acceptance.
 
 ## Offline build and inspection
 
@@ -307,12 +309,10 @@ actual capture timing and any limits of correlation to the software trace.
 
 The operator must provide the full transcript, device identity, original
 and restored flash hashes and all measured results for human review.
-B3C-2a records the independent B3B2 raw evidence reconciliation. B3C-2
-still requires human review of that record, target validation of the public
-SDK allocation cases, interrupt clear cost, silent DMA output, scheduler,
-bounded render lock and notification timing, bounded recovery, heap
-capabilities, I2S timing and acknowledged stop, then integrated firmware
-validation with explicit approval. Production audio remains OFF until its
-activation gate is approved.
+B3C-2a records the independent B3B2 raw evidence reconciliation. B3C-2b
+records execution of this standalone candidate and B3C-2c records the later
+integrated development validation. Physical I2S and interrupt measurements
+remain open. Production audio remains OFF until its activation gate is
+approved.
 
 No hardware access, flash, dependency update, commit or push was performed.

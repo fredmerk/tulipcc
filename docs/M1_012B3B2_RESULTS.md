@@ -2,7 +2,7 @@
 
 **Status — hardware validation passed on December 21, 2026. Original local
 evidence was independently reconciled in M1-012B3C-2a on December 22, 2026,
-pending human review of the reconciliation.** The
+and is included in the later [conditional R11 development acceptance](M1_012B3C2C_VALIDATION.md#conditional-development-acceptance-and-consolidation-review).** The
 [hardware validation result](#hardware-validation-result--2026-12-21) is
 recorded first. The later sections retain the artifact inspection,
 procedure and offline checks as prepared before the hardware session. Any
@@ -95,10 +95,9 @@ the recorded human confirmations for those two facts and the normalized
 terminal capture for the monitored test. The earlier bootloader exception
 applies only to the recorded hardware session.
 
-The B3B2 raw evidence reconciliation requirement is satisfied for this
-session, subject to human review. The remaining B3C-2 requirements are
-unchanged. See [B3C-1c](M1_012B3C1C_RESULTS.md#later-hardware-execution-and-restoration--explicit-approval-required)
-for the reviewed next validation procedure.
+The B3B2 raw evidence reconciliation covers this session. Later standalone
+results are recorded in [B3C-2b](M1_012B3C2B_RESULTS.md), with the remaining
+qualification and activation gates recorded in the [R11 consolidation](M1_012B3C2C_VALIDATION.md#conditional-development-acceptance-and-consolidation-review).
 
 ### Validation scope
 

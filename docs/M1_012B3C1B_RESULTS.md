@@ -1,7 +1,9 @@
 # M1-012B3C-1b — Native audio startup integration
 
-**Status — implemented offline, pending human review. Native audio is
-disabled by default. All B3C-2 target validation gates remain open.**
+**Historical result — integrated and validated offline.** The
+[consolidated R11 results](M1_012B3C2C_VALIDATION.md#conditional-development-acceptance-and-consolidation-review)
+record later target validation and conditional development acceptance.
+Production native audio remains disabled by default.
 
 ## Identity
 
@@ -127,14 +129,11 @@ directory for outputs to preserve historical evidence.
 
 ## Remaining gates
 
-The [roadmap](../ROADMAP.md) B3C-2 gates remain intact. Reconcile and review
-B3B2 raw evidence and validate backend and SDK corrections on target under
-fault injection, including startup readiness, task scheduling, heap
-capabilities, I2S timing and acknowledged stop. Confirm silent DMA output,
-the interrupt-time clear cost, bounded pthread render-lock acquisition,
-notification delivery and bounded recovery. Exercise the DMA failure through
-public channel initialization. Validate the integrated image on hardware only
-after the preceding gates pass and explicit flash approval is granted.
+The [standalone result](M1_012B3C2B_RESULTS.md) records the exercised public
+channel allocation faults. The [integrated result](M1_012B3C2C_VALIDATION.md#conditional-development-acceptance-and-consolidation-review)
+records later startup, scheduling, heap, bounded lock, recovery and shutdown
+observations. Physical I2S, including post-fault silence, interrupt timing
+and full hardware qualification remain open on the [roadmap](../ROADMAP.md).
 The overload reset still can silence an active Juno and is recorded for B5 in
 the [technical debt register](TECHNICAL_DEBT.md). MIDI/USB integration remains
 blocked until B3C is fully validated.
