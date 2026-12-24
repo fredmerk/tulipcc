@@ -220,8 +220,12 @@ esp_err_t i2s_new_channel(const i2s_chan_config_t *config, i2s_chan_handle_t *tx
                          i2s_chan_handle_t *rx) {
     assert(config->id == I2S_NUM_AUTO && config->role == I2S_ROLE_MASTER);
     assert(config->dma_desc_num == 6 && config->dma_frame_num == 256);
-    // Sent DMA buffers must be zeroed so a stopped writer leaves silence.
-    assert(config->auto_clear_after_cb && !config->auto_clear_before_cb);
+    assert(!config->auto_clear_before_cb);
+#ifdef MODULA_NATIVE_I2S_AUTO_CLEAR
+    assert(config->auto_clear_after_cb);
+#else
+    assert(!config->auto_clear_after_cb);
+#endif
     assert(tx && !!rx == !!read_long(&expected_capture));
     assert(!*tx && (!rx || !*rx));
     if (failing(NEW_TX)) return ESP_ERR_NO_MEM;
@@ -971,6 +975,14 @@ int main(int argc, char **argv) {
     assert(write_gate && write_entered && render_gate && render_entered && done_dropped);
     fault_event = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(fault_event);
+#ifndef MODULA_NATIVE_I2S_AUTO_CLEAR
+    if (argc == 2 && !strcmp(argv[1], "legacy-dma-config")) {
+        test_legacy();
+        test_legacy_modes();
+        puts("Legacy channel setup preserves both SDK DMA auto-clear defaults");
+        return 0;
+    }
+#endif
     if (argc == 2 && !strcmp(argv[1], "pm-retain")) {
         InterlockedExchange(&fault, INIT_PM_OOM);
         assert(amy_esp_audio_start(config(false)) == AMY_ESP_ERR_DRIVER_STATE);

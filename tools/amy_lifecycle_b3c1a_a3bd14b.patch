@@ -200,25 +200,29 @@ diff --git a/api.c b/api.c
 diff --git a/i2s.c b/i2s.c
 --- a/i2s.c
 +++ b/i2s.c
-@@ -121,6 +121,9 @@ amy_err_t esp32_setup_i2s(void) {
+@@ -121,6 +121,11 @@ amy_err_t esp32_setup_i2s(void) {
      i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
      chan_cfg.dma_desc_num = AMY_I2S_DMA_BLOCKS;
      chan_cfg.dma_frame_num = AMY_BLOCK_SIZE;
++#ifdef MODULA_NATIVE_I2S_AUTO_CLEAR
 +    // Zero each DMA buffer once sent, before it is returned to the writer, so
 +    // a stopped or failed writer leaves silence instead of a replayed ring.
 +    chan_cfg.auto_clear_after_cb = true;
++#endif
      if (tx_handle || rx_handle) return AMY_CORE_ERR_BUSY;
      // IDF may publish TX successfully and then fail RX allocation. The
      // non-NULL returned handles remain owned even on an error result.
-@@ -188,6 +191,7 @@ amy_err_t esp32_setup_i2s(void) {
+@@ -188,6 +193,9 @@ amy_err_t esp32_setup_i2s(void) {
      i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_SLAVE);  // ************* I2S_ROLE_SLAVE - needs external I2S clock input.
      chan_cfg.dma_desc_num = AMY_I2S_DMA_BLOCKS;
      chan_cfg.dma_frame_num = AMY_BLOCK_SIZE;
++#ifdef MODULA_NATIVE_I2S_AUTO_CLEAR
 +    chan_cfg.auto_clear_after_cb = true;  // Silence, not replay, after a failure.
++#endif
      if (tx_handle || rx_handle) return AMY_CORE_ERR_BUSY;
      esp_err_t result = i2s_new_channel(&chan_cfg, &tx_handle, &rx_handle);
      if (result != ESP_OK) return result;
-@@ -361,6 +365,9 @@ static bool esp_backend_owned;
+@@ -361,6 +369,9 @@ static bool esp_backend_owned;
  static bool fill_parked;
  static bool render_parked;
  static bool render_exit;
@@ -228,7 +232,7 @@ diff --git a/i2s.c b/i2s.c
  
  static bool backend_consumers_active(void) {
      return amy_fill_buffer_handle || amy_render_handle ||
-@@ -378,9 +385,24 @@ static void request_stop(void) {
+@@ -378,9 +389,24 @@ static void request_stop(void) {
  
  static void backend_fail(amy_err_t error) {
      int expected = AMY_OK;

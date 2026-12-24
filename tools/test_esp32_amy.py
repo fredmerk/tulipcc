@@ -18,7 +18,9 @@ def run():
     subprocess.run([sys.executable, str(ROOT / "tools/prepare_amy_core.py"), str(CORE)],
                    check=True)
     env = dict(os.environ, PATH=str(GCC.parent) + os.pathsep + os.environ["PATH"])
-    executable = OUT / "test_backend.exe"
+    legacy_dma_only = sys.argv[1:] == ["legacy-dma-config"]
+    executable = OUT / ("test_backend_legacy_dma.exe" if legacy_dma_only else "test_backend.exe")
+    profile_definitions = [] if legacy_dma_only else ["-DMODULA_NATIVE_I2S_AUTO_CLEAR"]
     main_includes = ["-I" + str(MOCK), "-I" + str(ROOT / "tools/test_esp32_ui"),
                      "-I" + str(ROOT / "tulip/esp32s3")]
     main_object = OUT / "native_main_audio.o"
@@ -31,6 +33,7 @@ def run():
     ], env=env, check=True)
     subprocess.run([
         str(GCC), "-std=gnu99", "-O0", "-g", "-ffunction-sections", "-fdata-sections",
+        *profile_definitions,
         "-D", "ESP_PLATFORM", "-D", "TULIP", "-D", "CONFIG_PM_ENABLE=1",
         "-D", "TULIP4_R11", "-D", "MAKERFABS",
         "-D", "__USE_MINGW_ANSI_STDIO=1", "-I" + str(MOCK),

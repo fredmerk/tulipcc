@@ -26,6 +26,7 @@ list(REMOVE_ITEM AMY_R11_SOURCES ${AMY_SOURCE_DIR}/amy_midi.c ${AMY_SOURCE_DIR}/
 set_source_files_properties(${AMY_R11_SOURCES} test_audio.c
     ${PORT_DIR}/native_audio.c ${TULIP_SHARED_DIR}/amy_connector.c
     ${TULIP_SHARED_DIR}/modula/juno_module.c PROPERTIES COMPILE_DEFINITIONS TULIP)
+set_property(SOURCE ${AMY_SOURCE_DIR}/i2s.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_I2S_AUTO_CLEAR)
 
 # Fault instrumentation is linked only into this executable.
 target_link_libraries(${COMPONENT_LIB} INTERFACE
