@@ -3,10 +3,28 @@ param(
     [switch]$Flash,
     [string]$Port = $env:TULIP_FLASH_PORT,
     [switch]$Native,
-    [switch]$NativeAudio
+    [switch]$NativeAudio,
+    [switch]$NativeValidation,
+    [switch]$NativeQualification,
+    [ValidateSet('BACKGROUND_ONLY','DIRECT_PSRAM','COMPOSITOR')]
+    [string]$NativeScanout = 'BACKGROUND_ONLY',
+    [ValidateSet('REFERENCE','LOCAL','QUANTIZED')]
+    [string]$ValidationWorkload = 'REFERENCE'
 )
 $ErrorActionPreference = 'Stop'
 if ($NativeAudio -and -not $Native) { throw 'NativeAudio requires -Native.' }
+if ($NativeValidation -and (-not $Native -or -not $NativeAudio)) {
+    throw 'NativeValidation requires -Native and -NativeAudio.'
+}
+if (-not $Native -and $PSBoundParameters.ContainsKey('NativeScanout')) {
+    throw 'NativeScanout requires -Native.'
+}
+if (-not $NativeValidation -and $PSBoundParameters.ContainsKey('ValidationWorkload')) {
+    throw 'ValidationWorkload requires -NativeValidation.'
+}
+if ($NativeQualification -and (-not $NativeValidation -or $NativeScanout -ne 'DIRECT_PSRAM' -or $ValidationWorkload -ne 'LOCAL')) {
+    throw 'NativeQualification requires -NativeValidation -NativeScanout DIRECT_PSRAM -ValidationWorkload LOCAL.'
+}
 if ($Port -and $Port -notmatch '^COM[1-9][0-9]*$') {
     throw 'Port invalide : utiliser COM3, COM4, etc., ou laisser vide pour la detection automatique.'
 }
@@ -16,8 +34,16 @@ if ($Native) {
     if ($Flash) { throw 'Native flashing is not enabled in this wrapper.' }
     if ($PrepareOnly) { exit 0 }
     $audio = if ($NativeAudio) { 'ON' } else { 'OFF' }
+    $validation = if ($NativeValidation) { 'ON' } else { 'OFF' }
+    $qualification = if ($NativeQualification) { 'ON' } else { 'OFF' }
+    $buildDir = if ($NativeValidation) { 'build/native-validation' } else { 'build/native' }
+    $workload = $ValidationWorkload.ToUpperInvariant()
+    $scanout = $NativeScanout.ToUpperInvariant()
     & $tulipPython (Join-Path $env:IDF_PATH 'tools\idf.py') `
-        -B build/native -DMODULA_NATIVE=ON "-DMODULA_NATIVE_AUDIO=$audio" -DMICROPY_BOARD=TULIP4_R11 build
+        -B $buildDir -DMODULA_NATIVE=ON "-DMODULA_NATIVE_AUDIO=$audio" `
+        "-DMODULA_NATIVE_VALIDATION=$validation" "-DMODULA_NATIVE_VALIDATION_WORKLOAD=$workload" `
+        "-DMODULA_NATIVE_SCANOUT=$scanout" "-DMODULA_NATIVE_QUALIFICATION=$qualification" `
+        -DMICROPY_BOARD=TULIP4_R11 build
     exit $LASTEXITCODE
 }
 

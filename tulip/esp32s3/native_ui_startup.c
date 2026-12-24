@@ -6,6 +6,7 @@
 #include "tasks.h"
 
 enum {
+    NATIVE_DISPLAY_TASK_STACK_BYTES = 8 * 1024,
     DISPLAY_START_TIMEOUT_MS = 10000,
     TOUCH_START_TIMEOUT_MS = 15000,
     UI_STOP_TIMEOUT_MS = 15000,
@@ -67,7 +68,7 @@ esp_err_t native_ui_startup(bool *quiesced) {
     esp_err_t result = native_ui_prepare();
     TaskHandle_t startup_task = xTaskGetCurrentTaskHandle();
     if (result == ESP_OK && xTaskCreatePinnedToCore(run_esp32s3_display, DISPLAY_TASK_NAME,
-            DISPLAY_TASK_STACK_SIZE, startup_task, DISPLAY_TASK_PRIORITY,
+            NATIVE_DISPLAY_TASK_STACK_BYTES, startup_task, DISPLAY_TASK_PRIORITY,
             &display_handle, DISPLAY_TASK_COREID) != pdPASS) {
         result = ESP_ERR_NO_MEM;
         native_ui_start_failed(result);

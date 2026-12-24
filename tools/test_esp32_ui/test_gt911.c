@@ -6,6 +6,9 @@
 #include <assert.h>
 #include <string.h>
 
+static uint16_t raw_x = 100, raw_y = 112;
+static int16_t expected_x = 98, expected_y = 80;
+
 /* Execute the real run_gt911() with a controller returning one contact
  * followed by release. Shutdown is based on polling delays, independent of
  * the read count: a disabled polling guard must fail the test. */
@@ -64,6 +67,7 @@ esp_err_t esp_lcd_touch_new_i2c_gt911(esp_lcd_panel_io_handle_t io,
                                    esp_lcd_touch_handle_t *out_touch) {
     assert(io == &panel_io && io_open && !controller_open);
     const esp_lcd_touch_io_gt911_config_t *driver = config->driver_data;
+    assert(config->x_max == 1024 && config->y_max == 600);
     attempts++;
     assert(panel_io.address == (attempts == 1 ? 0x5D : 0x14));
     assert(driver->dev_addr == panel_io.address);
@@ -90,8 +94,8 @@ bool esp_lcd_touch_get_coordinates(esp_lcd_touch_handle_t touch, uint16_t *x,
     coordinate_reads++;
     assert(touch == &controller && max_points == 3 && coordinate_reads == reads);
     if (reads == 1) {
-        *x = 100;
-        *y = 112;
+        *x = raw_x;
+        *y = raw_y;
         *strength = 1;
         *count = 1;
         return true;
@@ -114,7 +118,7 @@ native_ui_status native_ui_get_status(void) {
     return (native_ui_status) { .state = polls < 2 ? NATIVE_UI_READY : NATIVE_UI_STOPPING };
 }
 esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed) {
-    assert(x == 98 && y == 80);
+    assert(x == expected_x && y == expected_y);
     assert(publications < 2 && pressed == (publications == 0));
     publications++;
     return ESP_OK;
@@ -124,6 +128,15 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     if (!strcmp(argv[1], "fallback")) fail_attempts = 1;
     else if (!strcmp(argv[1], "failure")) fail_attempts = 2;
+    else if (!strcmp(argv[1], "top-left")) {
+        raw_x = raw_y = 0;
+        expected_x = expected_y = 0;
+    } else if (!strcmp(argv[1], "bottom-right")) {
+        raw_x = 1100;
+        raw_y = 800;
+        expected_x = 1023;
+        expected_y = 599;
+    }
     else assert(!strcmp(argv[1], "primary"));
 
     run_gt911(&startup);

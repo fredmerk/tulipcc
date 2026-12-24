@@ -9,6 +9,14 @@
 #ifdef MODULA_NATIVE_AUDIO
 #include "native_audio.h"
 #endif
+#ifdef MODULA_NATIVE_VALIDATION
+#include "esp_ota_ops.h"
+#include "native_validation.h"
+#endif
+#ifdef MODULA_NATIVE_QUALIFICATION
+#include "esp_timer.h"
+#include "native_qualification.h"
+#endif
 
 TaskHandle_t display_handle;
 
@@ -25,9 +33,10 @@ static esp_err_t mount_storage(modula_storage_volume volume, modula_startup_chec
     return modula_platform_report_startup(check, *mounted ? ESP_OK : ESP_FAIL);
 }
 
-static void unmount_storage(modula_storage_volume volume, const char *label) {
+static bool unmount_storage(modula_storage_volume volume, const char *label) {
     int result = modula_storage_unmount(volume);
     if (result != 0) printf("Storage unmount %s failed (%d)\n", label, result);
+    return result == 0;
 }
 
 #ifdef MODULA_NATIVE_AUDIO
@@ -35,6 +44,11 @@ static void unmount_storage(modula_storage_volume volume, const char *label) {
  * of the counting notifications that UI startup sends to the same task. */
 #define AUDIO_FAULT_BIT (UINT32_C(1) << 31)
 enum { AUDIO_RETRY_MS = 1000 };
+#ifdef MODULA_NATIVE_VALIDATION
+static const TickType_t audio_healthy_wait = pdMS_TO_TICKS(5000);
+#else
+static const TickType_t audio_healthy_wait = portMAX_DELAY;
+#endif
 
 // Releases a failed startup without restarting. False retains everything.
 static bool release_audio(amy_err_t result) {
@@ -49,15 +63,48 @@ static bool release_audio(amy_err_t result) {
 
 // Returns only after the service's recovery budget is exhausted.
 static void own_audio(void) {
-    TickType_t wait = portMAX_DELAY;
+    TickType_t wait = audio_healthy_wait;
     for (;;) {
         uint32_t events = 0;
-        if (xTaskNotifyWait(0, AUDIO_FAULT_BIT, &events, wait) == pdTRUE &&
-            !(events & AUDIO_FAULT_BIT)) continue;
+        BaseType_t notified = xTaskNotifyWait(0, AUDIO_FAULT_BIT, &events, wait);
+        if (notified == pdTRUE && !(events & AUDIO_FAULT_BIT)) continue;
+#ifdef MODULA_NATIVE_VALIDATION
+        if (notified != pdTRUE && wait == audio_healthy_wait &&
+            amy_esp_audio_status() == AMY_OK) {
+            native_validation_report();
+            native_validation_note();
+#ifdef MODULA_NATIVE_QUALIFICATION
+            if (native_qualification_poll()) {
+                amy_err_t audio = native_audio_stop();
+                bool ui_released = audio == AMY_OK && native_ui_shutdown();
+                printf("B3C qualification stop audio=%d ui_released=%d\n", audio, ui_released);
+                if (ui_released && unmount_storage(MODULA_STORAGE_USER, "vfs") &&
+                    unmount_storage(MODULA_STORAGE_SYSTEM, "system")) {
+                    esp_err_t platform = modula_platform_shutdown();
+                    printf("B3C qualification stop platform=%d\n", platform);
+                } else {
+                    puts("B3C qualification stop platform retained: dependent release unconfirmed");
+                }
+                native_validation_heap("qualification-stopped");
+                return;
+            }
+#endif
+            continue;
+        }
+#endif
         // The service never restarts while earlier resources are retained.
+#ifdef MODULA_NATIVE_QUALIFICATION
+        native_validation_before_recovery();
+        unsigned recovery_start = (unsigned)esp_timer_get_time();
+#endif
         amy_err_t result = native_audio_recover();
+#ifdef MODULA_NATIVE_QUALIFICATION
+        printf("B3C qualification recovery result=%d state=%d first_fault=%d elapsed_us=%u\n",
+               result, (int)native_audio_get_state(), native_audio_first_fault(),
+               (unsigned)esp_timer_get_time() - recovery_start);
+#endif
         if (result == NATIVE_AUDIO_ERR_TERMINAL || result == AMY_ESP_ERR_DRIVER_STATE) break;
-        wait = result == AMY_OK ? portMAX_DELAY : pdMS_TO_TICKS(AUDIO_RETRY_MS);
+        wait = result == AMY_OK ? audio_healthy_wait : pdMS_TO_TICKS(AUDIO_RETRY_MS);
     }
     printf("Native audio recovery ended after fault %d (%s)\n", native_audio_first_fault(),
            native_audio_get_state() == NATIVE_AUDIO_RETAINED ? "resources retained" : "released");
@@ -83,6 +130,9 @@ static esp_err_t start_native(void) {
     }
 #ifdef MODULA_NATIVE_AUDIO
     if (err == ESP_OK) {
+#ifdef MODULA_NATIVE_VALIDATION
+        native_validation_heap("platform-storage-display-touch-ready");
+#endif
         // AMY_OK means a submitted first block and an active instrument.
         amy_err_t audio_result = native_audio_start(xTaskGetCurrentTaskHandle(), AUDIO_FAULT_BIT);
         if (audio_result != AMY_OK) printf("Native audio startup failed (%d)\n", audio_result);
@@ -106,10 +156,30 @@ static esp_err_t start_native(void) {
 }
 
 void app_main(void) {
+#ifdef MODULA_NATIVE_VALIDATION
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    printf("BEGIN M1-012B3C-2c TULIP4_R11 integrated validation slot=%s\n",
+           running ? running->label : "unknown");
+    printf("B3C-2c workload=%s\n", native_validation_workload());
+#ifdef MODULA_DISPLAY_NO_OVERLAYS
+    puts("B3C-2c display_profile=background-only");
+#endif
+#ifdef MODULA_DIRECT_PSRAM
+    puts("B3C-2c scanout=direct-psram");
+#endif
+#ifdef MODULA_NATIVE_QUALIFICATION
+    native_qualification_boot();
+#endif
+    native_validation_heap("boot");
+#endif
     esp_err_t result = start_native();
     if (result == ESP_OK) {
 #ifdef MODULA_NATIVE_AUDIO
         puts("Modula platform, storage, display, touch and audio ready. Remaining startup pending.");
+#ifdef MODULA_NATIVE_VALIDATION
+        native_validation_report();
+        native_validation_note();
+#endif
         own_audio();
 #else
         puts("Modula platform, storage, display and touch ready. Remaining startup pending.");

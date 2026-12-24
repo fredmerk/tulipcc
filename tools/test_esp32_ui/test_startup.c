@@ -7,6 +7,8 @@
 #include <assert.h>
 #include <string.h>
 
+_Static_assert(DISPLAY_TASK_STACK_SIZE == 4096, "Keep the legacy display stack at 4 KiB");
+
 /* Run the actual startup coordinator against a deterministic scheduler and
  * mocked UI/driver boundaries. The separate UI and GT911 tests execute the
  * actual lifecycle and polling implementations. */
@@ -78,7 +80,7 @@ BaseType_t xTaskCreatePinnedToCore(void (*entry)(void *), const char *name,
     assert(arg == &startup && buffers && prepared);
     if (entry == run_esp32s3_display) {
         assert(!display_created && !touch_created && !reports);
-        assert(!strcmp(name, DISPLAY_TASK_NAME) && stack == DISPLAY_TASK_STACK_SIZE);
+        assert(!strcmp(name, DISPLAY_TASK_NAME) && stack == 8192u);
         assert(priority == DISPLAY_TASK_PRIORITY && core == DISPLAY_TASK_COREID);
         assert(handle == &display_handle);
         if (test == DISPLAY_CREATE) return 0;
@@ -190,6 +192,9 @@ int main(int argc, char **argv) {
         ESP_ERR_NO_MEM, ESP_FAIL, ESP_ERR_TIMEOUT, ESP_ERR_TIMEOUT, ESP_ERR_NO_MEM, ESP_OK};
     assert(result == expected[i]);
     assert(failed_creates == (test == DISPLAY_CREATE));
+    if (test == DISPLAY_CREATE) {
+        assert(!display_handle && !touch_created && !waits);
+    }
     if (result == ESP_OK) {
         assert(!quiesced && buffers && !teardown_calls && !stop_requested && reports == 2);
         assert(display_created && touch_created);

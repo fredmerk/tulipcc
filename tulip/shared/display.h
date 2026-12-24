@@ -86,10 +86,19 @@ void unpack_rgb_332_repeat(uint8_t px0, uint8_t *r, uint8_t *g, uint8_t *b);
 void unpack_pal_idx(uint16_t pal_idx, uint8_t *r, uint8_t *g, uint8_t *b);
 void unpack_ansi_idx(uint8_t ansi_idx, uint8_t *r, uint8_t *g, uint8_t *b);
 bool display_bounce_empty(void *bounce_buf, int pos_px, int len_bytes, void *user_ctx);
+#ifdef MODULA_BACKGROUND_REFILL
+bool display_bounce_background(void *buffer, int pos_px, int len_bytes);
+#endif
 bool display_frame_done_generic();
+#ifndef MODULA_NATIVE_LVGL
 void display_swap();
+#endif
 uint8_t rgb565to332(uint16_t rgb565);
 void display_teardown(void);
+#ifdef MODULA_DIRECT_PSRAM
+bool display_bind_scanout_buffer(uint8_t *framebuffer);
+bool display_scanout_failed(void);
+#endif
 
 uint8_t check_dim_xy(uint16_t x, uint16_t y);
 uint8_t check_dim_xywh(uint16_t x, uint16_t y, uint16_t w, uint16_t h);
@@ -132,8 +141,13 @@ extern const unsigned char portfolio_glyph_bitmap[1792];
 #define FONT_WIDTH 8
 #endif
 
+#ifdef MODULA_NATIVE_LVGL
+#define OFFSCREEN_X_PX 0
+#define OFFSCREEN_Y_PX 0
+#else
 #define OFFSCREEN_X_PX 128
 #define OFFSCREEN_Y_PX 100
+#endif
 #define DEFAULT_PIXEL_CLOCK_MHZ 28
 #define BOUNCE_BUFFER_SIZE_PX (H_RES*12)
 #define TFB_ROWS (V_RES/FONT_HEIGHT)
@@ -199,11 +213,13 @@ extern uint8_t *TFB;//[TFB_ROWS][TFB_COLS];
 extern uint8_t *TFBfg;//[TFB_ROWS][TFB_COLS];
 extern uint8_t *TFBbg;//[TFB_ROWS][TFB_COLS];
 extern uint8_t *TFBf;//[TFB_ROWS][TFB_COLS];
+#ifndef MODULA_NATIVE_LVGL
 extern int16_t *x_offsets;//[V_RES];
 extern int16_t *y_offsets;//[V_RES];
 extern int16_t *x_speeds;//[V_RES];
 extern int16_t *y_speeds;//[V_RES];
 extern uint32_t **bg_lines;//[V_RES];
+#endif
 extern uint16_t *TFB_pxlen;
 extern uint8_t *lines_bitmap;
 

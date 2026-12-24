@@ -64,6 +64,10 @@ uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks) {
     return count;
 }
 static void check_owner(void) { assert(current == &ui); }
+#ifdef MODULA_DIRECT_PSRAM
+static bool scanout_error;
+bool display_scanout_failed(void) { check_owner(); return scanout_error; }
+#endif
 esp_err_t native_display_start(void) {
     check_owner();
     panel_started = true;
@@ -200,12 +204,26 @@ int main(int argc, char **argv) {
     if (!strcmp(test, "display-error")) display_error = true;
     if (!strcmp(test, "input-error")) input_error = true;
     if (!strcmp(test, "stop-error")) stop_error = ESP_FAIL;
+#ifdef MODULA_DIRECT_PSRAM
+    if (!strcmp(test, "writeback-error") || !strcmp(test, "writeback-stop-error")) {
+        scanout_error = true;
+        if (!strcmp(test, "writeback-stop-error")) stop_error = ESP_FAIL;
+    }
+#endif
     if (!strcmp(test, "early-stop")) assert(native_ui_request_stop() == ESP_OK);
     bool gate = !strcmp(test, "ordering") || !strcmp(test, "concurrent") || !strcmp(test, "overflow");
     if (gate) ResetEvent(wait_gate);
     HANDLE thread = CreateThread(NULL, 0, ui_thread, NULL, 0, NULL);
     assert(thread);
 
+#ifdef MODULA_DIRECT_PSRAM
+    if (scanout_error) {
+        assert(ulTaskNotifyTake(pdTRUE, 2000) == 1);
+        finish(thread, ESP_FAIL, stop_error == ESP_OK);
+        puts(test);
+        return 0;
+    }
+#endif
     if (panel_error || display_error || input_error || !strcmp(test, "early-stop")) {
         assert(ulTaskNotifyTake(pdTRUE, 2000) == 1);
         finish(thread, panel_error ? ESP_FAIL : (display_error || input_error ? ESP_ERR_NO_MEM : ESP_OK), true);

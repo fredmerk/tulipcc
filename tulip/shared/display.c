@@ -1,5 +1,22 @@
 #include "display.h"
 #include "keyscan.h"
+#ifdef MODULA_NATIVE_QUALIFICATION
+#include "native_qualification.h"
+#endif
+#ifdef MODULA_NATIVE_VALIDATION
+#include "esp_timer.h"
+#include "native_validation.h"
+#endif
+#ifdef MODULA_REFILL_PROBE
+#include "esp_attr.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "native_display_refill.h"
+#endif
+#ifdef MODULA_DIRECT_PSRAM
+#include "esp_cache.h"
+#include "sdkconfig.h"
+#endif
 #ifndef MODULA_NATIVE_LVGL
 #include "ui.h"
 #endif
@@ -47,6 +64,14 @@ uint32_t *sprite_mem;//[SPRITES];
 uint8_t * lv_buf;
 #define LV_BUF_BYTES (((H_RES+OFFSCREEN_X_PX)*(V_RES+OFFSCREEN_Y_PX)*BYTES_PER_PIXEL)/10)
 
+#ifdef MODULA_NATIVE_LVGL
+_Static_assert(BYTES_PER_PIXEL == 1, "Native LCD bounce rows must be RGB332");
+_Static_assert(BOUNCE_BUFFER_SIZE_PX % H_RES == 0 &&
+               BOUNCE_BUFFER_SIZE_PX / H_RES <= UINT8_MAX &&
+               (H_RES * V_RES) % BOUNCE_BUFFER_SIZE_PX == 0,
+               "Native LCD bounce chunks must contain whole rows and divide the frame");
+#endif
+
 // The background pixel at (x, y). Rows are (H_RES+OFFSCREEN_X_PX) pixels wide; callers check the bounds.
 #define BG_PIXEL(x, y) bg[(((y)*(H_RES+OFFSCREEN_X_PX) + (x))*BYTES_PER_PIXEL)]
 
@@ -55,12 +80,14 @@ uint8_t *TFBfg;//[TFB_ROWS][TFB_COLS];
 uint8_t *TFBbg;//[TFB_ROWS][TFB_COLS];
 uint8_t *TFBf;//[TFB_ROWS][TFB_COLS];
 uint16_t *TFB_pxlen;
+#ifndef MODULA_NATIVE_LVGL
 int16_t *x_offsets;//[V_RES];
 int16_t *y_offsets;//[V_RES];
 int16_t *x_speeds;//[V_RES];
 int16_t *y_speeds;//[V_RES];
 
 uint32_t **bg_lines;//[V_RES];
+#endif
 
 // Defaults for runtime display params
 uint16_t PIXEL_CLOCK_MHZ = DEFAULT_PIXEL_CLOCK_MHZ;
@@ -69,6 +96,14 @@ uint8_t gpu_log = 0;
 uint8_t tfb_font = TFB_FONT_8X12;
 
 int16_t lvgl_is_repl = 0;
+
+// The startup profile is fixed by the image. Void overlay APIs ignore
+// requests when there is no overlay storage; overlay queries return zero.
+#ifdef MODULA_DISPLAY_NO_OVERLAYS
+static const bool display_overlays_enabled = false;
+#else
+static const bool display_overlays_enabled = true;
+#endif
 
 static inline uint8_t tfb_font_width_current(void) {
     if(tfb_font == TFB_FONT_PORTFOLIO) return 6;
@@ -83,11 +118,13 @@ static inline uint8_t tfb_font_height_current(void) {
 }
 
 uint8_t display_tfb_visible_cols(void) {
+    if (!display_overlays_enabled) return 0;
     uint8_t cols = H_RES / tfb_font_width_current();
     return MIN(cols, TFB_COLS);
 }
 
 uint8_t display_tfb_visible_rows(void) {
+    if (!display_overlays_enabled) return 0;
     uint8_t rows = V_RES / tfb_font_height_current();
     return MIN(rows, TFB_ROWS);
 }
@@ -180,6 +217,7 @@ uint8_t rgb565to332(uint16_t rgb565) {
 uint8_t spriteno_activated;
 
 bool display_frame_done_generic() {
+#ifndef MODULA_NATIVE_LVGL
     // Update the scroll
     for(uint16_t i=0;i<V_RES;i++) {
         x_offsets[i] = x_offsets[i] + x_speeds[i];
@@ -188,8 +226,9 @@ bool display_frame_done_generic() {
         y_offsets[i] = y_offsets[i] % (V_RES+OFFSCREEN_Y_PX);
         bg_lines[i] = (uint32_t*)&bg[(H_RES+OFFSCREEN_X_PX)*BYTES_PER_PIXEL*y_offsets[i] + x_offsets[i]*BYTES_PER_PIXEL];
     }
+#endif
     #ifdef ESP_PLATFORM
-    #ifndef TDECK
+    #if !defined(TDECK) && !defined(MODULA_DISPLAY_NO_OVERLAYS)
     if(mouse_pointer_status) {
         sprite_x_px[0] = mouse_x_pos;
         sprite_y_px[0] = mouse_y_pos;
@@ -203,13 +242,16 @@ bool display_frame_done_generic() {
     return true;
 }
 
+#ifndef MODULA_NATIVE_LVGL
 void display_swap() {
     for(uint16_t i=0;i<V_RES;i++) x_offsets[i] = (x_offsets[i] + H_RES) % (H_RES+OFFSCREEN_X_PX);
 }
+#endif
 
 
 // Thanks dan for this code... packs a 32x32 hit matrix into 62 bytes
 uint8_t collide_mask_get(uint8_t a, uint8_t b) {
+    if (!display_overlays_enabled) return 0;
     uint16_t field = 0;
     if(a==b) return 1;
     if(a>b) {
@@ -228,14 +270,20 @@ uint8_t collide_mask_get(uint8_t a, uint8_t b) {
 
 // Two buffers are filled by this function, one gets filled while the other is drawn (via GDMA to the LCD.) 
 // Each call fills a certain number of lines, set by BOUNCE_BUFFER_SIZE_PX in setup (it's currently 12 lines / 1 row of text)
+#ifndef MODULA_NATIVE_LVGL
 int64_t bounce_time = 0;
 uint32_t bounce_count = 1;
+#endif
 
 bool IRAM_ATTR display_bounce_empty(void *bounce_buf, int pos_px, int len_bytes, void *user_ctx) {
+#ifndef MODULA_NATIVE_LVGL
     int64_t tic=get_time_us(); // start the timer
+#endif
+#ifndef MODULA_DISPLAY_NO_OVERLAYS
     int16_t touch_x = last_touch_x[0];
     int16_t touch_y = last_touch_y[0];
     uint8_t touch_held_local = touch_held;
+#endif
 
     uint16_t starting_display_row_px = pos_px / H_RES;
     uint8_t bounce_total_rows_px = len_bytes / H_RES;
@@ -244,7 +292,13 @@ bool IRAM_ATTR display_bounce_empty(void *bounce_buf, int pos_px, int len_bytes,
     for(uint8_t rows_relative_px=0;rows_relative_px<bounce_total_rows_px;rows_relative_px++) {
         uint8_t * b_ptr = b+(H_RES*rows_relative_px);
         uint16_t y = (starting_display_row_px + rows_relative_px) % V_RES;
+#ifdef MODULA_NATIVE_LVGL
+        // Native framebuffer rows have the physical panel pitch.
+        memcpy(b_ptr, bg + y * H_RES, H_RES);
+#else
         memcpy(b_ptr, bg_lines[y], H_RES); 
+#endif
+#ifndef MODULA_DISPLAY_NO_OVERLAYS
         if(tfb_active) memcpy(b_ptr, bg_tfb + (y * H_RES),TFB_pxlen[y]);
     
         if(spriteno_activated) {
@@ -293,15 +347,97 @@ bool IRAM_ATTR display_bounce_empty(void *bounce_buf, int pos_px, int len_bytes,
                 }
             } // for each sprite
         } // end if any sprites on
+#endif
     } // for each row
+#ifndef MODULA_NATIVE_LVGL
     bounce_time += (get_time_us() - tic); // stop timer
     bounce_count++;
+#endif
 
     return false;
 }
 
+#ifdef MODULA_REFILL_PROBE
+static DRAM_ATTR native_refill_stats refill_stats;
+static DRAM_ATTR uint32_t refill_sequence;
+#endif
+
+#if defined(MODULA_BACKGROUND_REFILL) || defined(MODULA_REFILL_PROBE)
+static inline __attribute__((always_inline)) bool bounce_chunk_valid(void *buffer, int pos_px, int len_bytes) {
+    const unsigned position = (unsigned)pos_px;
+    return buffer && len_bytes == BOUNCE_BUFFER_SIZE_PX &&
+           position <= H_RES * V_RES - BOUNCE_BUFFER_SIZE_PX &&
+           position % BOUNCE_BUFFER_SIZE_PX == 0;
+}
+#endif
+
+#ifdef MODULA_BACKGROUND_REFILL
+bool IRAM_ATTR display_bounce_background(void *buffer, int pos_px, int len_bytes) {
+    if (!bounce_chunk_valid(buffer, pos_px, len_bytes)) return false;
+    memcpy(buffer, bg + pos_px, BOUNCE_BUFFER_SIZE_PX);
+    return true;
+}
+#endif
+
+#ifdef MODULA_REFILL_PROBE
+void IRAM_ATTR native_display_refill(void *buffer, int pos_px, int len_bytes, void *user_ctx) {
+    uint32_t start = (uint32_t)esp_timer_get_time();
+#ifdef MODULA_BACKGROUND_REFILL
+    bool valid = display_bounce_background(buffer, pos_px, len_bytes);
+#else
+    bool valid = bounce_chunk_valid(buffer, pos_px, len_bytes);
+    if (valid) {
+        display_bounce_empty(buffer, pos_px, len_bytes, user_ctx);
+    }
+#endif
+    uint32_t elapsed = (uint32_t)esp_timer_get_time() - start;
+
+    // Startup prefill and the LCD and GDMA interrupts run on the panel's core.
+    // Serialize only the publication in case the two interrupt paths nest.
+    uint32_t level = portSET_INTERRUPT_MASK_FROM_ISR();
+    uint32_t sequence = __atomic_load_n(&refill_sequence, __ATOMIC_RELAXED);
+    __atomic_store_n(&refill_sequence, sequence + 1, __ATOMIC_RELAXED);
+    // Publish the odd sequence before touching any counter, then publish
+    // the even sequence after the complete sample.
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    if (valid) {
+        uint32_t count = __atomic_load_n(&refill_stats.count, __ATOMIC_RELAXED);
+        uint32_t total = __atomic_load_n(&refill_stats.total_us, __ATOMIC_RELAXED);
+        uint32_t max = __atomic_load_n(&refill_stats.max_us, __ATOMIC_RELAXED);
+        __atomic_store_n(&refill_stats.count, count + 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&refill_stats.total_us, total + elapsed, __ATOMIC_RELAXED);
+        if (elapsed > max) __atomic_store_n(&refill_stats.max_us, elapsed, __ATOMIC_RELAXED);
+    } else {
+        uint32_t invalid = __atomic_load_n(&refill_stats.invalid, __ATOMIC_RELAXED);
+        __atomic_store_n(&refill_stats.invalid, invalid + 1, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&refill_sequence, sequence + 2, __ATOMIC_RELEASE);
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(level);
+}
+
+bool native_display_refill_snapshot(native_refill_stats *stats) {
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        uint32_t before = __atomic_load_n(&refill_sequence, __ATOMIC_ACQUIRE);
+        if (before & 1u) continue;
+        native_refill_stats snapshot = {
+            .count = __atomic_load_n(&refill_stats.count, __ATOMIC_RELAXED),
+            .total_us = __atomic_load_n(&refill_stats.total_us, __ATOMIC_RELAXED),
+            .max_us = __atomic_load_n(&refill_stats.max_us, __ATOMIC_RELAXED),
+            .invalid = __atomic_load_n(&refill_stats.invalid, __ATOMIC_RELAXED),
+        };
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&refill_sequence, __ATOMIC_RELAXED) == before) {
+            *stats = snapshot;
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 // set tfb_row_hint to -1 for everything
 void display_tfb_update(int8_t tfb_row_hint) { 
+    if (!display_overlays_enabled) return;
     if(!tfb_active) { return; }
 
     uint8_t font_width = tfb_font_width_current();
@@ -385,6 +521,7 @@ void display_reset_bg() {
         bg[i] = bg_pal_color; 
     }
     
+#ifndef MODULA_NATIVE_LVGL
     // init the scroll pointer to the top left of the fb 
     for(int i=0;i<V_RES;i++) {
         bg_lines[i] = (uint32_t*)&bg[(H_RES+OFFSCREEN_X_PX)*i];
@@ -393,10 +530,12 @@ void display_reset_bg() {
         x_speeds[i] = 0;
         y_speeds[i] = 0;
     }
+#endif
 
 }
 
 void display_reset_tfb() {
+    if (!display_overlays_enabled) return;
     // Clear out the TFB
     tfb_fg_pal_color = color_332(255,255,255);
     tfb_bg_pal_color = TULIP_TEAL;
@@ -416,6 +555,7 @@ void display_reset_tfb() {
 }
 
 void display_reset_sprites() {
+    if (!display_overlays_enabled) return;
     // Set the sprite positions and speeds to 0
     for(int i=0;i<SPRITES;i++) { 
         sprite_mem[i] = 0;
@@ -530,6 +670,7 @@ void display_bg_bitmap_blit_alpha(uint16_t x,uint16_t y,uint16_t w,uint16_t h,ui
 //mem_len = sprite_load(bitmap, mem_pos, [x,y,w,h]) # returns mem_len (w*h*2)
 // load a bitmap into fast sprite ram
 void display_load_sprite_rgba(uint32_t mem_pos, uint32_t len, uint8_t* data) {
+    if (!display_overlays_enabled) return;
     // len is compared against the space left so that mem_pos+len cannot wrap
     if(mem_pos < SPRITE_RAM_BYTES && len <= SPRITE_RAM_BYTES - mem_pos) {
         for (uint32_t j = mem_pos; j < mem_pos + len; j=j+BYTES_PER_PIXEL) {
@@ -547,6 +688,7 @@ void display_load_sprite_rgba(uint32_t mem_pos, uint32_t len, uint8_t* data) {
 }
 
 void display_load_sprite_raw(uint32_t mem_pos, uint32_t len, uint8_t* data) {
+    if (!display_overlays_enabled) return;
     if(mem_pos < SPRITE_RAM_BYTES && len <= SPRITE_RAM_BYTES - mem_pos) {
         for (uint32_t j = mem_pos; j < mem_pos + len; j=j+BYTES_PER_PIXEL) {
             sprite_ram[j] = *data++;
@@ -569,6 +711,7 @@ const uint8_t pointer_bitmap_xys[96] = {
 
 
 void enable_mouse_pointer() {
+    if (!display_overlays_enabled) return;
     // just overwrite sprite ram for this, near the end of the ram slice ? 
     if(mouse_pointer_status==0) {
         uint8_t w=12;
@@ -599,6 +742,7 @@ void enable_mouse_pointer() {
 }
 
 void disable_mouse_pointer() {
+    if (!display_overlays_enabled) return;
     if(mouse_pointer_status==1) {
         mouse_pointer_status = 0;
         sprite_vis[0] = 0;
@@ -638,6 +782,7 @@ uint8_t display_get_bg_pixel_pal(uint16_t x, uint16_t y) {
 
 
 void display_tfb_cursor(uint16_t x, uint16_t y) {
+    if (!display_overlays_enabled) return;
     if(x >= TFB_COLS || y >= TFB_ROWS) return;
     // Put a space char in the TFB if there's nothing here; makes the system draw it
     if(TFB[y*TFB_COLS+x] == 0) TFB[y*TFB_COLS+x] = 32;
@@ -650,6 +795,7 @@ void display_tfb_cursor(uint16_t x, uint16_t y) {
 }
 
 void display_tfb_uncursor(uint16_t x, uint16_t y) {
+    if (!display_overlays_enabled) return;
     if(x < TFB_COLS && y < TFB_ROWS) {
         uint8_t f = TFBf[y*TFB_COLS + x];
         if(f & FORMAT_FLASH) f = f - FORMAT_FLASH;
@@ -659,6 +805,7 @@ void display_tfb_uncursor(uint16_t x, uint16_t y) {
 }
 
 void display_tfb_new_row() {
+    if (!display_overlays_enabled) return;
     uint8_t visible_rows = display_tfb_visible_rows();
     uint8_t visible_cols = display_tfb_visible_cols();
     if(visible_rows == 0 || visible_cols == 0) {
@@ -721,6 +868,7 @@ uint8_t ansi_parse_digits( unsigned char*str, uint16_t j, uint16_t k, uint16_t *
 uint32_t utf8_esc = 0;
 uint8_t supress_lf = 0;
 void display_tfb_str(unsigned char*str, uint16_t len, uint8_t format, uint8_t fg_color, uint8_t bg_color) {
+    if (!display_overlays_enabled) return;
     uint8_t visible_cols = display_tfb_visible_cols();
     uint8_t visible_rows = display_tfb_visible_rows();
     if(visible_cols == 0 || visible_rows == 0) {
@@ -929,7 +1077,9 @@ void display_set_clock(uint8_t mhz) {
 }
 
 void display_teardown(void) {
+#ifndef MODULA_DIRECT_PSRAM
     free_caps(bg); bg = NULL;
+#endif
     free_caps(bg_tfb); bg_tfb = NULL;
     free_caps(TFB_pxlen); TFB_pxlen = NULL;
     free_caps(sprite_ids); sprite_ids = NULL;
@@ -946,16 +1096,92 @@ void display_teardown(void) {
     free_caps(TFBf); TFBf = NULL; 
     free_caps(TFBfg); TFBfg = NULL;
     free_caps(TFBbg); TFBbg = NULL;
+#ifndef MODULA_NATIVE_LVGL
     free_caps(x_offsets); x_offsets = NULL;
     free_caps(y_offsets); y_offsets = NULL;
     free_caps(x_speeds); x_speeds = NULL;
     free_caps(y_speeds); y_speeds = NULL;
     free_caps(bg_lines); bg_lines = NULL;
+#endif
 }
+
+#ifdef MODULA_DIRECT_PSRAM
+enum {
+    SCANOUT_CACHE_LINE = 32,
+    SCANOUT_WRITEBACK_LIMIT = 4096,
+};
+_Static_assert(CONFIG_ESP32S3_DATA_CACHE_LINE_SIZE == SCANOUT_CACHE_LINE &&
+               H_RES % SCANOUT_CACHE_LINE == 0 && BYTES_PER_PIXEL == 1,
+               "Direct RGB332 scanout requires aligned rows in the R11 cache profile");
+static bool scanout_failed;
+
+static bool writeback_span(uint8_t *start, size_t bytes) {
+    while (bytes) {
+        size_t length = bytes > SCANOUT_WRITEBACK_LIMIT ? SCANOUT_WRITEBACK_LIMIT : bytes;
+#ifdef MODULA_NATIVE_VALIDATION
+        unsigned before = (unsigned)esp_timer_get_time();
+#endif
+        esp_err_t result;
+#ifdef MODULA_NATIVE_QUALIFICATION
+        if (native_qualification_fail_writeback()) {
+            result = ESP_FAIL;
+        } else
+#endif
+        {
+            result = esp_cache_msync(start, length, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+        }
+#ifdef MODULA_NATIVE_VALIDATION
+        native_validation_writeback((unsigned)esp_timer_get_time() - before, result == ESP_OK);
+#endif
+        if (result != ESP_OK) {
+            scanout_failed = true;
+            return false;
+        }
+        start += length;
+        bytes -= length;
+    }
+    return true;
+}
+
+bool display_bind_scanout_buffer(uint8_t *framebuffer) {
+    if (bg || !framebuffer || (uintptr_t)framebuffer % SCANOUT_CACHE_LINE) return false;
+    bg = framebuffer;
+    scanout_failed = false;
+    display_reset_bg();
+    return writeback_span(bg, H_RES * V_RES);
+}
+
+bool display_scanout_failed(void) {
+    return scanout_failed;
+}
+
+static void writeback_area(const lv_area_t *area) {
+    if (area->x1 == 0 && area->x2 == H_RES - 1) {
+        writeback_span(bg + area->y1 * H_RES, (area->y2 - area->y1 + 1) * H_RES);
+        return;
+    }
+    unsigned left = (unsigned)area->x1 & ~(SCANOUT_CACHE_LINE - 1u);
+    unsigned right = ((unsigned)area->x2 + SCANOUT_CACHE_LINE) & ~(SCANOUT_CACHE_LINE - 1u);
+    for (int y = area->y1; y <= area->y2; ++y) {
+        if (!writeback_span(bg + y * H_RES + left, right - left)) return;
+    }
+}
+#endif
 
 
 void lv_flush_cb_8b(lv_display_t * display, const lv_area_t * area, unsigned char * px_map)
 {
+#ifdef MODULA_DIRECT_PSRAM
+    if (scanout_failed || !bg || area->x1 < 0 || area->y1 < 0 || area->x2 >= H_RES || area->y2 >= V_RES ||
+        area->x2 < area->x1 || area->y2 < area->y1) {
+        scanout_failed = true;
+        lv_display_flush_ready(display);
+        return;
+    }
+#endif
+#ifdef MODULA_NATIVE_VALIDATION
+    unsigned flush_start_us = (unsigned)esp_timer_get_time();
+#endif
     // In PARTIAL mode px_map holds just this band, rows packed at the band's width
     // (LV_DRAW_BUF_STRIDE_ALIGN is 1). Copy it into bg, whose rows the display is
     // scanning out.
@@ -964,8 +1190,18 @@ void lv_flush_cb_8b(lv_display_t * display, const lv_area_t * area, unsigned cha
     for(int32_t y = area->y1; y <= area->y2; y++) {
         memcpy(bg + y*bg_stride + area->x1*BYTES_PER_PIXEL, px_map + (y - area->y1)*w, w);
     }
+#ifdef MODULA_DIRECT_PSRAM
+    writeback_area(area);
+#endif
     // Inform LVGL that you are ready with the flushing and buf is not used anymore
     lv_display_flush_ready(display);
+#ifdef MODULA_NATIVE_VALIDATION
+    unsigned pixels = (w / BYTES_PER_PIXEL) * (unsigned)(area->y2 - area->y1 + 1);
+    native_validation_display_flush(flush_start_us, pixels, lv_display_flush_is_last(display));
+#endif
+#ifdef MODULA_NATIVE_QUALIFICATION
+    native_qualification_flush(flush_start_us, w / BYTES_PER_PIXEL, (unsigned)(area->y2 - area->y1 + 1));
+#endif
 }
 
 
@@ -1114,10 +1350,12 @@ void setup_lvgl() {
 bool display_init(void) {
     // 12 divides into 600, 480, 240
     // Create the background FB
-    // 1536000 bytes
+#ifndef MODULA_DIRECT_PSRAM
     bg = (uint8_t*)calloc_caps(32, 1, (H_RES+OFFSCREEN_X_PX)*(V_RES+OFFSCREEN_Y_PX)*BYTES_PER_PIXEL, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
     // LVGL's band render buffer (see lv_flush_cb_8b)
     lv_buf = (uint8_t*)calloc_caps(32, 1, LV_BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#ifndef MODULA_DISPLAY_NO_OVERLAYS
     // 614400 bytes
     bg_tfb = (uint8_t*)calloc_caps(32, 1, (H_RES*V_RES), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
@@ -1138,27 +1376,45 @@ bool display_init(void) {
     TFBf = (uint8_t*)malloc_caps(TFB_ROWS*TFB_COLS*sizeof(uint8_t), MALLOC_CAP_INTERNAL);
     TFBfg = (uint8_t*)malloc_caps(TFB_ROWS*TFB_COLS*sizeof(uint8_t), MALLOC_CAP_INTERNAL);
     TFBbg = (uint8_t*)malloc_caps(TFB_ROWS*TFB_COLS*sizeof(uint8_t), MALLOC_CAP_INTERNAL);
+#endif
 
 
+#ifndef MODULA_NATIVE_LVGL
     x_offsets = (int16_t*)malloc_caps(V_RES*sizeof(uint16_t), MALLOC_CAP_INTERNAL);
     y_offsets = (int16_t*)malloc_caps(V_RES*sizeof(uint16_t), MALLOC_CAP_INTERNAL);
     x_speeds = (int16_t*)malloc_caps(V_RES*sizeof(int16_t), MALLOC_CAP_INTERNAL);
     y_speeds = (int16_t*)malloc_caps(V_RES*sizeof(int16_t), MALLOC_CAP_INTERNAL);
 
     bg_lines = (uint32_t**)malloc_caps(V_RES*sizeof(uint32_t*), MALLOC_CAP_INTERNAL);
+#endif
 
-    if (!bg || !lv_buf || !bg_tfb || !sprite_ids || !sprite_ram || !sprite_x_px ||
+    if (!lv_buf
+#ifndef MODULA_DIRECT_PSRAM
+        || !bg
+#endif
+#ifndef MODULA_DISPLAY_NO_OVERLAYS
+        || !bg_tfb || !sprite_ids || !sprite_ram || !sprite_x_px ||
         !sprite_y_px || !sprite_w_px || !sprite_h_px || !sprite_vis || !sprite_mem ||
-        !collision_bitfield || !TFB_pxlen || !TFB || !TFBf || !TFBfg || !TFBbg ||
-        !x_offsets || !y_offsets || !x_speeds || !y_speeds || !bg_lines) {
+        !collision_bitfield || !TFB_pxlen || !TFB || !TFBf || !TFBfg || !TFBbg
+#endif
+#ifndef MODULA_NATIVE_LVGL
+        || !x_offsets || !y_offsets || !x_speeds || !y_speeds || !bg_lines
+#endif
+       ) {
         display_teardown();
         return false;
     }
 
     // Init the BG, TFB and sprite and UI layers
+#ifndef MODULA_DIRECT_PSRAM
     display_reset_bg();
+#endif
+#ifdef MODULA_DISPLAY_NO_OVERLAYS
+    tfb_active = 0;
+#else
     display_reset_tfb();
     display_reset_sprites();
+#endif
     display_reset_touch();
 
     vsync_count = 1;

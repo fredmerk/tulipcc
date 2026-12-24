@@ -1,6 +1,18 @@
 #include "esp32s3_display.h"
+#ifdef MODULA_NATIVE_QUALIFICATION
+#include "native_qualification.h"
+#endif
 #ifdef MODULA_NATIVE_LVGL
 #include "native_ui.h"
+#endif
+#ifdef MODULA_REFILL_PROBE
+#include "native_display_refill.h"
+#endif
+#ifdef MODULA_SCANOUT_DIAGNOSTICS
+#include "native_validation.h"
+#endif
+#ifdef MODULA_DIRECT_PSRAM
+#include "esp_memory_utils.h"
 #endif
 
 esp_lcd_panel_handle_t panel_handle;
@@ -26,6 +38,9 @@ void esp32s3_display_restart() {
 static bool display_frame_done(esp_lcd_panel_handle_t panel_io, const esp_lcd_rgb_panel_event_data_t *edata, void *user_ctx)   {
     #ifdef MODULA_NATIVE_LVGL
     display_frame_done_generic();
+#ifdef MODULA_SCANOUT_DIAGNOSTICS
+    native_validation_scanout_event(false);
+#endif
     return false;
     #else
     TaskHandle_t task_to_notify = (TaskHandle_t)user_ctx;
@@ -36,6 +51,13 @@ static bool display_frame_done(esp_lcd_panel_handle_t panel_io, const esp_lcd_rg
     #endif
 }
 
+#ifdef MODULA_SCANOUT_DIAGNOSTICS
+static bool IRAM_ATTR scanout_frame_buffer_event(esp_lcd_panel_handle_t panel,
+        const esp_lcd_rgb_panel_event_data_t *event, void *user_ctx) {
+    native_validation_scanout_event(true);
+    return false;
+}
+#endif
 
 void esp32s3_display_stop() {
     #ifdef TULIP_DIY
@@ -45,8 +67,21 @@ void esp32s3_display_stop() {
 }
 
 bool IRAM_ATTR esp32s3_display_bounce_empty(esp_lcd_panel_handle_t panel_io, void *bounce_buf, int pos_px, int len_bytes, void *user_ctx) {
+#ifdef MODULA_BACKGROUND_REFILL
+    display_bounce_background(bounce_buf, pos_px, len_bytes);
+    return false;
+#else
     return display_bounce_empty(bounce_buf, pos_px, len_bytes, user_ctx);
+#endif
 }
+
+#ifdef MODULA_REFILL_PROBE
+static bool IRAM_ATTR timed_bounce_empty(esp_lcd_panel_handle_t panel_io, void *buffer,
+                                       int pos_px, int len_bytes, void *user_ctx) {
+    native_display_refill(buffer, pos_px, len_bytes, user_ctx);
+    return false;
+}
+#endif
 
 void esp32s3_display_start() {
     ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&panel_config, &panel_handle));
@@ -104,8 +139,10 @@ void display_brightness(uint8_t amount) {
 }
 
 
+#ifndef MODULA_NATIVE_LVGL
 extern int64_t bounce_time;
 extern uint32_t bounce_count ;
+#endif
 
 static void configure_panel(void) {
     panel_handle = NULL;
@@ -170,25 +207,56 @@ static void configure_panel(void) {
     panel_config.timings.vsync_front_porch = VSYNC_FRONT_PORCH;
     panel_config.timings.vsync_pulse_width = VSYNC_PULSE_WIDTH;
 
+    panel_config.flags.refresh_on_demand = 0;
+    panel_config.flags.bb_invalidate_cache = 0;
+#ifdef MODULA_DIRECT_PSRAM
+    panel_config.num_fbs = 1;
+    panel_config.flags.fb_in_psram = 1;
+    panel_config.flags.no_fb = 0;
+    panel_config.bounce_buffer_size_px = 0;
+#else
     panel_config.num_fbs = 0; // we do this ourselves
     panel_config.flags.fb_in_psram = 0;
     panel_config.flags.no_fb = 1;
-    panel_config.flags.refresh_on_demand = 0;
-    panel_config.flags.bb_invalidate_cache = 0;
-
     panel_config.bounce_buffer_size_px = BOUNCE_BUFFER_SIZE_PX;
+#endif
     brightness = DEFAULT_BRIGHTNESS;
 
     panel_callbacks.on_vsync = display_frame_done;
+#ifdef MODULA_SCANOUT_DIAGNOSTICS
+    panel_callbacks.on_frame_buf_complete = scanout_frame_buffer_event;
+#endif
+#if defined(MODULA_DIRECT_PSRAM)
+    panel_callbacks.on_bounce_empty = NULL;
+#elif defined(MODULA_REFILL_PROBE)
+    panel_callbacks.on_bounce_empty = timed_bounce_empty;
+#else
     panel_callbacks.on_bounce_empty = esp32s3_display_bounce_empty;
+#endif
 }
 
 #ifdef MODULA_NATIVE_LVGL
 esp_err_t native_display_start(void) {
-    if (!bg || !bg_tfb || !bg_lines) return ESP_ERR_INVALID_STATE;
+#ifdef MODULA_DIRECT_PSRAM
+    if (panel_handle || bg) return ESP_ERR_INVALID_STATE;
+#else
+    if (panel_handle || !bg) return ESP_ERR_INVALID_STATE;
+#endif
+#ifndef MODULA_DISPLAY_NO_OVERLAYS
+    if (!bg_tfb) return ESP_ERR_INVALID_STATE;
+#endif
     configure_panel();
     esp_err_t result = esp_lcd_new_rgb_panel(&panel_config, &panel_handle);
     if (result != ESP_OK) return result;
+#ifdef MODULA_DIRECT_PSRAM
+    void *framebuffer = NULL;
+    // The v5.4.1 getter advances the variadic list after the last result.
+    result = esp_lcd_rgb_panel_get_frame_buffer(panel_handle, 1, &framebuffer, (void **)NULL);
+    if (result != ESP_OK) return result;
+    if (!framebuffer || !esp_ptr_external_ram(framebuffer) ||
+        !esp_ptr_external_ram((uint8_t *)framebuffer + H_RES * V_RES - 1)) return ESP_ERR_INVALID_STATE;
+    if (!display_bind_scanout_buffer(framebuffer)) return ESP_FAIL;
+#endif
     result = esp_lcd_rgb_panel_register_event_callbacks(panel_handle, &panel_callbacks, NULL);
     if (result != ESP_OK) return result;
     result = esp_lcd_panel_reset(panel_handle);
@@ -203,10 +271,18 @@ esp_err_t native_display_start(void) {
 
 esp_err_t native_display_stop(void) {
     if (!panel_handle) return ESP_OK;
+#ifdef MODULA_NATIVE_QUALIFICATION
+    if (native_qualification_fail_panel_delete()) return ESP_FAIL;
+#endif
     // Delete on the core that allocated the LCD/GDMA interrupt. Keep the
     // shared surfaces alive until the SDK has destroyed the panel.
     esp_err_t result = esp_lcd_panel_del(panel_handle);
-    if (result == ESP_OK) panel_handle = NULL;
+    if (result == ESP_OK) {
+        panel_handle = NULL;
+#ifdef MODULA_DIRECT_PSRAM
+        bg = NULL;
+#endif
+    }
     return result;
 }
 

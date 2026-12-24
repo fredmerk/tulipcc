@@ -3,6 +3,10 @@
 #include "display.h"
 #include "polyfills.h"
 #include "freertos/semphr.h"
+#ifdef MODULA_NATIVE_VALIDATION
+#include "esp_timer.h"
+#include "native_validation.h"
+#endif
 
 enum { TOUCH_CAPACITY = 32 };
 typedef struct {
@@ -163,6 +167,9 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
                 lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
                 lv_indev_set_display(input, display);
                 lv_indev_set_read_cb(input, read_touch);
+#ifdef MODULA_NATIVE_VALIDATION
+                native_validation_create_ui(display);
+#endif
                 // Read timer mode retains held/long-press processing even
                 // if the GT911 samples have stopped changing.
             }
@@ -170,6 +177,9 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
     }
 
     if (result == ESP_OK && input) {
+#ifdef MODULA_NATIVE_VALIDATION
+        native_validation_display_initialized();
+#endif
         // Complete the initial handler pass before publishing UI readiness.
         for (;;) {
             xSemaphoreTake(mutex, portMAX_DELAY);
@@ -179,7 +189,19 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
             if (stopping) break;
             read_budget = TOUCH_CAPACITY;
             if (pending) lv_timer_ready(lv_indev_get_read_timer(input));
+#ifdef MODULA_NATIVE_VALIDATION
+            unsigned handler_start_us = (unsigned)esp_timer_get_time();
+#endif
             uint32_t delay = lv_timer_handler();
+#ifdef MODULA_NATIVE_VALIDATION
+            native_validation_display_handler_done(handler_start_us);
+#endif
+#ifdef MODULA_DIRECT_PSRAM
+            if (display_scanout_failed()) {
+                result = ESP_FAIL;
+                break;
+            }
+#endif
 
             xSemaphoreTake(mutex, portMAX_DELAY);
             if (status.state == NATIVE_UI_STARTING) {

@@ -50,7 +50,7 @@ idf_component_register(
         ${LV_BINDING_DIR}
         ${LVGL_DIR}/src
     PRIV_REQUIRES
-        app_update driver esp_event esp_lcd esp_partition esp_psram esp_timer
+        app_update driver esp_event esp_lcd esp_mm esp_partition esp_psram esp_timer
         nvs_flash usb
 )
 
@@ -77,20 +77,80 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
 # Audio startup stays out of the image until the B3C-2 target gates pass.
 option(MODULA_NATIVE_AUDIO "Start native I2S audio and Juno at boot" OFF)
 if(MODULA_NATIVE_AUDIO)
-    message(WARNING "Native audio startup is enabled. Do not flash before the B3C-2 gates pass.")
+    message(WARNING "Native audio startup is enabled. Hardware validation requires explicit flash approval.")
+endif()
+option(MODULA_NATIVE_VALIDATION "Instrument integrated R11 audio and display validation" OFF)
+option(MODULA_NATIVE_QUALIFICATION "Enable lab-only B3C qualification probes and controls" OFF)
+set(MODULA_NATIVE_SCANOUT "BACKGROUND_ONLY" CACHE STRING "Native R11 scanout profile")
+set_property(CACHE MODULA_NATIVE_SCANOUT PROPERTY STRINGS BACKGROUND_ONLY DIRECT_PSRAM COMPOSITOR)
+if(NOT MODULA_NATIVE_SCANOUT MATCHES "^(BACKGROUND_ONLY|DIRECT_PSRAM|COMPOSITOR)$")
+    message(FATAL_ERROR "Select BACKGROUND_ONLY, DIRECT_PSRAM or COMPOSITOR for MODULA_NATIVE_SCANOUT")
+endif()
+set(scanout_sources ${PORT_DIR}/esp32s3_display.c ${PORT_DIR}/native_main.c
+    ${TULIP_SHARED_DIR}/display.c)
+if(NOT MODULA_NATIVE_SCANOUT STREQUAL "COMPOSITOR")
+    set_property(SOURCE ${scanout_sources} APPEND PROPERTY COMPILE_DEFINITIONS MODULA_DISPLAY_NO_OVERLAYS)
+endif()
+if(MODULA_NATIVE_SCANOUT STREQUAL "DIRECT_PSRAM")
+    set_property(SOURCE ${scanout_sources} ${PORT_DIR}/native_ui.c ${PORT_DIR}/native_validation.c
+        APPEND PROPERTY COMPILE_DEFINITIONS MODULA_DIRECT_PSRAM)
+elseif(MODULA_NATIVE_SCANOUT STREQUAL "BACKGROUND_ONLY")
+    set_property(SOURCE ${scanout_sources} ${PORT_DIR}/native_validation.c
+        APPEND PROPERTY COMPILE_DEFINITIONS MODULA_BACKGROUND_REFILL)
+endif()
+
+set(MODULA_NATIVE_VALIDATION_WORKLOAD "REFERENCE" CACHE STRING "Native display validation workload")
+set_property(CACHE MODULA_NATIVE_VALIDATION_WORKLOAD PROPERTY STRINGS REFERENCE LOCAL QUANTIZED)
+if(MODULA_NATIVE_QUALIFICATION)
+    if(NOT MODULA_NATIVE_VALIDATION OR NOT MODULA_NATIVE_SCANOUT STREQUAL "DIRECT_PSRAM"
+       OR NOT MODULA_NATIVE_VALIDATION_WORKLOAD STREQUAL "LOCAL")
+        message(FATAL_ERROR "B3C qualification requires Direct PSRAM with Local validation")
+    endif()
+    target_sources(${COMPONENT_LIB} PRIVATE ${PORT_DIR}/native_qualification.c)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=amy_try_grab_render_lock" "-Wl,--wrap=esp_partition_read"
+        "-Wl,--wrap=esp_partition_write" "-Wl,--wrap=esp_partition_erase_range")
+    set_property(SOURCE ${scanout_sources} ${PORT_DIR}/native_qualification.c
+        ${PORT_DIR}/native_validation.c ${PORT_DIR}/native_validation_ui.c
+        APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_QUALIFICATION)
+endif()
+if(MODULA_NATIVE_VALIDATION)
+    if(NOT MODULA_NATIVE_AUDIO)
+        message(FATAL_ERROR "MODULA_NATIVE_VALIDATION requires MODULA_NATIVE_AUDIO")
+    endif()
+    if(NOT MODULA_NATIVE_VALIDATION_WORKLOAD MATCHES "^(REFERENCE|LOCAL|QUANTIZED)$")
+        message(FATAL_ERROR "Select REFERENCE, LOCAL or QUANTIZED for MODULA_NATIVE_VALIDATION_WORKLOAD")
+    endif()
+    target_sources(${COMPONENT_LIB} PRIVATE
+        ${PORT_DIR}/native_validation.c ${PORT_DIR}/native_validation_ui.c)
+    set_property(SOURCE ${PORT_DIR}/esp32s3_display.c ${PORT_DIR}/native_validation.c
+        APPEND PROPERTY COMPILE_DEFINITIONS MODULA_SCANOUT_DIAGNOSTICS)
+    if(NOT MODULA_NATIVE_SCANOUT STREQUAL "DIRECT_PSRAM")
+        set_property(SOURCE ${PORT_DIR}/esp32s3_display.c ${PORT_DIR}/native_validation.c
+            ${TULIP_SHARED_DIR}/display.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_REFILL_PROBE)
+    endif()
+    set_property(SOURCE ${PORT_DIR}/native_validation_ui.c APPEND PROPERTY COMPILE_DEFINITIONS
+        "MODULA_VALIDATION_UI_${MODULA_NATIVE_VALIDATION_WORKLOAD}")
+    target_link_libraries(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=amy_render" "-Wl,--wrap=i2s_channel_write")
+    set_property(SOURCE ${PORT_DIR}/native_validation.c APPEND PROPERTY COMPILE_DEFINITIONS TULIP)
 endif()
 
 set(AMY_R11_SOURCES ${AMY_SOURCES})
 list(REMOVE_ITEM AMY_R11_SOURCES ${AMY_SOURCE_DIR}/amy_midi.c ${AMY_SOURCE_DIR}/parse.c)
-set_source_files_properties(${AMY_R11_SOURCES}
+set_property(SOURCE ${AMY_SOURCE_DIR}/i2s.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_I2S_AUTO_CLEAR)
+set_property(SOURCE ${AMY_R11_SOURCES}
     ${TULIP_SHARED_DIR}/amy_connector.c
     ${TULIP_SHARED_DIR}/modula/juno_module.c
     ${PORT_DIR}/native_audio.c
     ${PORT_DIR}/native_main.c
-    PROPERTIES COMPILE_DEFINITIONS TULIP)
-set_property(SOURCE ${AMY_SOURCE_DIR}/i2s.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_I2S_AUTO_CLEAR)
+    APPEND PROPERTY COMPILE_DEFINITIONS TULIP)
 if(MODULA_NATIVE_AUDIO)
     set_property(SOURCE ${PORT_DIR}/native_main.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_AUDIO)
+endif()
+if(MODULA_NATIVE_VALIDATION)
+    set_property(SOURCE ${PORT_DIR}/native_main.c ${PORT_DIR}/native_ui.c ${TULIP_SHARED_DIR}/display.c
+        APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_VALIDATION)
 endif()
 set_source_files_properties(${LVGL_SOURCES} ${DISPLAY_SOURCES}
     PROPERTIES COMPILE_OPTIONS "-include;${LVGL_DIR}/src/lv_conf_internal.h")

@@ -19,6 +19,9 @@ enum { LV_INDEV_TYPE_POINTER, LV_INDEV_STATE_RELEASED, LV_INDEV_STATE_PRESSED };
 #define LV_NO_TIMER_READY UINT32_MAX
 bool display_init(void);
 void display_teardown(void);
+#ifdef MODULA_DIRECT_PSRAM
+bool display_scanout_failed(void);
+#endif
 void run_esp32s3_display(void *startup_task);
 void lv_init(void);
 void lv_deinit(void);
