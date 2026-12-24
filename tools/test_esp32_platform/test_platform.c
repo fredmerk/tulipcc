@@ -37,6 +37,7 @@ static esp_partition_t other_slot = {&flash_chip, ESP_PARTITION_TYPE_APP,
 static const esp_partition_t *running = &running_slot;
 static const esp_partition_t *boot = &running_slot;
 static unsigned psram_calls, nvs_calls, event_calls, running_calls, state_calls, boot_calls, mark_calls;
+static unsigned event_cleanup_calls, nvs_cleanup_calls;
 
 static const modula_startup_check checks[] = {
     MODULA_STARTUP_DISPLAY, MODULA_STARTUP_AUDIO, MODULA_STARTUP_MIDI,
@@ -67,12 +68,14 @@ esp_err_t esp_event_loop_create_default(void) {
 esp_err_t esp_event_loop_delete_default(void) {
     TRACE('e');
     assert(event_calls == 1 && event_result == ESP_OK);
+    ++event_cleanup_calls;
     return event_cleanup_result;
 }
 
 esp_err_t nvs_flash_deinit(void) {
     TRACE('n');
     assert(nvs_calls == 1 && nvs_result == ESP_OK);
+    ++nvs_cleanup_calls;
     return nvs_cleanup_result;
 }
 
@@ -171,6 +174,45 @@ static void test_ota(esp_err_t expected, unsigned expected_state, unsigned expec
         assert(modula_platform_confirm_boot() == ESP_OK);
     }
     assert(running_calls == 1 && state_calls == expected_state && boot_calls == expected_boot && mark_calls == expected_mark);
+}
+
+static void test_shutdown(const char *scenario) {
+    assert(modula_platform_shutdown() == ESP_ERR_INVALID_STATE);
+    if (strcmp(scenario, "borrowed-event") == 0) event_result = ESP_ERR_INVALID_STATE;
+    init_success();
+    assert(modula_platform_cleanup_failed_startup() == ESP_ERR_INVALID_STATE);
+    assert(event_cleanup_calls == 0 && nvs_cleanup_calls == 0);
+
+    // The integrated development boot has a healthy platform with later checks pending.
+    assert(modula_platform_report_startup(MODULA_STARTUP_DISPLAY, ESP_OK) == ESP_OK);
+    if (strcmp(scenario, "accepted") == 0 || strcmp(scenario, "event-retry") == 0) report_all();
+    if (strcmp(scenario, "accepted") == 0) assert(modula_platform_confirm_boot() == ESP_OK);
+    if (strcmp(scenario, "event-retry") == 0) {
+        event_cleanup_result = ESP_ERR_INVALID_STATE;
+        assert(modula_platform_shutdown() == ESP_ERR_INVALID_STATE);
+        assert(!modula_platform_ready());
+        assert(modula_platform_confirm_boot() == ESP_ERR_INVALID_STATE);
+        assert(event_cleanup_calls == 1 && nvs_cleanup_calls == 0);
+        event_cleanup_result = ESP_OK;
+    }
+    if (strcmp(scenario, "nvs-retry") == 0) {
+        nvs_cleanup_result = ESP_FAIL;
+        assert(modula_platform_shutdown() == ESP_FAIL);
+        assert(!modula_platform_ready());
+        assert(event_cleanup_calls == 1 && nvs_cleanup_calls == 1);
+        nvs_cleanup_result = ESP_OK;
+    }
+    assert(modula_platform_shutdown() == ESP_OK);
+    assert(modula_platform_shutdown() == ESP_OK);
+    assert(!modula_platform_ready());
+    assert(modula_platform_init() == ESP_ERR_INVALID_STATE);
+    assert(modula_platform_confirm_boot() == ESP_ERR_INVALID_STATE);
+    assert(modula_platform_report_startup(MODULA_STARTUP_AUDIO, ESP_OK) == ESP_ERR_INVALID_STATE);
+    assert(modula_platform_cleanup_failed_startup() == ESP_ERR_INVALID_STATE);
+    assert(event_cleanup_calls == (event_result != ESP_OK ? 0u :
+                                   strcmp(scenario, "event-retry") == 0 ? 2u : 1u));
+    assert(nvs_cleanup_calls == (strcmp(scenario, "nvs-retry") == 0 ? 2u : 1u));
+    if (strcmp(scenario, "accepted") != 0) assert_no_ota();
 }
 
 #ifdef MODULA_TEST_NATIVE_STARTUP
@@ -319,7 +361,10 @@ int main(int argc, char **argv) {
         return 0;
     }
 #endif
-    if (strcmp(scenario, "missing") == 0) {
+    if (strcmp(scenario, "shutdown") == 0) {
+        assert(argc == 3);
+        test_shutdown(argv[2]);
+    } else if (strcmp(scenario, "missing") == 0) {
         assert(argc == 3);
         test_missing_check((unsigned)atoi(argv[2]));
     } else if (strcmp(scenario, "psram") == 0) {
@@ -344,6 +389,11 @@ int main(int argc, char **argv) {
         init_success();
         report_all();
         assert(modula_platform_report_startup(MODULA_STARTUP_AUDIO, ESP_FAIL) == ESP_FAIL);
+        expect_failure(ESP_FAIL);
+        assert(modula_platform_shutdown() == ESP_ERR_INVALID_STATE);
+        assert(event_cleanup_calls == 0 && nvs_cleanup_calls == 0);
+        assert(modula_platform_cleanup_failed_startup() == ESP_OK);
+        assert(event_cleanup_calls == 1 && nvs_cleanup_calls == 1);
         expect_failure(ESP_FAIL);
         assert_no_ota();
     } else if (strcmp(scenario, "invalid-check") == 0) {

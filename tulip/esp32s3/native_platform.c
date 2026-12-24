@@ -11,7 +11,10 @@ enum {
                       MODULA_STARTUP_USER_STORAGE | MODULA_STARTUP_APPLICATION,
 };
 
-static enum { STARTUP_NEW, STARTUP_INITIALIZED, STARTUP_FAILED, STARTUP_ACCEPTED } phase;
+static enum {
+    STARTUP_NEW, STARTUP_INITIALIZED, STARTUP_FAILED, STARTUP_ACCEPTED,
+    PLATFORM_STOPPING, PLATFORM_STOPPED,
+} phase;
 static unsigned passed_checks;
 static esp_err_t failure;
 static bool nvs_initialized;
@@ -58,9 +61,7 @@ bool modula_platform_ready(void) {
     return (phase == STARTUP_INITIALIZED || phase == STARTUP_ACCEPTED) && passed_checks == REQUIRED_CHECKS;
 }
 
-esp_err_t modula_platform_cleanup_failed_startup(void) {
-    if (phase != STARTUP_FAILED) return ESP_ERR_INVALID_STATE;
-
+static esp_err_t release_owned_resources(void) {
     if (event_loop_owned) {
         esp_err_t err = esp_event_loop_delete_default();
         if (err != ESP_OK) return err;
@@ -72,6 +73,22 @@ esp_err_t modula_platform_cleanup_failed_startup(void) {
         nvs_initialized = false;
     }
     return ESP_OK;
+}
+
+esp_err_t modula_platform_cleanup_failed_startup(void) {
+    if (phase != STARTUP_FAILED) return ESP_ERR_INVALID_STATE;
+    return release_owned_resources();
+}
+
+esp_err_t modula_platform_shutdown(void) {
+    if (phase == PLATFORM_STOPPED) return ESP_OK;
+    if (phase != STARTUP_INITIALIZED && phase != STARTUP_ACCEPTED && phase != PLATFORM_STOPPING) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    phase = PLATFORM_STOPPING;
+    esp_err_t result = release_owned_resources();
+    if (result == ESP_OK) phase = PLATFORM_STOPPED;
+    return result;
 }
 
 static esp_err_t confirm_pending_image(void) {

@@ -32,6 +32,12 @@ bool modula_platform_ready(void);
  * stays latched. The startup owner must exclusively own NVS initialization. */
 esp_err_t modula_platform_cleanup_failed_startup(void);
 
+/* Terminal orderly shutdown. The same owner must first stop all dependent
+ * services and unmount storage. Readiness is revoked before releasing owned
+ * resources. Retry a release failure once its cause is resolved. Restart
+ * requires a reboot. Failed startup has its own cleanup entry point. */
+esp_err_t modula_platform_shutdown(void);
+
 /* Accept the boot only after all required checks succeed. Pending OTA images
  * are confirmed using the existing ESP-IDF API. Already-valid images and
  * factory/test applications succeed without a confirmation write. Failures
