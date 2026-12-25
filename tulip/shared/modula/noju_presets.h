@@ -2,6 +2,8 @@
 #ifndef MODULA_NOJU_PRESETS_H
 #define MODULA_NOJU_PRESETS_H
 
+enum { NOJU_VOICE_COUNT = 6 };
+
 /* Public catalog IDs are independent of AMY's temporary patch slots. */
 typedef enum {
     NOJU_PRESET_NONE = 0,

@@ -19,6 +19,9 @@
 #include "vm_callbacks.h"
 #endif
 #include "amy_connector.h"
+#ifdef TULIP_NATIVE_MIDI_DEFAULTS
+#include "modula/noju_presets.h"
+#endif
 #ifdef TULIP_WINDOWS_PORT
 #include "win_midi.h"
 #endif
@@ -518,7 +521,7 @@ void tulip_start_juno(uint8_t channel) {
     enum { JUNO_PRESET = 0 };
     amy_event event = amy_default_event();
     event.synth = channel;
-    event.num_voices = TULIP_JUNO_VOICES;
+    event.num_voices = NOJU_VOICE_COUNT;
     event.patch_number = JUNO_PRESET;
     amy_add_event(&event);
 }

@@ -97,6 +97,19 @@ bool modula_amy_instrument_idle(int instrument_number) {
 """, 1))
 
 
+def expose_queue_try_lock(stage):
+    engine = stage / "amy.c"
+    code = engine.read_bytes().replace(b"\r\n", b"\n")
+    anchor = b"void amy_release_lock() {\n"
+    if code.count(anchor) != 1:
+        raise RuntimeError("Unexpected pinned AMY queue lock")
+    engine.write_bytes(code.replace(anchor, b"""bool modula_amy_try_grab_queue_lock(void) {
+    return lock_try(&amy_queue_lock, 0);
+}
+
+""" + anchor, 1))
+
+
 def prepare(output):
     if git("rev-parse", "HEAD").decode().strip() != PIN:
         raise RuntimeError(f"Checked AMY core requires {PIN}")
@@ -129,6 +142,7 @@ def prepare(output):
                 )
         exclude_juno_factory_bank(stage)
         support_noju_recall(stage)
+        expose_queue_try_lock(stage)
         for source in stage.iterdir():
             target = output / source.name
             data = source.read_bytes()

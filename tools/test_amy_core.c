@@ -9,6 +9,7 @@
 #include "amy.h"
 #include "amy_midi.h"
 #include "modula/module.h"
+#include "modula/noju_parameters.h"
 #include "modula/noju_presets.h"
 #include "../tulip/windows/win_midi.h"
 
@@ -212,9 +213,9 @@ static void test_juno(bool partial) {
     } else {
         assert(activated == MODULA_MODULE_OK);
         uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
-        assert(instrument_get_num_voices(1, voices) == 6);
+        assert(instrument_get_num_voices(1, voices) == NOJU_VOICE_COUNT);
         unsigned total = 0;
-        for (unsigned v = 0; v < 6; ++v) {
+        for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
             for (unsigned prior = 0; prior < v; ++prior) assert(voices[v] != voices[prior]);
             unsigned mapped = 0;
             for (unsigned osc = 0; osc < AMY_OSCS; ++osc) {
@@ -227,7 +228,7 @@ static void test_juno(bool partial) {
         printf("Six Juno voices, %u oscillator assignments\n", total);
 
         assert(amy_simple_fill_buffer() != NULL);
-        for (unsigned v = 0; v < 6; ++v) {
+        for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
             uint16_t base = voice_to_base_osc[voices[v]];
             assert(synth[base] && synth[base]->wave == SINE);
             assert(synth[base]->amp_coefs[COEF_CONST] > 0.29f);
@@ -241,14 +242,14 @@ static void test_juno(bool partial) {
         for (unsigned id = 0; id < 128; ++id) {
             amy_event event = amy_default_event();
             event.synth = 1;
-            event.num_voices = 6;
+            event.num_voices = NOJU_VOICE_COUNT;
             event.patch_number = id;
             amy_add_event(&event);
             assert(amy_global.delta_queue == queue);
         }
         uint16_t current[MAX_VOICES_PER_INSTRUMENT];
-        assert(instrument_get_num_voices(1, current) == 6);
-        assert(!memcmp(voices, current, 6 * sizeof(voices[0])));
+        assert(instrument_get_num_voices(1, current) == NOJU_VOICE_COUNT);
+        assert(!memcmp(voices, current, NOJU_VOICE_COUNT * sizeof(voices[0])));
 
         midi_active_channel_set(1, true);
         uint8_t msb[] = {0xb0, 0, 1}, lsb[] = {0xb0, 32, 1}, program[] = {0xc0, 0};
@@ -301,6 +302,13 @@ static HANDLE lock_held, lock_release;
 static noju_recall_result recall(noju_preset_id id) {
     tulip_win_amy_control_lock();
     noju_recall_result result = modula_noju_recall(id);
+    tulip_win_amy_control_unlock();
+    return result;
+}
+
+static noju_parameter_result set_pan(noju_parameter_id id, int percent) {
+    tulip_win_amy_control_lock();
+    noju_parameter_result result = modula_noju_set_parameter(id, percent);
     tulip_win_amy_control_unlock();
     return result;
 }
@@ -360,9 +368,9 @@ static void test_noju_presets(void) {
     assert(modula_noju_current_preset() == NOJU_PRESET_INIT);
 
     uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
-    assert(instrument_get_num_voices(1, voices) == 6);
-    uint16_t bases[6];
-    for (unsigned i = 0; i < 6; ++i) bases[i] = voice_to_base_osc[voices[i]];
+    assert(instrument_get_num_voices(1, voices) == NOJU_VOICE_COUNT);
+    uint16_t bases[NOJU_VOICE_COUNT];
+    for (unsigned i = 0; i < NOJU_VOICE_COUNT; ++i) bases[i] = voice_to_base_osc[voices[i]];
     uint64_t signatures[4] = {noju_signature()};
     const char *names[] = {"Init", "Bass", "Pluck", "Pad"};
     for (int id = NOJU_PRESET_INIT; id <= NOJU_PRESET_PAD; ++id) {
@@ -377,7 +385,8 @@ static void test_noju_presets(void) {
         for (int prior = NOJU_PRESET_INIT; prior < id; ++prior)
             assert(signature != signatures[prior - 1]);
         signatures[id - 1] = signature;
-        for (unsigned i = 0; i < 6; ++i) assert(voice_to_base_osc[voices[i]] == bases[i]);
+        for (unsigned i = 0; i < NOJU_VOICE_COUNT; ++i)
+            assert(voice_to_base_osc[voices[i]] == bases[i]);
     }
     assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
     assert(noju_signature() == signatures[0]);
@@ -462,20 +471,21 @@ static void test_noju_presets(void) {
     assert_released();
 }
 
-static DWORD WINAPI hold_render_lock(LPVOID arg) {
-    (void)arg;
-    amy_grab_render_lock();
+static DWORD WINAPI hold_engine_lock(LPVOID arg) {
+    bool queue = arg != NULL;
+    if (queue) amy_grab_lock();
+    else amy_grab_render_lock();
     SetEvent(lock_held);
     assert(WaitForSingleObject(lock_release, 5000) == WAIT_OBJECT_0);
-    amy_release_render_lock();
+    if (queue) amy_release_lock();
+    else amy_release_render_lock();
     return 0;
 }
 
-// Another thread holds the render lock, as a stalled render block would.
-static HANDLE start_lock_holder(void) {
+static HANDLE start_lock_holder(bool queue) {
     ResetEvent(lock_held);
     ResetEvent(lock_release);
-    HANDLE holder = CreateThread(NULL, 0, hold_render_lock, NULL, 0, NULL);
+    HANDLE holder = CreateThread(NULL, 0, hold_engine_lock, queue ? &lock_held : NULL, 0, NULL);
     assert(holder && WaitForSingleObject(lock_held, 5000) == WAIT_OBJECT_0);
     return holder;
 }
@@ -503,16 +513,16 @@ static void test_juno_lock_contention(void) {
     begin(0, 0);
     assert(amy_core_init(offline_config()) == AMY_OK);
     assert(modula_module_load(0) == MODULA_MODULE_OK);
-    HANDLE holder = start_lock_holder();
+    HANDLE holder = start_lock_holder(false);
     ULONGLONG started = GetTickCount64();
     assert(modula_module_activate() == MODULA_MODULE_ACTIVATE_FAILED);
     assert_bounded_wait(started);
     assert(!instrument_number_exists(1, NULL));
     stop_lock_holder(holder);
     assert(modula_module_activate() == MODULA_MODULE_OK);
-    assert(instrument_get_num_voices(1, NULL) == 6);
+    assert(instrument_get_num_voices(1, NULL) == NOJU_VOICE_COUNT);
 
-    holder = start_lock_holder();
+    holder = start_lock_holder(false);
     started = GetTickCount64();
     assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_BUSY);
     assert_bounded_wait(started);
@@ -521,7 +531,7 @@ static void test_juno_lock_contention(void) {
     assert(modula_module_deactivate() == MODULA_MODULE_DEACTIVATE_FAILED);
     assert_bounded_wait(started);
     // Still active and retryable; nothing was released under contention.
-    assert(instrument_get_num_voices(1, NULL) == 6);
+    assert(instrument_get_num_voices(1, NULL) == NOJU_VOICE_COUNT);
     assert(modula_module_unload() == MODULA_MODULE_BAD_STATE);
     stop_lock_holder(holder);
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
@@ -533,6 +543,224 @@ static void test_juno_lock_contention(void) {
     CloseHandle(lock_held);
     CloseHandle(lock_release);
     puts("Juno render-lock contention: bounded activation/deactivation failure and retry passed");
+}
+
+static void assert_pan_target(noju_parameter_id id, unsigned expected) {
+    unsigned percent = 999;
+    assert(modula_noju_get_parameter(id, &percent) && percent == expected);
+}
+
+static void stereo_energy(uint64_t energy[2]) {
+    render_blocks(2); // Skip the parameter-change ramp.
+    energy[0] = energy[1] = 0;
+    for (unsigned block = 0; block < 6; ++block) {
+        const int16_t *samples = amy_simple_fill_buffer();
+        assert(samples);
+        for (unsigned i = 0; i < AMY_BLOCK_SIZE; ++i) {
+            for (unsigned channel = 0; channel < 2; ++channel) {
+                int32_t sample = samples[2 * i + channel];
+                energy[channel] += (uint64_t)(sample * sample);
+            }
+        }
+    }
+}
+
+static void play_pan_chord(bool on) {
+    const uint8_t pitches[] = {45, 52, 57, 60, 64, 69};
+    _Static_assert(sizeof(pitches) == NOJU_VOICE_COUNT, "Exercise every NOJU voice");
+    for (unsigned i = 0; i < sizeof(pitches); ++i) {
+        uint8_t message[] = {on ? 0x90 : 0x80, pitches[i], on ? 88 : 0};
+        tulip_win_midi_route(message, sizeof(message));
+    }
+}
+
+static void test_noju_pan(void) {
+    enum { VOICES = NOJU_VOICE_COUNT, TONE_B_OFFSET = 5 };
+    const noju_parameter_id a = NOJU_PARAM_TONE_A_PAN, b = NOJU_PARAM_TONE_B_PAN;
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    unsigned inactive = 999;
+    assert(!modula_noju_get_parameter(a, &inactive) && inactive == 999);
+    assert(set_pan(a, 0) == NOJU_PARAM_INACTIVE && !modula_noju_is_edited());
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert_pan_target(a, 50);
+    assert_pan_target(b, 50);
+    assert(set_pan(a, -1) == NOJU_PARAM_INVALID && set_pan(b, 101) == NOJU_PARAM_INVALID);
+    assert(set_pan((noju_parameter_id)0, 33) == NOJU_PARAM_INVALID);
+    assert(!modula_noju_get_parameter((noju_parameter_id)3, &inactive));
+    assert(!modula_noju_get_parameter(a, NULL));
+    assert(!modula_noju_is_edited() && amy_global.delta_queue == NULL);
+
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT], bases[VOICES];
+    assert(instrument_get_num_voices(1, voices) == VOICES);
+    for (unsigned v = 0; v < VOICES; ++v) bases[v] = voice_to_base_osc[voices[v]];
+    uint16_t bad_osc = bases[VOICES - 1] + TONE_B_OFFSET;
+    AMY_UNSET(osc_to_voice[bad_osc]);
+    assert(set_pan(a, 0) == NOJU_PARAM_FAILED);
+    osc_to_voice[bad_osc] = voices[VOICES - 1];
+    assert(amy_global.delta_queue == NULL && !modula_noju_is_edited());
+
+    noju_note(true);
+    render_blocks(40);
+    uint64_t energy[2];
+    const int positions[] = {0, 50, 100};
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(amy_global.delta_queue == NULL);
+        const uint16_t depth = amy_global.delta_qsize;
+        const uint32_t now = amy_sysclock();
+        assert(set_pan(a, positions[i]) == NOJU_PARAM_OK);
+        assert_pan_target(a, positions[i]);
+        assert_pan_target(b, 50);
+        assert(modula_noju_is_edited() == (positions[i] != 50));
+        assert(amy_global.delta_qsize == depth + VOICES);
+        const struct delta *entry = amy_global.delta_queue;
+        for (unsigned v = 0; v < VOICES; ++v) {
+            assert(entry && entry->param == PAN + COEF_CONST && entry->osc == bases[v]);
+            assert(entry->time == now && entry->data.f == positions[i] / 100.0f);
+            entry = entry->next;
+        }
+        assert(!entry);
+        stereo_energy(energy);
+        if (positions[i] == 0) assert(energy[0] > 0 && energy[1] == 0);
+        if (positions[i] == 50) assert(energy[0] > 0 && energy[0] == energy[1]);
+        if (positions[i] == 100) assert(energy[1] > 0 && energy[0] == 0);
+    }
+    noju_note(false);
+    render_blocks(120);
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+    assert_pan_target(a, 19);
+    assert_pan_target(b, 81);
+    assert(!modula_noju_is_edited());
+
+    noju_pedal(true);
+    play_pan_chord(true);
+    render_blocks(120);
+    play_pan_chord(false);
+    render_blocks(1);
+    uint32_t onsets[VOICES];
+    for (unsigned v = 0; v < VOICES; ++v) {
+        assert(synth[bases[v]]->status == SYNTH_AUDIBLE);
+        onsets[v] = synth[bases[v]]->note_on_clock;
+    }
+    assert(set_pan(a, 0) == NOJU_PARAM_OK && set_pan(b, 100) == NOJU_PARAM_OK);
+    stereo_energy(energy);
+    assert(energy[0] > 0 && energy[1] > 0);
+    assert(set_pan(b, 0) == NOJU_PARAM_OK);
+    stereo_energy(energy);
+    assert(energy[0] > 0 && energy[1] == 0);
+    assert(set_pan(a, 100) == NOJU_PARAM_OK);
+    stereo_energy(energy);
+    assert(energy[0] > 0 && energy[1] > 0);
+    assert_pan_target(a, 100);
+    assert_pan_target(b, 0);
+    for (unsigned v = 0; v < VOICES; ++v) {
+        assert(voice_to_base_osc[voices[v]] == bases[v]);
+        assert(osc_to_voice[bases[v]] == voices[v]);
+        assert(synth[bases[v]]->note_on_clock == onsets[v]);
+        assert(!AMY_IS_SET(synth[bases[v]]->note_off_clock));
+        assert(synth[bases[v]]->status == SYNTH_AUDIBLE);
+        assert(synth[bases[v]]->pan_coefs[COEF_CONST] == 1.0f);
+        assert(synth[bases[v] + TONE_B_OFFSET]->pan_coefs[COEF_CONST] == 0.0f);
+    }
+    noju_pedal(false);
+    render_blocks(300);
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+    assert_pan_target(a, 50);
+    assert_pan_target(b, 50);
+    assert(!modula_noju_is_edited());
+
+    uint32_t now = amy_sysclock();
+    struct delta earlier = {.osc = bases[0] + TONE_B_OFFSET,
+                            .param = PAN + COEF_CONST, .time = now, .data.f = 0.25f};
+    struct delta later = {.osc = bases[0] + 1,
+                          .param = PAN + COEF_CONST, .time = now + 50, .data.f = 0.75f};
+    add_delta_to_queue(&earlier, &amy_global.delta_queue);
+    add_delta_to_queue(&later, &amy_global.delta_queue);
+    const struct delta *before = amy_global.delta_queue;
+    const struct delta *after = before->next;
+    assert(set_pan(b, 75) == NOJU_PARAM_OK);
+    assert(amy_global.delta_queue == before && before->next != after);
+    render_blocks(1);
+    assert(amy_global.delta_queue == after && after->next == NULL);
+    for (unsigned v = 0; v < VOICES; ++v)
+        assert(synth[bases[v] + TONE_B_OFFSET]->pan_coefs[COEF_CONST] == 0.75f);
+    render_blocks(16);
+    assert(!amy_global.delta_queue);
+    assert(set_pan(b, 50) == NOJU_PARAM_OK);
+    render_blocks(1);
+    assert(!modula_noju_is_edited());
+
+    lock_held = CreateEvent(NULL, TRUE, FALSE, NULL);
+    lock_release = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(lock_held && lock_release);
+    for (unsigned queue = 0; queue < 2; ++queue) {
+        HANDLE holder = start_lock_holder(queue != 0);
+        assert(set_pan(a, 0) == NOJU_PARAM_BUSY);
+        assert_pan_target(a, 50);
+        assert(!modula_noju_is_edited() && amy_global.delta_queue == NULL);
+        stop_lock_holder(holder);
+    }
+    CloseHandle(lock_held);
+    CloseHandle(lock_release);
+
+    const size_t alloc_before = allocation_attempts;
+    LARGE_INTEGER frequency, start, stop;
+    assert(QueryPerformanceFrequency(&frequency));
+    double fast_total = 0, fast_max = 0, backlog_max = 0;
+    for (int i = 0; i < 200; ++i) {
+        QueryPerformanceCounter(&start);
+        assert(set_pan(a, i % 101) == NOJU_PARAM_OK);
+        QueryPerformanceCounter(&stop);
+        double us = (stop.QuadPart - start.QuadPart) * 1000000.0 / frequency.QuadPart;
+        fast_total += us;
+        if (us > fast_max) fast_max = us;
+        render_blocks(1);
+    }
+    assert(amy_global.delta_queue == NULL);
+    const int capacity = delta_num_free();
+    const int batches = capacity / VOICES;
+    unsigned latest = 0;
+    for (int i = 0; i < batches; ++i) {
+        latest = i % 101;
+        QueryPerformanceCounter(&start);
+        assert(set_pan(b, latest) == NOJU_PARAM_OK);
+        QueryPerformanceCounter(&stop);
+        double us = (stop.QuadPart - start.QuadPart) * 1000000.0 / frequency.QuadPart;
+        if (us > backlog_max) backlog_max = us;
+    }
+    const unsigned depth = amy_global.delta_qsize;
+    assert(depth == (unsigned)batches * VOICES && delta_num_free() == capacity % VOICES);
+    assert(depth != 0 && amy_global.delta_queue);
+    struct delta *queued = amy_global.delta_queue;
+    bool edited = modula_noju_is_edited();
+    assert(set_pan(b, (latest + 1) % 101) == NOJU_PARAM_QUEUE_FULL);
+    assert(amy_global.delta_queue == queued && amy_global.delta_qsize == depth);
+    assert(delta_num_free() == capacity % VOICES && modula_noju_is_edited() == edited);
+    assert_pan_target(b, latest);
+    unsigned nodes = 0;
+    for (const struct delta *d = queued; d; d = d->next) ++nodes;
+    assert(nodes == depth && allocation_attempts == alloc_before);
+    render_blocks(1);
+    assert(amy_global.delta_queue == NULL && delta_num_free() == capacity);
+    assert(allocation_attempts == alloc_before);
+
+    assert(set_pan(b, 100) == NOJU_PARAM_OK); // Pending during stop.
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(!modula_noju_get_parameter(b, &inactive) && !modula_noju_is_edited());
+    render_blocks(1);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert_pan_target(a, 50);
+    assert_pan_target(b, 50);
+    assert(!modula_noju_is_edited());
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    render_blocks(1);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    printf("NOJU pan: stereo, six sustained voices, atomic rejection, restart; "
+           "200 edits mean %.1f us max %.1f us, filled %u/%d deltas, backlog max %.1f us\n",
+           fast_total / 200, fast_max, depth, capacity, backlog_max);
 }
 
 int main(void) {
@@ -553,5 +781,6 @@ int main(void) {
     test_juno(true);
     test_noju_presets();
     test_juno_lock_contention();
+    test_noju_pan();
     return 0;
 }

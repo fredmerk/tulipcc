@@ -102,6 +102,19 @@ The two playback smoke tests require a working audio endpoint and exercise
 scripted notes. Synchronous WinMM calls and the separate Miniaudio driver-stall
 limits remain open.
 
+## R11 host lifecycle startup assertion
+
+The C1 full host suite once failed the synthetic instrument's startup
+assertion before fault injection. The full-suite rerun passed. The exact
+subtest passed 30 isolated runs. Running it with the preceding owner-cycle
+test produced one startup assertion in the preceding test across 30
+runs. An additional diagnostic sequence hit its process limit after 14
+passes. Neither failure captured a startup error code. The cause remains
+open. The harness uses a synthetic instrument and omits NOJU and AMY's
+queue implementation. Retain this evidence and capture the startup
+result and lifecycle state on recurrence. Existing target qualification
+gates still apply. [NOJU-001C1 follow-up](NOJU_001C1_RESULTS.md#r11-host-startup-assertion-follow-up)
+
 ## R11 hardware qualification and activation
 
 The tested Direct PSRAM R11 configuration has conditional development
