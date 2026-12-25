@@ -8,6 +8,7 @@
 #include <windows.h>
 #include "amy.h"
 #include "modula/module.h"
+#include "../tulip/windows/win_midi.h"
 
 enum { MAX_TRACKED = 4096 };
 static void *allocations[MAX_TRACKED];
@@ -18,6 +19,24 @@ static bool capture_amy_malloc_site;
 static void *amy_malloc_site;
 static LPCRITICAL_SECTION mutexes[2];
 extern uint16_t *voice_to_base_osc;
+
+static bool capture_release_events;
+static amy_event release_events[2];
+static unsigned release_event_count;
+
+void __real_amy_event_to_deltas_queue(amy_event *event, uint16_t base_osc,
+                                     uint16_t oscs_per_voice, struct delta **queue);
+
+void __wrap_amy_event_to_deltas_queue(amy_event *event, uint16_t base_osc,
+                                     uint16_t oscs_per_voice, struct delta **queue) {
+    if (capture_release_events) {
+        assert(queue == &amy_global.delta_queue);
+        assert(release_event_count < sizeof(release_events) / sizeof(release_events[0]));
+        release_events[release_event_count++] = *event;
+        return;
+    }
+    __real_amy_event_to_deltas_queue(event, base_osc, oscs_per_voice, queue);
+}
 
 void *__real_malloc(size_t size);
 void __real_free(void *ptr);
@@ -150,6 +169,31 @@ static void test_failures(amy_config_t config) {
            allocations_per_start);
 }
 
+/* Run the real Windows recovery bridge with one active instrument. */
+static void assert_midi_loss_release(void) {
+    const uint32_t flags = instrument_get_flags(1);
+    for (unsigned inverted = 0; inverted <= 1; ++inverted) {
+        uint32_t pedal_flags = flags & ~SYNTH_FLAGS_NEGATE_PEDAL;
+        if (inverted) pedal_flags |= SYNTH_FLAGS_NEGATE_PEDAL;
+        instrument_set_flags(1, pedal_flags);
+
+        release_event_count = 0;
+        capture_release_events = true;
+        tulip_win_midi_release_notes();
+        capture_release_events = false;
+
+        assert(release_event_count == 2);
+        for (unsigned i = 0; i < release_event_count; ++i) {
+            assert(release_events[i].synth == 1 && release_events[i].note_source_channel == 1);
+        }
+        assert(release_events[0].pedal == (inverted ? 127 : 0));
+        assert(!AMY_IS_SET(release_events[0].midi_note));
+        assert(!AMY_IS_SET(release_events[1].pedal));
+        assert(release_events[1].midi_note == 0 && release_events[1].velocity == 0);
+    }
+    instrument_set_flags(1, flags);
+}
+
 static void test_juno(bool partial) {
     amy_config_t config = offline_config();
     if (partial) config.max_oscs = 30;
@@ -177,6 +221,7 @@ static void test_juno(bool partial) {
         }
         assert(total == 36);
         printf("Six Juno voices, %u oscillator assignments\n", total);
+        assert_midi_loss_release();
         assert(modula_module_deactivate() == MODULA_MODULE_OK);
     }
     assert(!instrument_number_exists(1, NULL));

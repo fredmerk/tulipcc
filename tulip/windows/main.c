@@ -191,6 +191,10 @@ static BOOL WINAPI stop_native_on_console_event(DWORD event) {
 
 static void draw_frame(void) {
     int ticks = unix_display_draw();
+    if (ticks < 0) {
+        win_exit_code = 1;
+        return;
+    }
     int sleep_ms_for_frame = (int)((1000.0 / TARGET_DESKTOP_FPS) - ticks);
     if (sleep_ms_for_frame > 0) {
         usleep(1000 * sleep_ms_for_frame);

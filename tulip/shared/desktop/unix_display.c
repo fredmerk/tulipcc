@@ -208,7 +208,11 @@ int unix_display_draw() {
     if (SDL_LockTexture(framebuffer, NULL, (void**)&pixels, &pitch) != 0) {
         fprintf(stderr, "Cannot lock display texture: %s\n", SDL_GetError());
         unix_display_flag = -1;
+        #ifdef TULIP_WINDOWS_PORT
+        return -1;
+        #else
         return 0;
+        #endif
     }
     // bounce the entire screen at once to the ARGB8888 color framebuffer
     for(uint16_t y=0;y<V_RES;y=y+FONT_HEIGHT) {

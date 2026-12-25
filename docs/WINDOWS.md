@@ -178,3 +178,29 @@ reason `No usable playback device in the current Windows session`. The MIDI,
 module and core/Juno runs passed. The cold attempt took about 68 seconds
 including the two playback failures. The recorded valid warm run took 23.5
 seconds. Build/reports and the local environment used about 113 MiB together.
+
+The operator's full Windows measured-scope baseline at `8786e778` uses the
+same 15 source files. All seven smoke tests passed and none were skipped.
+The Windows MIDI, module lifecycle and checked AMY core/Juno tests also
+passed. Line coverage was **42.8% (872/2,039)**, branch coverage was
+**32.6% (497/1,525)**, and function coverage was **53.9% (90/167)**. The
+reported run took 61.3 seconds. These figures describe the Windows scope
+before the follow-up fixes and assertions.
+
+### Accepted Windows quick wins
+
+The operator's final run with the accepted quick-win changes measured
+**42.9% line coverage (875/2,041)**, **32.6% branch coverage (498/1,527)**,
+and **53.9% function coverage (90/167)**. All seven Windows smoke tests ran
+and passed with zero skips. The Windows MIDI, module lifecycle and checked
+AMY core/Juno tests also passed. The report records 30.2 seconds. This is
+the Windows measured-scope baseline after the quick wins.
+
+After a Windows Debug build, `python tools/test_windows_display_shutdown.py`
+relinks the simulator into a focused test executable. It exercises a queued
+SDL quit and an injected texture-lock failure, checks exit statuses 0 and 1,
+and verifies audio, LVGL and display cleanup. The test substitutes the audio
+device entry points and uses the real startup and shutdown paths. This
+regression runs independently. `Measure-WindowsCoverage.ps1` does not invoke
+it, so the focused fault and quit scenarios contribute no coverage counters
+to the baseline.

@@ -68,6 +68,35 @@ static MMRESULT WINAPI baseline_reset(HMIDIOUT output) {
 static volatile LONG fail_worker_wait;
 static HANDLE notification_target, reset_entered, reset_continue;
 static volatile LONG fail_signal, fail_reset;
+static bool fail_startup_tx_event;
+static unsigned startup_event_attempts, startup_events_closed;
+static HANDLE startup_events[3];
+
+static HANDLE test_create_event(LPSECURITY_ATTRIBUTES attributes, BOOL manual_reset,
+                                BOOL initial_state, LPCSTR name) {
+    if (!fail_startup_tx_event) return CreateEventA(attributes, manual_reset, initial_state, name);
+    unsigned slot = startup_event_attempts++;
+    if (slot == sizeof(startup_events) / sizeof(startup_events[0])) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    assert(slot < sizeof(startup_events) / sizeof(startup_events[0]));
+    HANDLE event = CreateEventA(attributes, manual_reset, initial_state, name);
+    assert(event);
+    startup_events[slot] = event;
+    return event;
+}
+
+static BOOL test_close_handle(HANDLE handle) {
+    if (fail_startup_tx_event) {
+        unsigned i = 0;
+        while (i < sizeof(startup_events) / sizeof(startup_events[0]) && startup_events[i] != handle) ++i;
+        assert(i < sizeof(startup_events) / sizeof(startup_events[0]));
+        startup_events[i] = NULL;
+        ++startup_events_closed;
+    }
+    return CloseHandle(handle);
+}
 
 static BOOL test_set_event(HANDLE event) {
     if (event == notification_target && InterlockedExchange(&fail_signal, 0)) {
@@ -100,10 +129,16 @@ static DWORD test_worker_wait(DWORD count, const HANDLE *handles, DWORD timeout,
 }
 
 #define MsgWaitForMultipleObjectsEx test_worker_wait
+#undef CreateEvent
+#define CreateEvent test_create_event
+#define CloseHandle test_close_handle
 #define SetEvent test_set_event
 #define ResetEvent test_reset_event
 #include "../tulip/windows/win_midi.c"
 #undef MsgWaitForMultipleObjectsEx
+#undef CreateEvent
+#define CreateEvent CreateEventA
+#undef CloseHandle
 #undef SetEvent
 #undef ResetEvent
 #include <stdlib.h>
@@ -462,6 +497,18 @@ static void test_tx_worker(HANDLE shutdown) {
     assert(!worker && !tx_pending);
 }
 
+static void test_partial_startup_cleanup(void) {
+    fail_startup_tx_event = true;
+    assert(!win_midi_start(0, 0));
+    fail_startup_tx_event = false;
+    assert(startup_event_attempts == 4 && startup_events_closed == 3);
+    assert(!worker && !stop && !ready && !rx_pending && !tx_pending);
+    assert(win_midi_get_stats().driver_errors == 1);
+    assert(win_midi_start(0, 0));
+    win_midi_stop();
+    assert(!worker && !stop && !ready && !rx_pending && !tx_pending);
+}
+
 int main(int argc, char **argv) {
 #ifdef WIN_MIDI_BASELINE
     if (argc == 2 && strcmp(argv[1], "--baseline") == 0) {
@@ -483,6 +530,7 @@ int main(int argc, char **argv) {
 #else
     (void)argc; (void)argv;
 #endif
+    test_partial_startup_cleanup();
     const uint8_t lengths[] = {3, 3, 3, 3, 2, 2, 3};
     for (unsigned family = 0; family < sizeof(lengths); ++family) {
         for (unsigned channel = 0; channel < 16; ++channel) {

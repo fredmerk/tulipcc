@@ -34,7 +34,7 @@ def run():
     args = args.replace(main, '"' + test_object.as_posix() + '"').replace("-mwindows", "")
     symbols = ["malloc", "free", "__imp_InitializeCriticalSectionAndSpinCount",
                "__imp_DeleteCriticalSection", "amy_platform_init", "run_midi",
-               "miniaudio_start", "transfer_init"]
+               "miniaudio_start", "transfer_init", "amy_event_to_deltas_queue"]
     args += " " + " ".join("-Wl,--wrap=" + symbol for symbol in symbols)
     response = OBJ / "test-amy-core-link-args.txt"
     response.write_text(args)
