@@ -204,3 +204,56 @@ device entry points and uses the real startup and shutdown paths. This
 regression runs independently. `Measure-WindowsCoverage.ps1` does not invoke
 it, so the focused fault and quit scenarios contribute no coverage counters
 to the baseline.
+
+## Native graphics build inputs
+
+Native Windows uses LVGL and the shared framebuffer. The Windows source list
+omits the legacy indexed rasterizer, u8g2 LVGL adapter, u8g2 decoder and its
+font-data unit. The retro font sources and licenses remain available to
+legacy Tulip. The shared bitmap fonts still used by `display.c` and the
+keyboard translation in `keyscan.c` remain in the Windows build. The legacy
+and native ESP32-S3 build lists are unchanged.
+
+The before and after builds used the same toolchain and base revision
+`107a88dce3034d69bf34a752149cbbd00ab98415`. File size includes debug
+information. Static writable image size is the sum of the PE virtual sizes
+of `.data`, `.bss` and `.tls`, before page rounding. It excludes runtime
+allocations and stacks.
+
+| Configuration | Executable bytes before → after | Writable image bytes before → after |
+| --- | ---: | ---: |
+| Debug | 11,152,114 → 11,033,165 (−118,949) | 51,200 → 47,040 (−4,160) |
+| Release | 11,748,017 → 11,611,216 (−136,801) | 46,896 → 42,704 (−4,192) |
+
+Debug and Release built successfully, and all 11 focused lifecycle scenarios
+passed. Five smoke cases passed in each configuration. The playback probe
+failed to open the endpoint in this session, so `test_midi_with_native_lvgl`
+and `test_mouse_controls_and_close_during_note` were skipped explicitly.
+
+The Debug, Release and Coverage executables contain none of the 77 global
+symbols defined by the four excluded objects. `scan_ascii`, `key_remaps`
+and `native_lvgl_init` remain linked in all three.
+
+### Windows measured-scope baseline after the cleanup
+
+The operator's full run passed all seven smoke tests in 9.627 seconds with
+zero skips. The WinMM MIDI, module lifecycle and AMY core/Juno regressions
+also passed. The table keeps the earlier run with playback skips for
+comparison. The 11 standalone lifecycle scenarios remain outside coverage
+collection.
+
+| Metric | Earlier full run, before M2-001E | Cleanup run with playback skips | Accepted operator baseline |
+| --- | ---: | ---: | ---: |
+| Lines | 42.9% (875/2,041) | 43.2% (744/1,724) | 53.5% (923/1,724) |
+| Branches | 32.6% (498/1,527) | 32.3% (446/1,381) | 37.8% (522/1,381) |
+| Functions | 53.9% (90/167) | 52.4% (76/145) | 65.5% (95/145) |
+
+The graphics build change reduced the measured source list from 15 files to
+13. It removed `bresenham.c` and `lvgl_u8g2.c`, which contributed 404 lines,
+204 branches and 27 functions with zero hits. The u8g2 decoder and font data
+were already outside the denominator. Separately, M2-001E expanded the
+Windows lifecycle code in `main.c` by 87 measured lines, 58 branches and
+five functions. Together those changes explain the differences in the
+denominators. The two cleanup runs measure the same source scope. The
+operator's run also exercised both playback cases. The filters and test
+collection are unchanged, and `keyscan.c` remains measured.
