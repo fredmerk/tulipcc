@@ -1,6 +1,9 @@
 MicroPython WebAssembly
 =======================
 
+Historical AMY REPL instructions for the
+[legacy source revision](../../docs/LEGACY_TULIP_BUILD_MANIFEST.md).
+
 MicroPython for [WebAssembly](https://webassembly.org/).
 
 Dependencies

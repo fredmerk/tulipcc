@@ -5,7 +5,8 @@ Windows setup, build configurations, identity and tests:
 
 Run **Tulip: simuler Windows** to build and launch, **Tulip: Build Desktop** to build only,
 or **Tulip: Run Desktop** to launch the existing build. All tasks use the validated
-`Simulate-Tulip.ps1` implementation. The ESP32 firmware remains the default build task.
+`Simulate-Tulip.ps1` implementation. The default build task compiles native
+TULIP4_R11 firmware.
 
 The standalone C executable, SDL2.dll and build identity are in
 `tulip/windows/build-standard/native/`. See [Windows setup](../docs/WINDOWS.md)

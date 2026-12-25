@@ -1,5 +1,10 @@
 # amyboard_loadsweep
 
+Historical AMYboard experiment. It requires a revision that still has the
+legacy firmware build, as recorded in the
+[historical build manifest](../../docs/LEGACY_TULIP_BUILD_MANIFEST.md).
+Hardware runs remain subject to explicit flashing approval.
+
 Answer "**when did this sketch start killing the AMYboard's CPU?**" by
 building the AMYboard firmware from `main` as of each midnight UTC over a
 date range, running the sketch on a physically connected board, and graphing

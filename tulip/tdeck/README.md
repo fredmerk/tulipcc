@@ -1,5 +1,9 @@
 # Tulip for the T-Deck
 
+Historical Tulip instructions. Modula firmware builds target TULIP4_R11.
+See the [historical build manifest](../../docs/LEGACY_TULIP_BUILD_MANIFEST.md)
+for the legacy source revision.
+
 ![T-Deck](../../docs/pics/tdeck_editor.jpg)
 
 

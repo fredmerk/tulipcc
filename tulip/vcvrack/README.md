@@ -1,5 +1,8 @@
 # AMYboard for VCV Rack
 
+Historical VCV Rack instructions. The build entry points are available at
+the [legacy source revision](../../docs/LEGACY_TULIP_BUILD_MANIFEST.md).
+
 AMYboard as a Rack module: the **AMY** module embeds the real AMYboard
 firmware — MicroPython running the same frozen `amyboard.py` / `_boot.py` /
 `midi.py` / `amy` package as the hardware — with the AMY synth engine

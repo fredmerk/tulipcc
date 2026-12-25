@@ -1,5 +1,8 @@
 # Tulip web port
 
+Historical Tulip instructions. The web build entry points are available at
+the [legacy source revision](../../docs/LEGACY_TULIP_BUILD_MANIFEST.md).
+
 this is a very work in progress port of Tulip Desktop to the web. 
 
 Our _goal_ is to have this be the official tulip desktop experience, if we can get it there. you can still run "native" tulip desktop on linux/mac by compiling it if you'd rather. 

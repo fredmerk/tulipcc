@@ -9,17 +9,18 @@ Stage A of [MicroPython retirement](../ROADMAP.md#micropython-dependency-retirem
 | Existing annotated `tulip-windows-baseline` tag | `c0bc3fae35b9d7f4035ec154219cd4acabd394bf` | Accepted M0 source anchor and parent of TinyCC retirement. Tag object `31ffa20a323d65f606b4b16ef653234596d8b260`. The tree includes the historical Windows VM build, legacy R11, and the optional macOS TinyCC path. |
 | Source immediately before legacy Windows build removal (`8a8b32ea^`) | `fc0e9efb1d8b96b8887c86f84547861e97b6db79` | Last source anchor before removal of the Windows VM build path. Its Windows wrapper offers both the default VM build and `-NativeLvgl`. TinyCC had already been retired. |
 | Legacy R11 source anchor at this review | `17be57a001516938795172fe15cadc00e20db79a` | Retains the ESP-IDF legacy build and its separate `-Native` profile. Use this full commit to preserve the currently retained legacy R11 source and lockfile before changing the dependency layout. |
+| Last Modula revision before Stage E3 | `3ac01b7c8be70cb82bcf61eb79ba081c1899ec4f` | Retains the legacy R11, Linux, macOS, WASM, AMYboard and VCV Rack build entry points, and the inherited Linux CI workflow. Use the target-specific scripts from that revision in a separate checkout for historical work. |
 
-Use the full commit appropriate to the target in a separate checkout. The M0 tag already exists. The other two are documented source anchors. No new tag, distribution approval, or maintained legacy release branch is established here.
+Use the full commit appropriate to the target in a separate checkout. The M0 tag already exists. The remaining entries are documented source anchors. No new tag, distribution approval, or maintained legacy release branch is established here.
 
 ## Dependency revisions
 
 | Dependency or tracked input | Exact identity |
 | --- | --- |
-| AMY | `a3bd14b6c6594ac01ee075e30e07c511bb89c471` (`1.2.220`) at all three refs. |
-| MicroPython | `82e69df33e379bf491bea647e217d6d56c5b8090` at all three refs. The pinned parent tree and each nested parent's gitlinks identify the complete recursive closure. |
+| AMY | `a3bd14b6c6594ac01ee075e30e07c511bb89c471` (`1.2.220`) at all listed refs. |
+| MicroPython | `82e69df33e379bf491bea647e217d6d56c5b8090` at all listed refs. The pinned parent tree and each nested parent's gitlinks identify the complete recursive closure. |
 | TinyCC | `97a6d8c75f40fd7eaf7646c131e65023fb3f01ec` at the M0 tag, for the optional historical macOS JIT. The Windows and R11 evidence below does not require TinyCC. |
-| Vendored LVGL engine | LVGL `9.1.1`, Git tree `ba74472c36c860702da6ac57ddbd1ad4fbad5621` at all three refs. The binding directory is tracked source. Its tree is `4c49a8f59ae23b074147e7532c4e391d11bcfc0c` at M0 and `a033ff164ba46d2abc8c4cf4cd7b786dead093cc` at the later refs. Use the selected ref's `lv_conf.h` with the engine. |
+| Vendored LVGL engine | LVGL `9.1.1`, Git tree `ba74472c36c860702da6ac57ddbd1ad4fbad5621` at all listed refs. The binding directory is tracked source. Its tree is `4c49a8f59ae23b074147e7532c4e391d11bcfc0c` at M0 and `a033ff164ba46d2abc8c4cf4cd7b786dead093cc` at the later refs. Use the selected ref's `lv_conf.h` with the engine. |
 | ESP-IDF | v5.4.1 at `4c2820d377d1375e787bcef612f0c32c1427d183`. The SDK commit records its own nested dependency pins. |
 | Standalone LittleFS in MicroPython | `lib/littlefs` tree `026f3b575e0ad9073791884eb4a238155ada8ee5` at the recorded MicroPython pin. Native R11 uses `lfs2.c`, `lfs2.h`, `lfs2_util.c` and `lfs2_util.h` from that tree. |
 

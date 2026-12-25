@@ -5,10 +5,8 @@
 # Railway sketch-generator deploy reads, since it has no submodule checkout)
 # and tulip/shared/amy_kwmap.h (the C copy of amy's keyword map that
 # tulip.amy_message walks, committed so no build system needs a codegen step).
-# The amyboardweb static/*.generated.js files are NOT committed here — they are
-# copied from the amy submodule's committed src/ outputs at build time by
-# tulip/amyboardweb/dev.py, and amy's own CI (make check-c-api) keeps those
-# fresh, so there is nothing to drift on the tulipcc side.
+# The historical AMYboard Web build used generated JS directly from the AMY
+# submodule. This job continues to check the committed tables and docs above.
 #
 # No submodule checkout needed: both scripts fall back to GitHub raw at the
 # pinned SHA.

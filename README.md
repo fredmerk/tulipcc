@@ -48,9 +48,14 @@ disabled by default. Audio was enabled for supervised testing.
 
 ## Build and development
 
-- [Native Windows setup](docs/WINDOWS.md) and [desktop tasks](.vscode/README-desktop.md)
-- [ESP32-S3 toolchain and firmware builds](.vscode/README-esp-idf.md)
+- [Native Windows x86-64 setup](docs/WINDOWS.md) and [desktop tasks](.vscode/README-desktop.md)
+- [Native ESP32-S3 TULIP4_R11 firmware build](.vscode/README-esp-idf.md)
 - [Roadmap](ROADMAP.md), [audit evidence](docs/audit/README.md) and [origin of the name](docs/ORIGIN.md)
+
+Legacy Tulip builds, including Linux, macOS, WASM, AMYboard, VCV Rack and
+other ESP32-S3 boards, are retired from the supported Modula build paths.
+Their source revisions and build inputs are recorded in the
+[historical build manifest](docs/LEGACY_TULIP_BUILD_MANIFEST.md).
 
 ## Credits and licenses
 

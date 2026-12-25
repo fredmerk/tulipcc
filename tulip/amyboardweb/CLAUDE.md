@@ -1,5 +1,8 @@
 # amyboardweb
 
+Historical AMYboard Web development notes for the
+[legacy source revision](../../docs/LEGACY_TULIP_BUILD_MANIFEST.md).
+
 ## Dev Server (`dev.py`)
 
 `dev.py` is all you need to develop AMYboard Web on its own — to run it alongside Tulip Web in one command, use `python3 tulip/webdev.py` instead (see the top-level `AGENTS.md`). `dev.py` does everything:

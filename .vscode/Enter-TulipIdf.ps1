@@ -24,7 +24,6 @@ $tulipPython3 = Join-Path $env:IDF_PYTHON_ENV_PATH 'Scripts\python3.exe'
 if (-not (Test-Path -LiteralPath $tulipPython3)) {
     Copy-Item -LiteralPath $tulipPython -Destination $tulipPython3
 }
-$env:MICROPY_MPYCROSS = Join-Path $tulipLocal 'mpy-cross\mpy-cross.exe'
 # Prefer Git Bash to the Windows/WSL bash launcher used by this project's CMake.
 $env:Path = "$(Split-Path $tulipPython);C:\Program Files\Git\bin;C:\Program Files\Git\usr\bin;$env:Path"
 $env:IDF_TARGET = 'esp32s3'
