@@ -235,7 +235,7 @@ static void test_juno(bool partial) {
             assert(synth[base]->amp_coefs[COEF_CONST] < 0.31f);
             for (unsigned i = 1; i < 6; ++i) {
                 assert(synth[base + i] && synth[base + i]->amp_coefs[COEF_CONST] == 0);
-                assert(synth[base + i]->amp_coefs[COEF_VEL] == 0);
+                assert(synth[base + i]->amp_coefs[COEF_VEL] == (i == 5 ? 1.0f : 0.0f));
             }
         }
         struct delta *queue = amy_global.delta_queue;
@@ -306,9 +306,9 @@ static noju_recall_result recall(noju_preset_id id) {
     return result;
 }
 
-static noju_parameter_result set_pan(noju_parameter_id id, int percent) {
+static noju_parameter_result set_parameter(noju_parameter_id id, int value) {
     tulip_win_amy_control_lock();
-    noju_parameter_result result = modula_noju_set_parameter(id, percent);
+    noju_parameter_result result = modula_noju_set_parameter(id, value);
     tulip_win_amy_control_unlock();
     return result;
 }
@@ -545,9 +545,9 @@ static void test_juno_lock_contention(void) {
     puts("Juno render-lock contention: bounded activation/deactivation failure and retry passed");
 }
 
-static void assert_pan_target(noju_parameter_id id, unsigned expected) {
-    unsigned percent = 999;
-    assert(modula_noju_get_parameter(id, &percent) && percent == expected);
+static void assert_parameter_target(noju_parameter_id id, unsigned expected) {
+    unsigned value = 999;
+    assert(modula_noju_get_parameter(id, &value) && value == expected);
 }
 
 static void stereo_energy(uint64_t energy[2]) {
@@ -582,13 +582,13 @@ static void test_noju_pan(void) {
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     unsigned inactive = 999;
     assert(!modula_noju_get_parameter(a, &inactive) && inactive == 999);
-    assert(set_pan(a, 0) == NOJU_PARAM_INACTIVE && !modula_noju_is_edited());
+    assert(set_parameter(a, 0) == NOJU_PARAM_INACTIVE && !modula_noju_is_edited());
     assert(modula_module_activate() == MODULA_MODULE_OK);
-    assert_pan_target(a, 50);
-    assert_pan_target(b, 50);
-    assert(set_pan(a, -1) == NOJU_PARAM_INVALID && set_pan(b, 101) == NOJU_PARAM_INVALID);
-    assert(set_pan((noju_parameter_id)0, 33) == NOJU_PARAM_INVALID);
-    assert(!modula_noju_get_parameter((noju_parameter_id)3, &inactive));
+    assert_parameter_target(a, 50);
+    assert_parameter_target(b, 50);
+    assert(set_parameter(a, -1) == NOJU_PARAM_INVALID && set_parameter(b, 101) == NOJU_PARAM_INVALID);
+    assert(set_parameter((noju_parameter_id)0, 33) == NOJU_PARAM_INVALID);
+    assert(!modula_noju_get_parameter((noju_parameter_id)99, &inactive));
     assert(!modula_noju_get_parameter(a, NULL));
     assert(!modula_noju_is_edited() && amy_global.delta_queue == NULL);
 
@@ -597,7 +597,7 @@ static void test_noju_pan(void) {
     for (unsigned v = 0; v < VOICES; ++v) bases[v] = voice_to_base_osc[voices[v]];
     uint16_t bad_osc = bases[VOICES - 1] + TONE_B_OFFSET;
     AMY_UNSET(osc_to_voice[bad_osc]);
-    assert(set_pan(a, 0) == NOJU_PARAM_FAILED);
+    assert(set_parameter(a, 0) == NOJU_PARAM_FAILED);
     osc_to_voice[bad_osc] = voices[VOICES - 1];
     assert(amy_global.delta_queue == NULL && !modula_noju_is_edited());
 
@@ -609,9 +609,9 @@ static void test_noju_pan(void) {
         assert(amy_global.delta_queue == NULL);
         const uint16_t depth = amy_global.delta_qsize;
         const uint32_t now = amy_sysclock();
-        assert(set_pan(a, positions[i]) == NOJU_PARAM_OK);
-        assert_pan_target(a, positions[i]);
-        assert_pan_target(b, 50);
+        assert(set_parameter(a, positions[i]) == NOJU_PARAM_OK);
+        assert_parameter_target(a, positions[i]);
+        assert_parameter_target(b, 50);
         assert(modula_noju_is_edited() == (positions[i] != 50));
         assert(amy_global.delta_qsize == depth + VOICES);
         const struct delta *entry = amy_global.delta_queue;
@@ -629,8 +629,8 @@ static void test_noju_pan(void) {
     noju_note(false);
     render_blocks(120);
     assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
-    assert_pan_target(a, 19);
-    assert_pan_target(b, 81);
+    assert_parameter_target(a, 19);
+    assert_parameter_target(b, 81);
     assert(!modula_noju_is_edited());
 
     noju_pedal(true);
@@ -643,17 +643,17 @@ static void test_noju_pan(void) {
         assert(synth[bases[v]]->status == SYNTH_AUDIBLE);
         onsets[v] = synth[bases[v]]->note_on_clock;
     }
-    assert(set_pan(a, 0) == NOJU_PARAM_OK && set_pan(b, 100) == NOJU_PARAM_OK);
+    assert(set_parameter(a, 0) == NOJU_PARAM_OK && set_parameter(b, 100) == NOJU_PARAM_OK);
     stereo_energy(energy);
     assert(energy[0] > 0 && energy[1] > 0);
-    assert(set_pan(b, 0) == NOJU_PARAM_OK);
+    assert(set_parameter(b, 0) == NOJU_PARAM_OK);
     stereo_energy(energy);
     assert(energy[0] > 0 && energy[1] == 0);
-    assert(set_pan(a, 100) == NOJU_PARAM_OK);
+    assert(set_parameter(a, 100) == NOJU_PARAM_OK);
     stereo_energy(energy);
     assert(energy[0] > 0 && energy[1] > 0);
-    assert_pan_target(a, 100);
-    assert_pan_target(b, 0);
+    assert_parameter_target(a, 100);
+    assert_parameter_target(b, 0);
     for (unsigned v = 0; v < VOICES; ++v) {
         assert(voice_to_base_osc[voices[v]] == bases[v]);
         assert(osc_to_voice[bases[v]] == voices[v]);
@@ -666,8 +666,8 @@ static void test_noju_pan(void) {
     noju_pedal(false);
     render_blocks(300);
     assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
-    assert_pan_target(a, 50);
-    assert_pan_target(b, 50);
+    assert_parameter_target(a, 50);
+    assert_parameter_target(b, 50);
     assert(!modula_noju_is_edited());
 
     uint32_t now = amy_sysclock();
@@ -679,7 +679,7 @@ static void test_noju_pan(void) {
     add_delta_to_queue(&later, &amy_global.delta_queue);
     const struct delta *before = amy_global.delta_queue;
     const struct delta *after = before->next;
-    assert(set_pan(b, 75) == NOJU_PARAM_OK);
+    assert(set_parameter(b, 75) == NOJU_PARAM_OK);
     assert(amy_global.delta_queue == before && before->next != after);
     render_blocks(1);
     assert(amy_global.delta_queue == after && after->next == NULL);
@@ -687,7 +687,7 @@ static void test_noju_pan(void) {
         assert(synth[bases[v] + TONE_B_OFFSET]->pan_coefs[COEF_CONST] == 0.75f);
     render_blocks(16);
     assert(!amy_global.delta_queue);
-    assert(set_pan(b, 50) == NOJU_PARAM_OK);
+    assert(set_parameter(b, 50) == NOJU_PARAM_OK);
     render_blocks(1);
     assert(!modula_noju_is_edited());
 
@@ -696,8 +696,8 @@ static void test_noju_pan(void) {
     assert(lock_held && lock_release);
     for (unsigned queue = 0; queue < 2; ++queue) {
         HANDLE holder = start_lock_holder(queue != 0);
-        assert(set_pan(a, 0) == NOJU_PARAM_BUSY);
-        assert_pan_target(a, 50);
+        assert(set_parameter(a, 0) == NOJU_PARAM_BUSY);
+        assert_parameter_target(a, 50);
         assert(!modula_noju_is_edited() && amy_global.delta_queue == NULL);
         stop_lock_holder(holder);
     }
@@ -710,7 +710,7 @@ static void test_noju_pan(void) {
     double fast_total = 0, fast_max = 0, backlog_max = 0;
     for (int i = 0; i < 200; ++i) {
         QueryPerformanceCounter(&start);
-        assert(set_pan(a, i % 101) == NOJU_PARAM_OK);
+        assert(set_parameter(a, i % 101) == NOJU_PARAM_OK);
         QueryPerformanceCounter(&stop);
         double us = (stop.QuadPart - start.QuadPart) * 1000000.0 / frequency.QuadPart;
         fast_total += us;
@@ -724,7 +724,7 @@ static void test_noju_pan(void) {
     for (int i = 0; i < batches; ++i) {
         latest = i % 101;
         QueryPerformanceCounter(&start);
-        assert(set_pan(b, latest) == NOJU_PARAM_OK);
+        assert(set_parameter(b, latest) == NOJU_PARAM_OK);
         QueryPerformanceCounter(&stop);
         double us = (stop.QuadPart - start.QuadPart) * 1000000.0 / frequency.QuadPart;
         if (us > backlog_max) backlog_max = us;
@@ -734,10 +734,10 @@ static void test_noju_pan(void) {
     assert(depth != 0 && amy_global.delta_queue);
     struct delta *queued = amy_global.delta_queue;
     bool edited = modula_noju_is_edited();
-    assert(set_pan(b, (latest + 1) % 101) == NOJU_PARAM_QUEUE_FULL);
+    assert(set_parameter(b, (latest + 1) % 101) == NOJU_PARAM_QUEUE_FULL);
     assert(amy_global.delta_queue == queued && amy_global.delta_qsize == depth);
     assert(delta_num_free() == capacity % VOICES && modula_noju_is_edited() == edited);
-    assert_pan_target(b, latest);
+    assert_parameter_target(b, latest);
     unsigned nodes = 0;
     for (const struct delta *d = queued; d; d = d->next) ++nodes;
     assert(nodes == depth && allocation_attempts == alloc_before);
@@ -745,13 +745,13 @@ static void test_noju_pan(void) {
     assert(amy_global.delta_queue == NULL && delta_num_free() == capacity);
     assert(allocation_attempts == alloc_before);
 
-    assert(set_pan(b, 100) == NOJU_PARAM_OK); // Pending during stop.
+    assert(set_parameter(b, 100) == NOJU_PARAM_OK); // Pending during stop.
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
     assert(!modula_noju_get_parameter(b, &inactive) && !modula_noju_is_edited());
     render_blocks(1);
     assert(modula_module_activate() == MODULA_MODULE_OK);
-    assert_pan_target(a, 50);
-    assert_pan_target(b, 50);
+    assert_parameter_target(a, 50);
+    assert_parameter_target(b, 50);
     assert(!modula_noju_is_edited());
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
     render_blocks(1);
@@ -761,6 +761,217 @@ static void test_noju_pan(void) {
     printf("NOJU pan: stereo, six sustained voices, atomic rejection, restart; "
            "200 edits mean %.1f us max %.1f us, filled %u/%d deltas, backlog max %.1f us\n",
            fast_total / 200, fast_max, depth, capacity, backlog_max);
+}
+
+static unsigned noju_peak(unsigned blocks) {
+    unsigned peak = 0;
+    for (unsigned block = 0; block < blocks; ++block) {
+        const int16_t *samples = amy_simple_fill_buffer();
+        assert(samples);
+        for (unsigned s = 0; s < AMY_BLOCK_SIZE * AMY_NCHANS; ++s) {
+            unsigned magnitude = (unsigned)abs((int)samples[s]);
+            if (magnitude > peak) peak = magnitude;
+        }
+    }
+    assert(peak < 29491);  // AMY's output limiter begins above this linear region.
+    return peak;
+}
+
+static void strong_chord(bool on) {
+    const uint8_t pitches[] = {42, 45, 50, 54, 57, 62};
+    for (unsigned i = 0; i < sizeof(pitches); ++i) {
+        uint8_t message[] = {on ? 0x90 : 0x80, pitches[i], on ? 127 : 0};
+        tulip_win_midi_route(message, sizeof(message));
+    }
+}
+
+static void test_noju_live_tone_controls(void) {
+    const noju_parameter_id a = NOJU_PARAM_TONE_A_LEVEL, b = NOJU_PARAM_TONE_B_LEVEL;
+    const noju_parameter_id f = NOJU_PARAM_TONE_A_CUTOFF_HZ, q = NOJU_PARAM_TONE_A_RESONANCE_Q100;
+    const noju_parameter_id fb = NOJU_PARAM_TONE_B_CUTOFF_HZ, qb = NOJU_PARAM_TONE_B_RESONANCE_Q100;
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert_parameter_target(a, 30);
+    assert_parameter_target(b, 0);
+    assert_parameter_target(f, 0);
+    assert_parameter_target(q, 70);
+    assert(set_parameter(f, 400) == NOJU_PARAM_BYPASSED);
+    assert(set_parameter(q, 100) == NOJU_PARAM_BYPASSED && !modula_noju_is_edited());
+    assert(set_parameter(a, -1) == NOJU_PARAM_INVALID && set_parameter(a, 41) == NOJU_PARAM_INVALID);
+    assert(set_parameter(f, 99) == NOJU_PARAM_INVALID && set_parameter(f, 8001) == NOJU_PARAM_INVALID);
+    assert(set_parameter(q, 49) == NOJU_PARAM_INVALID && set_parameter(q, 121) == NOJU_PARAM_INVALID);
+
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT], bases[NOJU_VOICE_COUNT];
+    assert(instrument_get_num_voices(1, voices) == NOJU_VOICE_COUNT);
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) bases[v] = voice_to_base_osc[voices[v]];
+
+    assert(set_parameter(NOJU_PARAM_TONE_A_PAN, 0) == NOJU_PARAM_OK);
+    assert(set_parameter(NOJU_PARAM_TONE_B_PAN, 100) == NOJU_PARAM_OK);
+    noju_note(true);
+    render_blocks(40);
+    uint64_t energy[2];
+    stereo_energy(energy);
+    assert(energy[0] > 0 && energy[1] == 0);
+    assert(set_parameter(b, 40) == NOJU_PARAM_OK);
+    assert_parameter_target(b, 40);
+    assert(set_parameter(b, 20) == NOJU_PARAM_OK);
+    assert_parameter_target(b, 20);
+    assert(synth[bases[0] + 5]->amp_coefs[COEF_CONST] == 0.0f);
+    unsigned peak = noju_peak(25);
+    stereo_energy(energy);
+    assert(energy[0] > 0 && energy[1] > 0);
+    assert(set_parameter(a, 0) == NOJU_PARAM_OK);
+    assert(set_parameter(b, 20) == NOJU_PARAM_OK);
+    noju_peak(25);
+    stereo_energy(energy);
+    assert(energy[0] == 0 && energy[1] > 0);
+    assert(set_parameter(a, 20) == NOJU_PARAM_OK);
+    assert(set_parameter(b, 0) == NOJU_PARAM_OK);
+    noju_peak(25);
+    stereo_energy(energy);
+    assert(energy[0] > 0 && energy[1] == 0);
+    noju_note(false);
+    render_blocks(200);
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+    assert(!modula_noju_is_edited());
+    assert_parameter_target(a, 21);
+    assert_parameter_target(b, 19);
+    assert_parameter_target(f, 1900);
+    assert_parameter_target(fb, 2300);
+    assert_parameter_target(qb, 70);
+
+    assert(set_parameter(f, 8000) == NOJU_PARAM_OK);
+    render_blocks(2);
+    float applied = synth[bases[0]]->filter_logfreq_coefs[COEF_CONST];
+    assert(applied > logfreq_of_freq(1900) && applied < logfreq_of_freq(8000));
+    assert(set_parameter(f, 100) == NOJU_PARAM_OK);
+    assert_parameter_target(f, 100);
+    amy_settle_deltas(); // Control-side settlement is not a render boundary.
+    assert(synth[bases[0]]->filter_logfreq_coefs[COEF_CONST] == applied);
+    render_blocks(1);
+    assert(synth[bases[0]]->filter_logfreq_coefs[COEF_CONST] < applied);
+    assert(synth[bases[0]]->filter_logfreq_coefs[COEF_CONST] > logfreq_of_freq(100));
+    assert(amy_global.delta_queue == NULL);
+    assert(recall(NOJU_PRESET_BASS) == NOJU_RECALL_OK); // Idle recall clears the ramp.
+    render_blocks(25);
+    assert(synth[bases[0]]->filter_logfreq_coefs[COEF_CONST] == logfreq_of_freq(980));
+    assert_parameter_target(f, 980);
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+
+    // The default settles in the last block of the rounded-up 100 ms ramp.
+    unsigned blocks = (100u * AMY_SAMPLE_RATE + 1000u * AMY_BLOCK_SIZE - 1) /
+                      (1000u * AMY_BLOCK_SIZE);
+    float endpoint = logfreq_of_freq(8000);
+    assert(set_parameter(f, 8000) == NOJU_PARAM_OK);
+    render_blocks(blocks - 1);
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v)
+        assert(synth[bases[v]]->filter_logfreq_coefs[COEF_CONST] < endpoint);
+    render_blocks(1);
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v)
+        assert(synth[bases[v]]->filter_logfreq_coefs[COEF_CONST] == endpoint);
+    assert(amy_global.delta_queue == NULL);
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+
+    noju_pedal(true);
+    strong_chord(true);
+    render_blocks(140);
+    strong_chord(false);
+    render_blocks(1);
+    uint32_t onset[NOJU_VOICE_COUNT];
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v)
+        onset[v] = synth[bases[v]]->note_on_clock;
+
+    assert(set_parameter(a, 40) == NOJU_PARAM_OK && set_parameter(b, 40) == NOJU_PARAM_OK);
+    assert(recall(NOJU_PRESET_BASS) == NOJU_RECALL_BUSY); // Held by sustain.
+    assert_parameter_target(a, 40);
+    render_blocks(25);
+    size_t allocs = allocation_attempts;
+    LARGE_INTEGER frequency, start, stop;
+    assert(QueryPerformanceFrequency(&frequency));
+    double total_us = 0, max_us = 0;
+    const int cutoffs[] = {100, 850, 3100, 8000, 4800, 1200};
+    const int resonances[] = {50, 64, 82, 120, 94, 70};
+    unsigned max_depth = 0;
+    for (unsigned pass = 0; pass < 4; ++pass) {
+        for (unsigned i = 0; i < 6; ++i) {
+            QueryPerformanceCounter(&start);
+            assert(set_parameter(f, cutoffs[i]) == NOJU_PARAM_OK);
+            assert(set_parameter(q, resonances[i]) == NOJU_PARAM_OK);
+            QueryPerformanceCounter(&stop);
+            double elapsed = (stop.QuadPart - start.QuadPart) * 1000000.0 / frequency.QuadPart;
+            total_us += elapsed;
+            if (elapsed > max_us) max_us = elapsed;
+            if (amy_global.delta_qsize > max_depth) max_depth = amy_global.delta_qsize;
+            unsigned current_peak = noju_peak(22);
+            if (current_peak > peak) peak = current_peak;
+            assert_parameter_target(f, cutoffs[i]);
+            assert_parameter_target(q, resonances[i]);
+            for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
+                struct synthinfo *osc = synth[bases[v]];
+                assert(voice_to_base_osc[voices[v]] == bases[v] && osc->note_on_clock == onset[v]);
+                assert(!AMY_IS_SET(osc->note_off_clock) && osc->status == SYNTH_AUDIBLE);
+                assert(osc->filter_type == FILTER_LPF);
+                assert(osc->filter_logfreq_coefs[COEF_CONST] == logfreq_of_freq(cutoffs[i]));
+                assert(osc->resonance == resonances[i] / 100.0f);
+            }
+        }
+    }
+    assert(set_parameter(fb, 100) == NOJU_PARAM_OK && set_parameter(qb, 120) == NOJU_PARAM_OK);
+    noju_peak(25);
+    assert(synth[bases[0] + 5]->filter_logfreq_coefs[COEF_CONST] == logfreq_of_freq(100));
+    assert(synth[bases[0] + 5]->resonance == 1.20f);
+    assert_parameter_target(f, 1200);
+    assert_parameter_target(q, 70);
+    assert(allocation_attempts == allocs);
+
+    lock_held = CreateEvent(NULL, TRUE, FALSE, NULL);
+    lock_release = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(lock_held && lock_release);
+    HANDLE holder = start_lock_holder(false);
+    assert(set_parameter(f, 3500) == NOJU_PARAM_BUSY);
+    assert_parameter_target(f, 1200);
+    stop_lock_holder(holder);
+    holder = start_lock_holder(true);
+    assert(set_parameter(f, 3500) == NOJU_PARAM_OK);
+    assert_parameter_target(f, 3500);
+    stop_lock_holder(holder);
+    CloseHandle(lock_held);
+    CloseHandle(lock_release);
+
+    int n = 0;
+    while (set_parameter(NOJU_PARAM_TONE_A_PAN, (n++) % 101) == NOJU_PARAM_OK) {}
+    const struct delta *head = amy_global.delta_queue;
+    const unsigned saturated = amy_global.delta_qsize;
+    assert(set_parameter(f, 4000) == NOJU_PARAM_OK);
+    assert(amy_global.delta_queue == head && amy_global.delta_qsize == saturated);
+    assert_parameter_target(f, 4000);
+    render_blocks(1);
+    noju_pedal(false);
+    assert(set_parameter(a, 0) == NOJU_PARAM_OK);
+    assert(set_parameter(f, 8000) == NOJU_PARAM_OK && set_parameter(q, 120) == NOJU_PARAM_OK);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK); // Clear active ramps under the render lock.
+    assert(amy_global.config.amy_external_pre_render_hook == NULL);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(amy_global.delta_queue == NULL);
+    render_blocks(30);
+    assert_parameter_target(a, 30);
+    assert_parameter_target(f, 0);
+    assert(synth[bases[0]]->amp_coefs[COEF_CONST] == 0.30f);
+    assert(synth[bases[0]]->filter_type == FILTER_NONE);
+    assert(synth[bases[0]]->filter_logfreq_coefs[COEF_CONST] == logfreq_of_freq(1000));
+    assert(synth[bases[0]]->resonance == 0.70f);
+    assert(amy_global.delta_queue == NULL && !modula_noju_is_edited());
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    render_blocks(1);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    assert(max_depth == 0);
+    printf("NOJU tone/filter: 24 two-control edits mean %.1f us max %.1f us, "
+           "%u queued per pair, %u saturated deltas, peak %u PCM counts\n",
+           total_us / 24, max_us, max_depth, saturated, peak);
 }
 
 int main(void) {
@@ -782,5 +993,6 @@ int main(void) {
     test_noju_presets();
     test_juno_lock_contention();
     test_noju_pan();
+    test_noju_live_tone_controls();
     return 0;
 }

@@ -115,6 +115,12 @@ queue implementation. Retain this evidence and capture the startup
 result and lifecycle state on recurrence. Existing target qualification
 gates still apply. [NOJU-001C1 follow-up](NOJU_001C1_RESULTS.md#r11-host-startup-assertion-follow-up)
 
+During C2, the R11 host suite also intermittently failed the synthetic
+owner-state assertion in `main-restart-failure` at `test_native_main.inc:214`.
+The same executable passed that scenario in isolation. This scenario leaves
+the pre-render hook unset. Its cause remains open alongside the earlier
+startup failure. [NOJU-001C2 validation](NOJU_001C2_RESULTS.md#build-and-memory-results)
+
 ## R11 hardware qualification and activation
 
 The tested Direct PSRAM R11 configuration has conditional development

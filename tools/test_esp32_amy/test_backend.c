@@ -22,6 +22,7 @@ enum Fault {
 static volatile LONG fault;
 static volatile LONG tasks, channels, io_active, core_allocated;
 static volatile LONG dispatches, mixes, submissions, rendered_cores;
+static volatile LONG pre_render_phase;
 static volatile LONG midi_starts, midi_stops, transfers;
 static volatile LONG release_checks;
 static CRITICAL_SECTION render_lock;
@@ -352,10 +353,16 @@ bool amy_try_grab_render_lock(uint32_t timeout_ms) {
 void amy_execute_deltas(void) {
     assert(read_long(&core_allocated));
     InterlockedExchange(&rendered_cores, 0);
+    if (amy_global.config.amy_external_pre_render_hook)
+        assert(InterlockedCompareExchange(&pre_render_phase, 1, 0) == 0);
 }
 void amy_render(uint16_t start, uint16_t end, uint8_t core) {
     assert(read_long(&core_allocated));
     assert(end > start);
+    if (amy_global.config.amy_external_pre_render_hook) {
+        assert(read_long(&pre_render_phase) == 2);
+        if (core == 1) assert(!TryEnterCriticalSection(&render_lock));
+    }
     if (core == 1 && InterlockedExchange(&request_self_stop, 0)) {
         assert(amy_esp_audio_stop() == AMY_CORE_ERR_BUSY);
         assert(amy_core_deinit() == AMY_CORE_ERR_BUSY);
@@ -370,6 +377,8 @@ void amy_render(uint16_t start, uint16_t end, uint8_t core) {
 int16_t *amy_fill_buffer(void) {
     assert(read_long(&core_allocated));
     assert(read_long(&rendered_cores) == (amy_global.config.platform.multicore ? 3 : 1));
+    if (amy_global.config.amy_external_pre_render_hook)
+        assert(InterlockedCompareExchange(&pre_render_phase, 0, 2) == 2);
     InterlockedIncrement(&mixes);
     return output_block;
 }
@@ -533,8 +542,15 @@ static DWORD WINAPI release_first_write(LPVOID arg) {
     return 0;
 }
 
+static void verify_pre_render_order(void) {
+    assert(xTaskGetCurrentTaskHandle()->role == FILL);
+    assert(InterlockedCompareExchange(&pre_render_phase, 2, 1) == 1);
+}
+
 static void test_actual_ready(void) {
     amy_config_t c = config(false);
+    c.platform.multicore = 1;
+    c.amy_external_pre_render_hook = verify_pre_render_order;
     reset_gate(write_gate, write_entered, &hold_write);
     HANDLE helper = CreateThread(NULL, 0, release_first_write, NULL, 0, NULL);
     assert(helper);
@@ -546,7 +562,7 @@ static void test_actual_ready(void) {
     assert(amy_core_deinit() == AMY_CORE_ERR_BUSY);
     assert(amy_esp_audio_stop() == AMY_OK);
     check_released();
-    puts("Readiness requires first completed I2S submission");
+    puts("Readiness requires first completed I2S submission; block hook precedes both render cores");
 }
 
 static void assert_stop_timeout(void) {

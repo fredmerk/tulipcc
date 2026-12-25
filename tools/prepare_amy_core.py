@@ -110,6 +110,29 @@ def expose_queue_try_lock(stage):
 """ + anchor, 1))
 
 
+def add_native_render_boundary(stage):
+    # Both native render owners hold the render lock here. On R11 the
+    # hook must finish before the other core is notified.
+    hook = (b"    if (amy_global.config.amy_external_pre_render_hook)\n"
+            b"        amy_global.config.amy_external_pre_render_hook();\n")
+    edits = (
+        ("amy.h", b"    void (*amy_external_block_done_hook)(void);\n",
+         b"    /* Once per native block, with the render lock held, before oscillator work. */\n"
+         b"    void (*amy_external_pre_render_hook)(void);\n"),
+        ("api.c", b"    c.amy_external_block_done_hook = NULL;\n",
+         b"    c.amy_external_pre_render_hook = NULL;\n"),
+        ("api.c", b"    amy_render(0, AMY_OSCS, 0);\n", hook),
+        ("i2s.c", b"        // Render on whichever cores we have available.\n",
+         b"    " + hook.replace(b"\n        ", b"\n            ")),
+    )
+    for name, anchor, insertion in edits:
+        path = stage / name
+        source = path.read_bytes().replace(b"\r\n", b"\n")
+        if source.count(anchor) != 1:
+            raise RuntimeError(f"Unexpected pinned AMY native render boundary in {name}")
+        path.write_bytes(source.replace(anchor, insertion + anchor, 1))
+
+
 def prepare(output):
     if git("rev-parse", "HEAD").decode().strip() != PIN:
         raise RuntimeError(f"Checked AMY core requires {PIN}")
@@ -143,6 +166,7 @@ def prepare(output):
         exclude_juno_factory_bank(stage)
         support_noju_recall(stage)
         expose_queue_try_lock(stage)
+        add_native_render_boundary(stage)
         for source in stage.iterdir():
             target = output / source.name
             data = source.read_bytes()
