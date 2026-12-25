@@ -1,9 +1,10 @@
-"""Test native shutdown with a queued SDL quit and an injected texture error."""
+"""Test Windows readiness and shutdown with controlled, device-free faults."""
 
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = ROOT / "tulip/windows"
@@ -25,7 +26,8 @@ def run():
     shutil.copy2(NATIVE / "SDL2.dll", OUT)
     exe = OUT / "test_display_shutdown.exe"
     env = dict(os.environ, PATH=str(gcc.parent.resolve()) + os.pathsep + os.environ["PATH"])
-    symbols = ("SDL_LockTexture", "miniaudio_start", "miniaudio_stop", "amy_stop", "display_teardown")
+    symbols = ("SDL_LockTexture", "miniaudio_start", "miniaudio_stop", "amy_stop", "display_teardown",
+               "native_lvgl_init", "modula_module_activate", "modula_module_unload", "__imp_SetEvent")
     subprocess.run([
         str(gcc.resolve()), "-std=c11", "-Wall", "-Wextra", "-Werror",
         "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DGAMMA9001",
@@ -35,21 +37,55 @@ def run():
         *("-Wl,--wrap=" + symbol for symbol in symbols), "-o", str(exe),
     ], cwd=WINDOWS, env=env, check=True)
 
-    for fault in (False, True):
-        env.pop("MODULA_TEST_TEXTURE_LOCK_FAILURE", None)
-        if fault:
-            env["MODULA_TEST_TEXTURE_LOCK_FAILURE"] = "1"
+    cases = (
+        ("normal", True, b""),
+        ("texture-fault", True, b"Cannot lock display texture: injected texture lock failure"),
+        ("delayed-readiness", True, b""),
+        ("quit-startup", False, b""),
+        ("late-readiness", False, b""),
+        ("cancel-then-corrupt", False, b"Unable to start native instrument"),
+        ("cancel-then-rollback-fault", False, b"Unable to roll back native instrument"),
+        ("fatal-then-cancel", False, b"Unable to start native instrument"),
+        ("startup-timeout", False, b"Native audio startup timed out"),
+        ("shutdown-timeout", True, b"Native audio shutdown unconfirmed"),
+        ("stop-signal-failure", True, b"Unable to signal native audio stop event"),
+    )
+    for name, ready, error in cases:
+        env["MODULA_TEST_WINDOWS_LIFECYCLE"] = name
+        started = time.monotonic()
         result = subprocess.run([str(exe), "--native-midi-test"], cwd=OUT, env=env,
-                                capture_output=True, timeout=15)
-        output = result.stdout + result.stderr
-        assert result.returncode == int(fault), output
-        assert (b"Cannot lock display texture: injected texture lock failure" in result.stderr) == fault, output
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=12)
+        elapsed = time.monotonic() - started
+        output = result.stdout
+        (OUT / f"{name}.log").write_bytes(output)
+        assert result.returncode == int(bool(error)), output
+        assert (b"Native MIDI ready" in output) == ready, output
+        if error:
+            assert error in output, output
+        if not ready:
+            assert b"Native instrument juno active" not in output and b"Native MIDI Note On" not in output, output
+
+        markers = []
+        if name == "delayed-readiness":
+            markers.append(b"Delayed audio backend ready")
+        if ready:
+            markers.append(b"Native MIDI ready")
+        if name in ("quit-startup", "late-readiness", "cancel-then-corrupt",
+                    "cancel-then-rollback-fault", "fatal-then-cancel"):
+            assert b"Native audio startup timed out" not in output, output
+            markers.append(b"Startup close acknowledged before the owner returned")
+        if name == "startup-timeout":
+            markers.extend((error, b"Startup timeout requested stop before the owner returned"))
+        if ready or name == "late-readiness":
+            markers.append(b"Native instrument unloaded (channel 1 voices 0)")
+        if name == "shutdown-timeout":
+            markers.extend((b"Holding audio owner inside teardown", error))
+        markers.extend((b"Audio teardown complete", b"Native LVGL stopped", b"Display teardown complete"))
         offset = 0
-        for marker in (b"Native MIDI ready", b"Native instrument unloaded (channel 1 voices 0)",
-                       b"Audio teardown complete", b"Native LVGL stopped", b"Display teardown complete"):
-            assert marker in result.stdout[offset:], output
-            offset = result.stdout.index(marker, offset) + len(marker)
-        print(f"{'Texture-lock fault' if fault else 'SDL quit'}: exit {result.returncode}, teardown verified")
+        for marker in markers:
+            assert marker in output[offset:], output
+            offset = output.index(marker, offset) + len(marker)
+        print(f"{name}: exit {result.returncode} in {elapsed * 1000:.0f} ms, teardown verified")
 
 
 if __name__ == "__main__":
