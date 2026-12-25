@@ -2,6 +2,11 @@
 
 # Bindings for LVGL
 
+Modula uses the LVGL C engine and `lv_conf.h` in this directory. The binding
+instructions below describe the original upstream project. Modula's former
+binding files are available from the pre-retirement revision in the
+[historical build manifest](../docs/LEGACY_TULIP_BUILD_MANIFEST.md).
+
 ---
 
 This repo is a submodule of [lv_micropython](https://github.com/lvgl/lv_micropython).

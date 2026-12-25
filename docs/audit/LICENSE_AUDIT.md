@@ -1,5 +1,8 @@
 # License audit
 
+The historical inventory and notice records for the MicroPython retirement
+are indexed in [Stage E4](../MICROPYTHON_RETIREMENT_E4_RESULTS.md).
+
 Status: not completed. No license clearance is implied.
 
 Inventory each component, including vendored files, nested submodules, build tools, runtime libraries, generated code, fonts, samples, presets, images and documentation. Record exact revision, upstream URL, license evidence path, copyright, modifications, linking/distribution model, obligations and review status. Check source and binary distribution separately.

@@ -30,3 +30,12 @@ under BSD-3-Clause, copyright 2022 The littlefs authors and 2017 Arm Limited.
 The four files are exact copies of the LittleFS 2.8.1 import in MicroPython
 `82e69df33e379bf491bea647e217d6d56c5b8090`. See the
 [Stage B results](docs/MICROPYTHON_RETIREMENT_B_RESULTS.md) for source provenance.
+
+Stage E4 retires the MicroPython gitlink and the unused LVGL binding tooling.
+The original [pycparser license](LICENSES/pycparser-LICENSE.txt) and
+[PLY license](LICENSES/PLY-LICENSE.txt) remain available. The
+[historical MicroPython dependency inventory](docs/audit/archive/E4_MICROPYTHON_DEPENDENCIES.csv)
+and [binding asset inventory](docs/audit/archive/E4_BINDING_ASSETS.csv) preserve
+the retired entries and their existing review status. The
+[historical build manifest](docs/LEGACY_TULIP_BUILD_MANIFEST.md) identifies the
+source revision containing the original per-file notices.

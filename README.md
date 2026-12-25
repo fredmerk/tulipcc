@@ -34,7 +34,7 @@ Modula is moving toward native C with statically linked instrument modules.
 The native builds share the AMY synthesis engine, LVGL for graphics and a
 Juno-6 instrument module. Windows runs as a standalone application with SDL2.
 The ESP32-S3 firmware uses ESP-IDF and LittleFS. Runtime C compilation has
-been removed. The transition away from embedded MicroPython is still underway.
+been removed. Both native targets build without embedded MicroPython.
 [Instrument module API](docs/MODULA_MODULES.md)
 
 ## Development status and hardware
