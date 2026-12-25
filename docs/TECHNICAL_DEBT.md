@@ -51,7 +51,9 @@ audio activation blocker.
 ## End-user installation and recovery
 
 The [B3C-2c lab workflow](M1_012B3C2C_VALIDATION.md) uses a known R11 and
-verified local backups. End-user installation remains deferred.
+verified local backups. End-user installation remains deferred during
+development. The compatibility, installation and recovery prerequisites
+below block the [dual-target 1.0.0 release](../ROADMAP.md#m4--modula-100-native-windows-and-tulip4_r11).
 
 | Deferred issue | Required before end-user activation |
 | --- | --- |
