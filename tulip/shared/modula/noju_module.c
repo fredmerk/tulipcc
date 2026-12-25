@@ -6,8 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { JUNO_CHANNEL = 1 };
-enum { JUNO_OSCS_PER_VOICE = 6 };
+enum { NOJU_CHANNEL = 1 };
+enum { NOJU_OSCS_PER_VOICE = 6 };
 enum { NOJU_MAX_PATCH_DELTAS = 96 };
 #ifndef NOJU_SMOOTH_MS
 #define NOJU_SMOOTH_MS 100  /* Alternate durations for offline comparison. */
@@ -25,7 +25,7 @@ extern void add_deltas_to_queue_with_baseosc(struct delta *delta, int base,
                                              uint32_t time);
 /* Far above one render block on either target, but bounded for the control
  * owner when a render worker stalls while holding the render lock. */
-enum { JUNO_LOCK_TIMEOUT_MS = 100 };
+enum { NOJU_LOCK_TIMEOUT_MS = 100 };
 
 typedef struct {
     unsigned wave, hz, gain, pan, cutoff;
@@ -144,18 +144,18 @@ bool modula_noju_is_edited(void) {
     return false;
 }
 
-static bool juno_init(unsigned char *state) {
-    *state = JUNO_CHANNEL;
+static bool noju_init(unsigned char *state) {
+    *state = NOJU_CHANNEL;
     current_preset = NOJU_PRESET_NONE;
     return true;
 }
 
-static bool juno_voice_bases(uint8_t channel, uint16_t bases[NOJU_VOICE_COUNT]) {
+static bool noju_voice_bases(uint8_t channel, uint16_t bases[NOJU_VOICE_COUNT]) {
     uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
     if (instrument_get_num_voices(channel, voices) != NOJU_VOICE_COUNT) return false;
     // osc_to_voice is allocated by AMY's patch init and cleared on its deinit.
     if (osc_to_voice == NULL || voice_to_base_osc == NULL ||
-        instrument_get_oscs_per_voice(channel) != JUNO_OSCS_PER_VOICE) return false;
+        instrument_get_oscs_per_voice(channel) != NOJU_OSCS_PER_VOICE) return false;
 
     // AMY can register a voice even when no oscillator block was available for it.
     for (size_t voice = 0; voice < NOJU_VOICE_COUNT; ++voice) {
@@ -165,9 +165,9 @@ static bool juno_voice_bases(uint8_t channel, uint16_t bases[NOJU_VOICE_COUNT]) 
             if (voices[prior] == id) return false;
         }
         size_t base = voice_to_base_osc[id];
-        if (base + JUNO_OSCS_PER_VOICE > AMY_OSCS) return false;
+        if (base + NOJU_OSCS_PER_VOICE > AMY_OSCS) return false;
         for (size_t osc = 0; osc < AMY_OSCS; ++osc) {
-            bool in_block = osc >= base && osc < base + JUNO_OSCS_PER_VOICE;
+            bool in_block = osc >= base && osc < base + NOJU_OSCS_PER_VOICE;
             if ((osc_to_voice[osc] == id) != in_block) return false;
         }
         bases[voice] = (uint16_t)base;
@@ -176,11 +176,11 @@ static bool juno_voice_bases(uint8_t channel, uint16_t bases[NOJU_VOICE_COUNT]) 
 }
 
 static bool noju_control_targets(unsigned tone, unsigned control, uint16_t oscs[NOJU_VOICE_COUNT]) {
-    if (!juno_voice_bases(JUNO_CHANNEL, oscs)) return false;
+    if (!noju_voice_bases(NOJU_CHANNEL, oscs)) return false;
     for (unsigned voice = 0; voice < NOJU_VOICE_COUNT; ++voice) {
         if (oscs[voice] != ramp_bases[voice] || osc_to_voice[oscs[voice]] != ramp_voices[voice])
             return false;
-        oscs[voice] += tone * (JUNO_OSCS_PER_VOICE - 1);
+        oscs[voice] += tone * (NOJU_OSCS_PER_VOICE - 1);
         const struct synthinfo *osc = synth[oscs[voice]];
         if (!osc || osc->wave != noju_waves[current_targets[TONE_WAVE][tone]]) return false;
         if ((control == TONE_CUTOFF || control == TONE_RESONANCE) && osc->filter_type != FILTER_LPF)
@@ -223,7 +223,7 @@ static void noju_advance_ramps(void) {
             active |= ramps[slot][tone].remaining != 0;
         if (!active) continue;
         if (!osc_to_voice || !voice_to_base_osc) return;
-        unsigned offset = tone * (JUNO_OSCS_PER_VOICE - 1);
+        unsigned offset = tone * (NOJU_OSCS_PER_VOICE - 1);
         bool valid = true;
         for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
             unsigned osc = ramp_bases[v] + offset;
@@ -302,10 +302,10 @@ static noju_parameter_result noju_retarget(const uint16_t oscs[NOJU_VOICE_COUNT]
 
 /* The caller holds the render and queue locks. The owner has already
  * validated all six tone oscillators and their existing envelope storage. */
-static bool juno_idle(const uint16_t bases[NOJU_VOICE_COUNT]) {
-    if (amy_global.delta_queue || !modula_amy_instrument_idle(JUNO_CHANNEL)) return false;
+static bool noju_idle(const uint16_t bases[NOJU_VOICE_COUNT]) {
+    if (amy_global.delta_queue || !modula_amy_instrument_idle(NOJU_CHANNEL)) return false;
     for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v)
-        for (unsigned i = 0; i < JUNO_OSCS_PER_VOICE; ++i) {
+        for (unsigned i = 0; i < NOJU_OSCS_PER_VOICE; ++i) {
             const struct synthinfo *osc = synth[bases[v] + i];
             if (osc && osc->status == SYNTH_AUDIBLE) return false;
         }
@@ -314,7 +314,7 @@ static bool juno_idle(const uint16_t bases[NOJU_VOICE_COUNT]) {
 
 static noju_parameter_result noju_set_idle(const uint16_t oscs[NOJU_VOICE_COUNT],
                                            unsigned control, unsigned tone, unsigned value) {
-    if (!juno_idle(ramp_bases)) return NOJU_PARAM_BUSY;
+    if (!noju_idle(ramp_bases)) return NOJU_PARAM_BUSY;
     bool tuning = control == TONE_PITCH || control == TONE_DETUNE;
     struct delta delta = {.param = noju_controls[control].delta};
     if (tuning) {
@@ -374,7 +374,7 @@ noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int value)
     return result;
 }
 
-static void juno_release(uint8_t channel) {
+static void noju_release(uint8_t channel) {
     amy_event event = amy_default_event();
     event.synth = channel;
     event.num_voices = 0;
@@ -392,7 +392,7 @@ static bool noju_format_patch(const noju_patch *patch, char *wire, size_t capaci
                              tone->cutoff > noju_controls[TONE_CUTOFF].max))) return false;
         int length = snprintf(wire, capacity,
             "v%uw%uf%u,1,0,0,0,0,1a0.%02u,0,1,1Q%u.%02uG%uF%uR0.%02uA%u,1,%u,0.%02u,%u,0Z",
-            i * (JUNO_OSCS_PER_VOICE - 1u), tone->wave, tone->hz,
+            i * (NOJU_OSCS_PER_VOICE - 1u), tone->wave, tone->hz,
             tone->gain,
             tone->pan / 100, tone->pan % 100,
             tone->cutoff ? 1u : 0u, tone->cutoff ? tone->cutoff : 1000u,
@@ -412,7 +412,7 @@ static bool noju_delta_capacity(void) {
     /* Reserve enough existing pool entries for the temporary patch, six
      * replays and voice resets or frees. Never grow AMY's delta pool here. */
     unsigned needed = NOJU_MAX_PATCH_DELTAS * (1 + NOJU_VOICE_COUNT) +
-                      2 * JUNO_OSCS_PER_VOICE * NOJU_VOICE_COUNT;
+                      2 * NOJU_OSCS_PER_VOICE * NOJU_VOICE_COUNT;
     amy_grab_lock();
     const struct delta *free_delta = free_deltas_pool;
     while (free_delta && needed) {
@@ -428,13 +428,13 @@ static bool noju_delta_capacity(void) {
 static noju_recall_result noju_apply(noju_preset_id id, const noju_patch *patch, bool startup) {
     uint16_t bases[NOJU_VOICE_COUNT];
     if (!startup) {
-        if (!juno_voice_bases(JUNO_CHANNEL, bases)) return NOJU_RECALL_FAILED;
+        if (!noju_voice_bases(NOJU_CHANNEL, bases)) return NOJU_RECALL_FAILED;
         amy_grab_lock();
-        bool idle = juno_idle(bases);
+        bool idle = noju_idle(bases);
         amy_release_lock();
         if (!idle) return NOJU_RECALL_BUSY;
         for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-            for (unsigned i = 0; i < JUNO_OSCS_PER_VOICE; ++i) {
+            for (unsigned i = 0; i < NOJU_OSCS_PER_VOICE; ++i) {
                 if (!synth[bases[v] + i]) return NOJU_RECALL_FAILED;
             }
         }
@@ -448,7 +448,7 @@ static noju_recall_result noju_apply(noju_preset_id id, const noju_patch *patch,
     uint32_t oom = amy_get_oom_count();
     uint32_t now = amy_sysclock();
     amy_event saved = amy_default_event();
-    saved.synth = JUNO_CHANNEL;
+    saved.synth = NOJU_CHANNEL;
     saved.time = now;
     patches_store_patch(&saved, wire);
     if (!AMY_IS_SET(saved.patch_number)) return NOJU_RECALL_FAILED;
@@ -461,25 +461,25 @@ static noju_recall_result noju_apply(noju_preset_id id, const noju_patch *patch,
 
     if (startup) {
         amy_event allocate = amy_default_event();
-        allocate.synth = JUNO_CHANNEL;
+        allocate.synth = NOJU_CHANNEL;
         allocate.num_voices = NOJU_VOICE_COUNT;
-        allocate.oscs_per_voice = JUNO_OSCS_PER_VOICE;
+        allocate.oscs_per_voice = NOJU_OSCS_PER_VOICE;
         allocate.time = now;
         patches_load_patch(&allocate);
-        if (!juno_voice_bases(JUNO_CHANNEL, bases)) goto failed;
+        if (!noju_voice_bases(NOJU_CHANNEL, bases)) goto failed;
         amy_settle_deltas();
     }
-    const uint16_t bus = (uint16_t)instrument_get_bus(JUNO_CHANNEL);
+    const uint16_t bus = (uint16_t)instrument_get_bus(NOJU_CHANNEL);
     for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-        for (unsigned i = 0; i < JUNO_OSCS_PER_VOICE; ++i)
+        for (unsigned i = 0; i < NOJU_OSCS_PER_VOICE; ++i)
             reset_osc(bases[v] + i);
-        add_deltas_to_queue_with_baseosc(*stored, bases[v], JUNO_OSCS_PER_VOICE,
+        add_deltas_to_queue_with_baseosc(*stored, bases[v], NOJU_OSCS_PER_VOICE,
                                         &amy_global.delta_queue, now);
     }
     amy_settle_deltas();
-    if (amy_get_oom_count() != oom || !juno_voice_bases(JUNO_CHANNEL, bases)) goto failed;
+    if (amy_get_oom_count() != oom || !noju_voice_bases(NOJU_CHANNEL, bases)) goto failed;
     for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-        for (unsigned i = 0; i < JUNO_OSCS_PER_VOICE; ++i) {
+        for (unsigned i = 0; i < NOJU_OSCS_PER_VOICE; ++i) {
             if (!synth[bases[v] + i]) goto failed;
             synth[bases[v] + i]->bus = bus;
         }
@@ -499,7 +499,7 @@ static noju_recall_result noju_apply(noju_preset_id id, const noju_patch *patch,
 failed:
     memset(ramps, 0, sizeof(ramps));
     patches_reset_patch(saved.patch_number);
-    if (instrument_number_exists(JUNO_CHANNEL, NULL)) juno_release(JUNO_CHANNEL);
+    if (instrument_number_exists(NOJU_CHANNEL, NULL)) noju_release(NOJU_CHANNEL);
     amy_settle_deltas();
     current_preset = NOJU_PRESET_NONE;
     return NOJU_RECALL_FAILED;
@@ -509,18 +509,18 @@ noju_recall_result modula_noju_recall(noju_preset_id id) {
     const noju_patch *patch = noju_find_patch(id);
     if (!patch) return NOJU_RECALL_INVALID;
     if (current_preset == NOJU_PRESET_NONE) return NOJU_RECALL_INACTIVE;
-    if (!amy_try_grab_render_lock(JUNO_LOCK_TIMEOUT_MS)) return NOJU_RECALL_BUSY;
+    if (!amy_try_grab_render_lock(NOJU_LOCK_TIMEOUT_MS)) return NOJU_RECALL_BUSY;
     noju_recall_result result = noju_apply(id, patch, false);
     amy_release_render_lock();
     return result;
 }
 
-static bool juno_activate(unsigned char *state) {
+static bool noju_activate(unsigned char *state) {
     uint8_t channel = *state;
     // The render lock exists only while the core is initialized. The pin
     // keeps ESP core teardown away until this instrument is released.
     if (amy_core_pin() != AMY_OK) return false;
-    if (!amy_try_grab_render_lock(JUNO_LOCK_TIMEOUT_MS)) {
+    if (!amy_try_grab_render_lock(NOJU_LOCK_TIMEOUT_MS)) {
         amy_core_unpin();
         return false;
     }
@@ -533,30 +533,30 @@ static bool juno_activate(unsigned char *state) {
     return activated;
 }
 
-static bool juno_deactivate(unsigned char *state) {
+static bool noju_deactivate(unsigned char *state) {
     // The active pin keeps the core and its render lock valid here.
-    if (!amy_try_grab_render_lock(JUNO_LOCK_TIMEOUT_MS)) return false;
+    if (!amy_try_grab_render_lock(NOJU_LOCK_TIMEOUT_MS)) return false;
     amy_global.config.amy_external_pre_render_hook = NULL;
     memset(ramps, 0, sizeof(ramps));
-    if (instrument_number_exists(*state, NULL)) juno_release(*state);
+    if (instrument_number_exists(*state, NULL)) noju_release(*state);
     current_preset = NOJU_PRESET_NONE;
     amy_release_render_lock();
     amy_core_unpin();
     return true;
 }
 
-static void juno_deinit(unsigned char *state) {
+static void noju_deinit(unsigned char *state) {
     (void)state;
 }
 
-const modula_module_descriptor modula_juno_module = {
-    .identifier = "juno",
-    .name = "Juno-6",
+const modula_module_descriptor modula_noju_module = {
+    .identifier = "noju",
+    .name = "NOJU",
     .version = "1",
     .state_size = sizeof(unsigned char),
     .state_alignment = 1,
-    .init = juno_init,
-    .deinit = juno_deinit,
-    .activate = juno_activate,
-    .deactivate = juno_deactivate,
+    .init = noju_init,
+    .deinit = noju_deinit,
+    .activate = noju_activate,
+    .deactivate = noju_deactivate,
 };

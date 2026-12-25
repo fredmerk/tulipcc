@@ -300,7 +300,7 @@ void native_validation_before_recovery(void) {
 
 void native_validation_note(void) {
     if (amy_esp_audio_status() != AMY_OK) return;
-    // The startup owner queues the same isolated Juno note as the standalone test.
+    // The startup owner queues the same isolated NOJU note as the standalone test.
     amy_event note = amy_default_event();
     note.synth = 1;
     note.midi_note = 60;

@@ -86,7 +86,7 @@ of bit-identical binaries across machines.
 
 The smoke suite uses temporary executable copies for storage checks, opens
 SDL windows, initializes audio, verifies the build identity, checks startup
-failures, plays scripted Juno MIDI notes, exercises LVGL volume controls and
+failures, plays scripted NOJU MIDI notes, exercises LVGL volume controls and
 closes the window during a held note. It can emit sound. It does not certify
 perceptual audio quality, physical MIDI delivery or audio deadlines.
 Tests select playback/capture index 0 by default. Use process environment
@@ -151,7 +151,7 @@ branch coverage. The same directory holds case logs, `test-status.txt`,
 `summary.json`, and `unmeasured-sources.txt`. Each run clears its prior coverage
 counters. Run one measurement at a time per checkout because the counters and
 reports share a directory. The existing Windows smoke, WinMM MIDI, module
-lifecycle and checked AMY core/Juno tests run against isolated coverage objects
+lifecycle and checked AMY core/NOJU tests run against isolated coverage objects
 or executables.
 
 The denominator contains measured Windows and shared native code. Vendor

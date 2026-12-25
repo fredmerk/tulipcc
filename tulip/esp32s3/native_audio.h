@@ -25,7 +25,7 @@ typedef enum {
     NATIVE_AUDIO_RETAINED,  /* quiescence unconfirmed; resources kept, DMA output silent */
 } native_audio_state;
 
-/* Starts the backend and activates the registered Juno instrument. An audio
+/* Starts the backend and activates the registered NOJU instrument. An audio
  * task failure later sets fault_bits in the owner's notification value
  * (eSetBits); the owner then calls native_audio_recover(). */
 amy_err_t native_audio_start(TaskHandle_t owner, uint32_t fault_bits);

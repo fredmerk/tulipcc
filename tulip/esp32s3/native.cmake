@@ -43,7 +43,7 @@ idf_component_register(
         ${TULIP_SHARED_DIR}/amy_connector.c
         ${TULIP_SHARED_DIR}/modula/module.c
         ${TULIP_SHARED_DIR}/modula/module_registry.c
-        ${TULIP_SHARED_DIR}/modula/juno_module.c
+        ${TULIP_SHARED_DIR}/modula/noju_module.c
     INCLUDE_DIRS
         ${PORT_DIR}
         ${TULIP_SHARED_DIR}
@@ -77,7 +77,7 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
 # M1-011G native-r11: preserve AMY's Tulip-specific allocation and placement
 # policies, except in the two translation units with VM parser branches.
 # Audio startup stays out of the image until the B3C-2 target gates pass.
-option(MODULA_NATIVE_AUDIO "Start native I2S audio and Juno at boot" OFF)
+option(MODULA_NATIVE_AUDIO "Start native I2S audio and NOJU at boot" OFF)
 if(MODULA_NATIVE_AUDIO)
     message(WARNING "Native audio startup is enabled. Hardware validation requires explicit flash approval.")
 endif()
@@ -143,7 +143,7 @@ list(REMOVE_ITEM AMY_R11_SOURCES ${AMY_SOURCE_DIR}/amy_midi.c ${AMY_SOURCE_DIR}/
 set_property(SOURCE ${AMY_SOURCE_DIR}/i2s.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_I2S_AUTO_CLEAR)
 set_property(SOURCE ${AMY_R11_SOURCES}
     ${TULIP_SHARED_DIR}/amy_connector.c
-    ${TULIP_SHARED_DIR}/modula/juno_module.c
+    ${TULIP_SHARED_DIR}/modula/noju_module.c
     ${PORT_DIR}/native_audio.c
     ${PORT_DIR}/native_main.c
     APPEND PROPERTY COMPILE_DEFINITIONS TULIP)

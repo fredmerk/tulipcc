@@ -9,7 +9,7 @@ The Modula contributors independently authored the following names and sound
 parameters for Modula and license them under
 [MIT](https://spdx.org/licenses/MIT.html). The bank uses synthesized tones
 without sample data or inherited factory tone settings.
-[Source](../tulip/shared/modula/juno_module.c) ·
+[Source](https://github.com/fredmerk/tulipcc/blob/1ff3a93e8d005ad2cc40d7337e5b73a98fc26b26/tulip/shared/modula/juno_module.c) ·
 [NOJU-001B1 provenance and release gates](NOJU_001B1_RESULTS.md)
 
 | ID | Name | Sound |

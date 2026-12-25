@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* App-only R11 validation. Real pinned AMY, shared Juno and patched IDF.
+/* App-only R11 validation. Real pinned AMY, shared NOJU and patched IDF.
  * Fault wrappers are confined to this executable. The main task owns control
  * and all reporting; audio tasks only update bounded counters or signal it. */
 #include <assert.h>
@@ -379,7 +379,7 @@ static void test_native_recovery(void) {
     amy_add_event(&note);
     vTaskDelay(pdMS_TO_TICKS(200));
     assert(read_counter(&signal_seen));
-    printf("JUNO signal submitted max_render0_us=%u max_render1_us=%u max_submit_interval_us=%u\n",
+    printf("NOJU signal submitted max_render0_us=%u max_render1_us=%u max_submit_interval_us=%u\n",
         read_counter(&max_render_us[0]), read_counter(&max_render_us[1]), read_counter(&max_submit_interval_us));
     TaskHandle_t render = amy_render_handle, fill = amy_fill_buffer_handle;
     i2s_chan_handle_t tx = tx_handle;
@@ -408,7 +408,7 @@ static void test_native_recovery(void) {
     amy_release_render_lock();
     assert(native_audio_stop() == AMY_OK && read_counter(&audio_deletes) == 4);
     check_released();
-    puts("PASS shared Juno recovery after confirmed quiescence");
+    puts("PASS shared NOJU recovery after confirmed quiescence");
 }
 
 void app_main(void) {

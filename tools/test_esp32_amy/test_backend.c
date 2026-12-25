@@ -426,7 +426,7 @@ void parse_transfer_message(char *message, uint16_t len) {
 }
 void handle_ticks_message(char *message) { (void)message; assert(0); }
 
-/* A registered "juno" with the production instrument's core pin and bounded
+/* A registered "noju" with the production instrument's core pin and bounded
  * render-lock protocol. Engine access asserts that the core is still alive. */
 enum { INSTRUMENT_LOCK_MS = 100 };
 static bool test_instrument_init(unsigned char *state) { state[0] = 0; return true; }
@@ -459,7 +459,7 @@ static bool test_instrument_deactivate(unsigned char *state) {
     return true;
 }
 static const modula_module_descriptor test_instrument = {
-    .identifier = "juno", .name = "Juno test", .version = "1",
+    .identifier = "noju", .name = "NOJU test", .version = "1",
     .state_size = 1, .state_alignment = 1,
     .init = test_instrument_init, .deinit = test_instrument_deinit,
     .activate = test_instrument_activate, .deactivate = test_instrument_deactivate,

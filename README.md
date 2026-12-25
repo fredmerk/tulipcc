@@ -71,7 +71,8 @@ apply.
 [Credits](CREDITS.md) · [Original license](LICENSE) · [Component licenses](LICENSES/README.md) ·
 [Third-party notices](THIRD_PARTY_NOTICES.md) · [License inventory](docs/audit/LICENSE_AUDIT.md)
 
-Modula develops its own instrument identity and sounds on the Tulip and AMY
+NOJU is the provisional name of Modula's first native instrument. Modula
+develops its own instrument identity and sounds on the Tulip and AMY
 foundation. Its releases are intended to carry original or expressly licensed
 assets with their attribution. The native builds stage an original
 initialization sound and exclude the inherited Juno factory bank. Verification

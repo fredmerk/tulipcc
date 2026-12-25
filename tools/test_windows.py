@@ -99,7 +99,7 @@ class NativeLvglSmoke(unittest.TestCase):
         self.assertIn(b"Invalid audio device", result.stderr)
         self.assertIn(b"Unable to start native audio", result.stderr)
         self.assertIn(b"Native LVGL stopped", result.stdout)
-        self.assertNotIn(b"Native instrument juno active", result.stdout)
+        self.assertNotIn(b"Native instrument noju active", result.stdout)
         self.assertNotIn(b"Native MIDI ready", result.stdout)
 
     @unittest.skipIf(AUDIO_SKIP, AUDIO_SKIP)
@@ -109,7 +109,7 @@ class NativeLvglSmoke(unittest.TestCase):
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(b"Native MIDI ready", result.stdout)
-        markers = (b"Native instrument juno active (channel 1, initialization patch, voices 6)",
+        markers = (b"Native instrument noju active (channel 1, initialization patch, voices 6)",
                    b"Native MIDI Note On", b"Native MIDI Note Off", b"Native MIDI release recovery",
                    b"Native instrument unloaded (channel 1 voices 0)", b"Native LVGL stopped")
         offset = 0

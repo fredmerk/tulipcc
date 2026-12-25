@@ -73,7 +73,7 @@ def run():
         if error:
             assert error in output, output
         if not ready:
-            assert b"Native instrument juno active" not in output and b"Native MIDI Note On" not in output, output
+            assert b"Native instrument noju active" not in output and b"Native MIDI Note On" not in output, output
 
         markers = []
         if name == "delayed-readiness":

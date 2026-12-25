@@ -142,7 +142,7 @@ missing guarantees.
   confirmation.
 - The shared [`module_registry.c`](../tulip/shared/modula/module_registry.c)
   registers only `modula_juno_module`. Its
-  [`juno_module.c`](../tulip/shared/modula/juno_module.c) uses channel 1,
+  [`juno_module.c`](https://github.com/fredmerk/tulipcc/blob/6230a559e4a98c4da37f80401083637bb35053c8/tulip/shared/modula/juno_module.c) uses channel 1,
   preset 0 and six requested voices through `tulip_start_juno`. Under the
   existing render lock it checks that the channel is unoccupied, verifies
   six voice IDs and a mapped oscillator for every voice, and releases the

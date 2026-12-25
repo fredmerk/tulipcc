@@ -199,13 +199,14 @@ static void assert_midi_loss_release(void) {
     instrument_set_flags(1, flags);
 }
 
-static void test_juno(bool partial) {
+static void test_noju_module(bool partial) {
     amy_config_t config = offline_config();
     if (partial) config.max_oscs = 30;
     begin(0, 0);
     assert(amy_core_init(config) == AMY_OK);
     assert(modula_module_count() == 1);
-    assert(!strcmp(modula_module_at(0)->identifier, "juno"));
+    assert(!strcmp(modula_module_at(0)->identifier, "noju"));
+    assert(!strcmp(modula_module_at(0)->name, "NOJU"));
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     modula_module_result activated = modula_module_activate();
     if (partial) {
@@ -225,7 +226,7 @@ static void test_juno(bool partial) {
             total += mapped;
         }
         assert(total == 36);
-        printf("Six Juno voices, %u oscillator assignments\n", total);
+        printf("Six NOJU voices, %u oscillator assignments\n", total);
 
         assert(amy_simple_fill_buffer() != NULL);
         for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
@@ -293,7 +294,7 @@ static void test_juno(bool partial) {
     assert(modula_module_unload() == MODULA_MODULE_OK);
     assert(amy_core_deinit() == AMY_OK);
     assert_released();
-    printf("Juno offline %s: all instrument and oscillator assignments released\n",
+    printf("NOJU offline %s: all instrument and oscillator assignments released\n",
            partial ? "30-oscillator rollback" : "six-voice activation");
 }
 
@@ -501,7 +502,7 @@ static void assert_bounded_wait(ULONGLONG started) {
     assert(elapsed >= 85 && elapsed < 1000);
 }
 
-static void test_juno_lock_contention(void) {
+static void test_noju_lock_contention(void) {
     lock_held = CreateEvent(NULL, TRUE, FALSE, NULL);
     lock_release = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(lock_held && lock_release);
@@ -542,7 +543,7 @@ static void test_juno_lock_contention(void) {
     assert_released();
     CloseHandle(lock_held);
     CloseHandle(lock_release);
-    puts("Juno render-lock contention: bounded activation/deactivation failure and retry passed");
+    puts("NOJU render-lock contention: bounded activation/deactivation failure and retry passed");
 }
 
 static void assert_parameter_target(noju_parameter_id id, unsigned expected) {
@@ -1128,10 +1129,10 @@ int main(void) {
     config.max_buses = 2;
     config.platform.multicore = 1;
     test_failures(config);
-    test_juno(false);
-    test_juno(true);
+    test_noju_module(false);
+    test_noju_module(true);
     test_noju_presets();
-    test_juno_lock_contention();
+    test_noju_lock_contention();
     test_noju_pan();
     test_noju_live_tone_controls();
     test_noju_oscillators_and_envelopes();

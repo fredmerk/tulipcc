@@ -25,7 +25,7 @@ static bool commands_ready, drain_before_recovery;
 static uint32_t full_redraw, writeback_fault, delete_fault, short_write, render_stall;
 static TaskHandle_t scratch_owner;
 static qualification_timing scratch_read, scratch_write, scratch_erase;
-static qualification_timing juno_lock_acquired, juno_lock_timeout;
+static qualification_timing noju_lock_acquired, noju_lock_timeout;
 static unsigned audio_stack_min[2] = {UINT_MAX, UINT_MAX};
 static unsigned audio_stack_sample[2];
 static unsigned flush_peak_us, flush_peak_size, flush_peak_start_us, flush_peak_sequence;
@@ -34,7 +34,7 @@ bool __real_amy_try_grab_render_lock(uint32_t timeout_ms);
 bool __wrap_amy_try_grab_render_lock(uint32_t timeout_ms) {
     unsigned start = (unsigned)esp_timer_get_time();
     bool acquired = __real_amy_try_grab_render_lock(timeout_ms);
-    qualification_record(acquired ? &juno_lock_acquired : &juno_lock_timeout,
+    qualification_record(acquired ? &noju_lock_acquired : &noju_lock_timeout,
                          (unsigned)esp_timer_get_time() - start);
     return acquired;
 }
@@ -249,8 +249,8 @@ void native_qualification_report(void) {
            (unsigned)uxTaskGetStackHighWaterMark(NULL),
            __atomic_load_n(&audio_stack_min[0], __ATOMIC_RELAXED),
            __atomic_load_n(&audio_stack_min[1], __ATOMIC_RELAXED));
-    printf("B3C qualification juno_lock count/peak_us acquired=%u/%u timeout=%u/%u\n",
-           juno_lock_acquired.count, juno_lock_acquired.peak, juno_lock_timeout.count, juno_lock_timeout.peak);
+    printf("B3C qualification noju_lock count/peak_us acquired=%u/%u timeout=%u/%u\n",
+           noju_lock_acquired.count, noju_lock_acquired.peak, noju_lock_timeout.count, noju_lock_timeout.peak);
     unsigned sequence = __atomic_load_n(&flush_peak_sequence, __ATOMIC_ACQUIRE);
     unsigned duration = __atomic_load_n(&flush_peak_us, __ATOMIC_RELAXED);
     unsigned size = __atomic_load_n(&flush_peak_size, __ATOMIC_RELAXED);

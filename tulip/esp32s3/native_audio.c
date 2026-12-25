@@ -48,7 +48,7 @@ static amy_config_t native_config(void) {
 static bool find_instrument(size_t *index) {
     for (size_t i = 0; i < modula_module_count(); ++i) {
         const modula_module_descriptor *module = modula_module_at(i);
-        if (module && !strcmp(module->identifier, "juno")) {
+        if (module && !strcmp(module->identifier, "noju")) {
             *index = i;
             return true;
         }

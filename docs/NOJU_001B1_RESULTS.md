@@ -14,7 +14,7 @@ name. The internal module identifier remains juno.
   uses no samples, factory data or factory name. This patch data and its
   source are licensed by the Modula contributors under
   [MIT](https://spdx.org/licenses/MIT.html).
-  [Patch source](../tulip/shared/modula/juno_module.c)
+  [Patch source](https://github.com/fredmerk/tulipcc/blob/ff35651e97d793687ec4d2196a17ed1384ac4ad9/tulip/shared/modula/juno_module.c)
 - **Inherited factory data.** The pinned AMY converter identifies the
   bank as Juno-106 tone data and refers to an upstream serialized file.
   AMY's preset guide describes it as Juno-60. Redistribution permission
