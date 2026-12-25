@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,41 @@ def git(*args):
 
 def blob_id(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def exclude_juno_factory_bank(stage):
+    """Empty the inherited slots in the verified copy, keeping all later IDs."""
+    count = 128
+    header = stage / "patches.h"
+    source = header.read_bytes().decode("ascii")
+    commands, separator, oscillator_table = source.partition(
+        "const uint16_t patch_oscs[391] PROGMEM = {\n"
+    )
+    entries = list(re.finditer(r'^\t/\* (\d+): Juno [^\n]* \*/ "[^\n]*",\n',
+                               commands, re.MULTILINE))
+    if not separator or [int(entry[1]) for entry in entries] != list(range(count)):
+        raise RuntimeError("Unexpected pinned AMY factory patch table")
+    if any(left.end() != right.start() for left, right in zip(entries, entries[1:])):
+        raise RuntimeError("Pinned AMY factory patch entries are not contiguous")
+    if not oscillator_table.startswith("6," * count):
+        raise RuntimeError("Unexpected pinned AMY factory oscillator counts")
+    commands = (commands[:entries[0].start()] + "\tNULL,\n" * count
+                + commands[entries[-1].end():])
+    oscillator_table = "0," * count + oscillator_table[2 * count:]
+    header.write_bytes((commands + separator + oscillator_table).encode("ascii"))
+
+    # The pinned loader normally checks the table after touching live voices.
+    # Reject the deliberately excluded slots before any voice mutation.
+    loader = stage / "patches.c"
+    code = loader.read_bytes().replace(b"\r\n", b"\n")
+    anchor = b'    peek_stack("load_patch");\n'
+    if code.count(anchor) != 1:
+        raise RuntimeError("Unexpected pinned AMY patch loader")
+    guard = (f"    if (e->patch_number < {count} && patch_commands[e->patch_number] == NULL) {{\n"
+             '        fprintf(stderr, "Excluded native factory patch %u\\n", (unsigned)e->patch_number);\n'
+             "        return;\n"
+             "    }\n").encode("ascii")
+    loader.write_bytes(code.replace(anchor, anchor + guard, 1))
 
 
 def prepare(output):
@@ -55,6 +91,7 @@ def prepare(output):
                     ["git", "apply", *options, "-"],
                     input=patch_data, cwd=stage, env=env, check=True,
                 )
+        exclude_juno_factory_bank(stage)
         for source in stage.iterdir():
             target = output / source.name
             data = source.read_bytes()

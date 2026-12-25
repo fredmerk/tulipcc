@@ -160,9 +160,9 @@ static unsigned __stdcall run_native_audio(void *unused) {
     if (InterlockedCompareExchange(&audio_status, AUDIO_READY, AUDIO_STARTING) != AUDIO_STARTING)
         goto stop_instrument;
     if (run_mode == RUN_NATIVE_TEST) {
-        printf("Native instrument %s active (channel 1, patch %d, voices %d)\n",
+        printf("Native instrument %s active (channel 1, initialization patch, voices %d)\n",
                modula_module_at(startup_instrument)->identifier,
-               instrument_get_patch_number(1), instrument_get_num_voices(1, NULL));
+               instrument_get_num_voices(1, NULL));
     }
     if (!SetEvent(audio_ready_event)) {
         fprintf(stderr, "Unable to signal native audio readiness (%lu)\n", (unsigned long)GetLastError());

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <windows.h>
 #include "amy.h"
+#include "amy_midi.h"
 #include "modula/module.h"
 #include "../tulip/windows/win_midi.h"
 
@@ -221,6 +222,54 @@ static void test_juno(bool partial) {
         }
         assert(total == 36);
         printf("Six Juno voices, %u oscillator assignments\n", total);
+
+        assert(amy_simple_fill_buffer() != NULL);
+        for (unsigned v = 0; v < 6; ++v) {
+            uint16_t base = voice_to_base_osc[voices[v]];
+            assert(synth[base] && synth[base]->wave == SINE);
+            assert(synth[base]->amp_coefs[COEF_CONST] > 0.29f);
+            assert(synth[base]->amp_coefs[COEF_CONST] < 0.31f);
+            assert(synth[base + 5] && synth[base + 5]->amp_coefs[COEF_CONST] == 0);
+        }
+        struct delta *queue = amy_global.delta_queue;
+        for (unsigned id = 0; id < 128; ++id) {
+            amy_event event = amy_default_event();
+            event.synth = 1;
+            event.num_voices = 6;
+            event.patch_number = id;
+            amy_add_event(&event);
+            assert(amy_global.delta_queue == queue);
+        }
+        uint16_t current[MAX_VOICES_PER_INSTRUMENT];
+        assert(instrument_get_num_voices(1, current) == 6);
+        assert(!memcmp(voices, current, 6 * sizeof(voices[0])));
+
+        midi_active_channel_set(1, true);
+        uint8_t msb[] = {0xb0, 0, 1}, lsb[] = {0xb0, 32, 1}, program[] = {0xc0, 0};
+        int bank = instrument_bank_number(1);
+        tulip_win_midi_route(msb, sizeof(msb));
+        tulip_win_midi_route(lsb, sizeof(lsb));
+        tulip_win_midi_route(program, sizeof(program));
+        assert(instrument_bank_number(1) == bank);
+        assert(amy_global.delta_queue == queue);
+        uint8_t note[] = {0x90, 69, 100};
+        tulip_win_midi_route(note, sizeof(note));
+        bool audible = false;
+        for (unsigned block = 0; block < 8; ++block) {
+            const int16_t *samples = amy_simple_fill_buffer();
+            assert(samples);
+            for (unsigned i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i) {
+                if (samples[i] != 0) audible = true;
+            }
+        }
+        assert(audible);
+        uint8_t pedal[] = {0xb0, 64, 127};
+        release_event_count = 0;
+        capture_release_events = true;
+        tulip_win_midi_route(pedal, sizeof(pedal));
+        capture_release_events = false;
+        assert(release_event_count == 1 && release_events[0].synth == 1);
+        assert(release_events[0].pedal == 127);
         assert_midi_loss_release();
         assert(modula_module_deactivate() == MODULA_MODULE_OK);
     }
@@ -328,6 +377,7 @@ int main(void) {
     test_failures(config);
     test_juno(false);
     test_juno(true);
+    test_juno(false);
     test_juno_lock_contention();
     return 0;
 }

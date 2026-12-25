@@ -31,8 +31,9 @@ without learning to program.
 ## Technical direction
 
 Modula uses native C with statically linked instrument modules.
-The native builds share the AMY synthesis engine, LVGL for graphics and a
-Juno-6 instrument module. Windows runs as a standalone application with SDL2.
+Both native builds use AMY for synthesis and LVGL for graphics.
+The first instrument is provisionally named NOJU. Windows runs as a
+standalone application with SDL2.
 The ESP32-S3 firmware uses ESP-IDF and LittleFS. Clean builds and runtime
 dependency checks confirmed that native Windows x86-64 and ESP32-S3
 TULIP4_R11 are independent of MicroPython and TinyCC. AMY is the sole project
@@ -69,6 +70,14 @@ work. Existing copyright, attribution, license and distribution obligations
 apply.
 [Credits](CREDITS.md) · [Original license](LICENSE) · [Component licenses](LICENSES/README.md) ·
 [Third-party notices](THIRD_PARTY_NOTICES.md) · [License inventory](docs/audit/LICENSE_AUDIT.md)
+
+Modula develops its own instrument identity and sounds on the Tulip and AMY
+foundation. Its releases are intended to carry original or expressly licensed
+assets with their attribution. The native builds stage an original
+initialization sound and exclude the inherited Juno factory bank. Verification
+of the final source and binary packages remains a release prerequisite.
+[Preset contribution policy](CONTRIBUTING.md) ·
+[Preset provenance and validation](docs/NOJU_001B1_RESULTS.md)
 
 ## Installation and risks
 

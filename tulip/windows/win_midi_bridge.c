@@ -22,6 +22,11 @@ void tulip_win_midi_output(uint8_t *bytes, uint16_t length) {
 
 void tulip_win_midi_route(uint8_t *bytes, uint8_t length) {
     enum { MIDI_CLOCK = 0xf8 };
+    if (length == 0) return;
+    // Native preset selection is deferred. Pass all other CCs and notes through.
+    uint8_t status = bytes[0] & 0xf0;
+    if (status == 0xc0 ||
+        (status == 0xb0 && length >= 2 && (bytes[1] == 0 || bytes[1] == 32))) return;
     tulip_win_amy_control_lock();
     if (bytes[0] == MIDI_CLOCK) midi_clock_received();
     amy_event_midi_message_received(bytes, length, 0);
