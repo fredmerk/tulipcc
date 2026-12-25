@@ -1,0 +1,70 @@
+# NOJU graphic identity
+
+NOJU is the provisional public name of Modula's first native instrument.
+This design reference covers native Windows and the ESP32-S3 TULIP4_R11
+at its 1024 × 600 viewport.
+
+## Visual principles
+
+- Develop an original retro-computing identity. Take cues from the economy
+  of Atari interfaces, Game Boy homebrew, Nintendo DS and 1980s
+  instruments. Use Modula's own layout, artwork and markings.
+- Use charcoal for the working surface, warm cream for labels and values,
+  and amber for emphasis and active controls. Review the palette after
+  RGB332 quantization. Keep text, focus, selection and control boundaries
+  readable at low brightness. Give important states a visible cue in
+  addition to color.
+- Use fine slider tracks, slightly rounded controls and a compact layout.
+  Give thin controls comfortable touch hit areas and enough spacing to
+  avoid accidental adjustments to adjacent parameters. Group related
+  controls by function and keep decoration to a minimum.
+- Keep the current MIDI port and channel visible and configurable on
+  supported routes. Show availability in the interface. R11 MIDI and USB
+  activation remain subject to the existing qualification gates.
+
+## Rendering and interaction
+
+- Use native LVGL widgets, styles and drawing primitives. Preserve the
+  existing display architecture, RGB332 rendering and partial screen updates.
+- Use simple fills, borders and geometry. Avoid full-screen bitmap
+  backgrounds, sprite composition, gradients, complex shadows and
+  unnecessary animations. Let parameter changes invalidate the affected
+  widgets. Keep routine interaction responsive without adding work to the
+  audio render path or consuming memory needed by audio.
+- Review touch comfort and legibility at the native R11 viewport and check
+  the same hierarchy with mouse input on Windows. Prioritize audio
+  performance, memory and response time when assessing future changes.
+
+## Typography
+
+Prefer one freely licensed font family and use a consistent hierarchy for
+group labels, control labels and values. Evaluate IBM Plex Mono alongside
+the approved LVGL fonts already available to the project. Compare legibility,
+digit alignment and the compiled size of the required glyphs. Use only the
+glyphs and sizes the interface needs. Any later font adoption requires
+verification of the exact revision and license, with applicable notices and
+attribution preserved.
+
+## Architecture and reference asset
+
+Instrument parameters must remain independent of graphical interfaces and
+physical MIDI controllers. Controller profiles belong to the controller,
+not the instrument. Configurable mappings between controllers and instrument
+parameters belong to the control layer. Presets describe sound, not
+hardware assignments.
+
+LVGL renders the current state and uses the existing control path for changes. Reuse the
+palette, typography and control treatment across future instruments through
+ordinary LVGL styles as needs become clear. Preserve the existing display
+and audio ownership model.
+
+The [NOJU v2 PNG](noju-ui-v2.png) is a documentation reference for layout
+and visual treatment. Its 1637 × 960 canvas is separate from the R11
+viewport. Keep the PNG out of runtime assets and firmware build inputs.
+The verified image bytes match both the original design commit
+`17be3d93a4f6863731aea14ba89a7eea52d046a3` and preserved reference commit
+`8fdf9b82c20af2509edff26e879bd6d9feca8ac8`. SHA-256
+`491ddb4a0c0cf92418b38ebf4bb6e4349dd11f23a58c907234338765b46b2264`.
+
+NOJU-UI-001 records the graphic principles only. UI implementation,
+font imports and hardware activation remain outside this task.
