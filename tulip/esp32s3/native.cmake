@@ -33,6 +33,7 @@ idf_component_register(
         ${PORT_DIR}/native_storage.c
         ${PORT_DIR}/native_amy_storage.c
         ${PORT_DIR}/native_audio.c
+        ${PORT_DIR}/native_midi_ingress.c
         ${LITTLEFS_DIR}/lfs2.c
         ${LITTLEFS_DIR}/lfs2_util.c
         ${AMY_SOURCES}
