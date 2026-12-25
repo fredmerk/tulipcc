@@ -32,11 +32,10 @@ git submodule update --init --recursive -- amy
 git submodule status --recursive -- amy
 ```
 
-The build verifies AMY and its recursive pins. Native Windows and native
-TULIP4_R11 can both build with MicroPython uninitialized. Preserve local
-submodule changes. The wrapper does not fetch or change pins. CPython 3.11.9
-and NumPy 2.4.6 were validated from a fresh checkout. NumPy is needed when the
-generated AMY drum source is absent.
+The build verifies AMY and its recursive pins. AMY is the sole project
+submodule. Preserve local submodule changes. The wrapper does not fetch or
+change pins. CPython 3.11.9 and NumPy 2.4.6 were validated from a fresh
+checkout. NumPy is needed when the generated AMY drum source is absent.
 
 ## Build and run
 

@@ -30,12 +30,15 @@ without learning to program.
 
 ## Technical direction
 
-Modula is moving toward native C with statically linked instrument modules.
+Modula uses native C with statically linked instrument modules.
 The native builds share the AMY synthesis engine, LVGL for graphics and a
 Juno-6 instrument module. Windows runs as a standalone application with SDL2.
-The ESP32-S3 firmware uses ESP-IDF and LittleFS. Runtime C compilation has
-been removed. Both native targets build without embedded MicroPython.
+The ESP32-S3 firmware uses ESP-IDF and LittleFS. Clean builds and runtime
+dependency checks confirmed that native Windows x86-64 and ESP32-S3
+TULIP4_R11 are independent of MicroPython and TinyCC. AMY is the sole project
+submodule. Host CPython remains part of the build and test tooling.
 [Instrument module API](docs/MODULA_MODULES.md)
+[Retirement validation](docs/MICROPYTHON_RETIREMENT_E5_RESULTS.md)
 
 ## Development status and hardware
 
