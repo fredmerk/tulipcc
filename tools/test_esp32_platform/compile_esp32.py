@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Compile the inactive native platform service with the R11 ESP-IDF flags."""
+"""Check the native platform object using the native R11 ESP-IDF build."""
 
 import json
 import os
@@ -11,15 +11,23 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "tulip/esp32s3"
-BUILD = PORT / "build"
-OUTPUT = BUILD / "m1-011e/native"
+BUILD = PORT / "build/native"
+OUTPUT = BUILD / "platform-probe"
 
 
 def main():
+    build_hint = "Build native TULIP4_R11 with Build-Tulip.ps1 -Native first"
+    cache_path = BUILD / "CMakeCache.txt"
+    if not cache_path.is_file():
+        raise ValueError(build_hint)
+
+    cache = cache_path.read_text()
+    if ("MODULA_NATIVE:BOOL=ON" not in cache.splitlines()
+            or not re.search(r"^MICROPY_BOARD:[^=]+=TULIP4_R11$", cache, re.M)):
+        raise ValueError(build_hint)
     project = json.loads((BUILD / "project_description.json").read_text())
-    cache = (BUILD / "CMakeCache.txt").read_text()
-    if project["target"] != "esp32s3" or not re.search(r"^MICROPY_BOARD:[^=]+=TULIP4_R11$", cache, re.M):
-        raise ValueError("Build TULIP4_R11 with Build-Tulip.ps1 first")
+    if project["target"] != "esp32s3" or Path(project["build_dir"]).resolve() != BUILD:
+        raise ValueError(build_hint)
 
     sdk = Path(project["idf_path"]).resolve()
     compiler = Path(project["c_compiler"]).resolve()
