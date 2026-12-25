@@ -12,8 +12,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "tulip/esp32s3"
-BUILD = PORT / "build"
-LITTLEFS = ROOT / "micropython/lib/littlefs"
+BUILD = PORT / "build/native"
+LITTLEFS = PORT / "third_party/littlefs"
 AMY = ROOT / "amy/src"
 
 
@@ -25,13 +25,7 @@ def main():
     project = json.loads((BUILD / "project_description.json").read_text())
     cache = (BUILD / "CMakeCache.txt").read_text()
     if project["target"] != "esp32s3" or not re.search(r"^MICROPY_BOARD:[^=]+=TULIP4_R11$", cache, re.M):
-        raise ValueError("Build TULIP4_R11 with Build-Tulip.ps1 first")
-    # Use the recorded LittleFS sources, allowing unrelated local VM edits.
-    pin = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD:micropython"], text=True).strip()
-    actual = subprocess.check_output(["git", "-C", str(ROOT / "micropython"), "rev-parse", "HEAD"], text=True).strip()
-    if actual != pin:
-        raise ValueError("MicroPython/LittleFS checkout differs from its recorded pin")
-    subprocess.run(["git", "-C", str(ROOT / "micropython"), "diff", "--quiet", "HEAD", "--", "lib/littlefs"], check=True)
+        raise ValueError("Build native TULIP4_R11 with Build-Tulip.ps1 -Native first")
 
     sdk = Path(project["idf_path"]).resolve()
     compiler = Path(project["c_compiler"]).resolve()
@@ -62,10 +56,9 @@ def main():
         sources.append(adapter)
         allowed_files.update([adapter, PORT / "native_amy_storage.h"])
         allowed_roots.append(AMY)
-        # AMY's ESP headers need the driver include directories. Reuse just
-        # SDK include paths from its firmware command, without VM defines or
-        # any MicroPython include paths.
-        amy_entry = next(e for e in entries if Path(e["file"]).resolve() == AMY / "api.c")
+        # Firmware compiles AMY from build-local copies. Reuse only SDK
+        # include paths, while compiling this adapter against pinned headers.
+        amy_entry = next(e for e in entries if Path(e["file"]).resolve() == BUILD / "amy_core/api.c")
         adapter_flags = [arg for arg in shlex.split(amy_entry["command"], posix=False)
                          if arg.startswith("-I") and Path(arg[2:]).resolve().is_relative_to(sdk)
                          and arg not in flags]
@@ -101,7 +94,7 @@ def main():
     archive = output / "libmodula_storage.a"
     subprocess.run([str(ar), "rcs", str(archive), *objects], check=True)
     (output / "commands.json").write_text(json.dumps(commands, indent=2) + "\n")
-    print(f"Built {archive} from pinned LittleFS {pin}; no firmware linked")
+    print(f"Built {archive} from the vendored LittleFS sources. No firmware linked.")
 
 
 if __name__ == "__main__":

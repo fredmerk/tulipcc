@@ -1,0 +1,2 @@
+lfs2*.c text eol=lf
+lfs2*.h text eol=lf

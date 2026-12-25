@@ -4,7 +4,7 @@ set(PORT_DIR ${CMAKE_CURRENT_LIST_DIR})
 get_filename_component(ROOT_DIR ${PORT_DIR}/../.. ABSOLUTE)
 set(TULIP_SHARED_DIR ${ROOT_DIR}/tulip/shared)
 set(AMY_DIR ${ROOT_DIR}/amy)
-set(LITTLEFS_DIR ${ROOT_DIR}/micropython/lib/littlefs)
+set(LITTLEFS_DIR ${PORT_DIR}/third_party/littlefs)
 set(LV_BINDING_DIR ${ROOT_DIR}/lv_binding_micropython_tulip)
 set(LVGL_DIR ${LV_BINDING_DIR}/lvgl)
 

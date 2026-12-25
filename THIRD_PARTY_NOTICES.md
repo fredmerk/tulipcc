@@ -24,3 +24,9 @@ M1-003 removes the vendored ULab component. The original
 [per-file copyright inventory](docs/audit/archive/M1_003_ULAB_NOTICES.md)
 document its presence in the M1-002 baseline. The active Git dependency
 inventory lists pinned Git dependencies. ULab was vendored source.
+
+Native R11 uses [vendored LittleFS](tulip/esp32s3/third_party/littlefs/LICENSE)
+under BSD-3-Clause, copyright 2022 The littlefs authors and 2017 Arm Limited.
+The four files are exact copies of the LittleFS 2.8.1 import in MicroPython
+`82e69df33e379bf491bea647e217d6d56c5b8090`. See the
+[Stage B results](docs/MICROPYTHON_RETIREMENT_B_RESULTS.md) for source provenance.
