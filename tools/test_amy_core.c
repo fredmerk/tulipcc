@@ -9,6 +9,7 @@
 #include "amy.h"
 #include "amy_midi.h"
 #include "modula/module.h"
+#include "modula/noju_presets.h"
 #include "../tulip/windows/win_midi.h"
 
 enum { MAX_TRACKED = 4096 };
@@ -17,6 +18,7 @@ static size_t live_allocations, allocation_attempts, mutex_attempts, live_mutexe
 static size_t fail_allocation, fail_mutex;
 static bool tracking;
 static bool capture_amy_malloc_site;
+static unsigned fail_amy_malloc_countdown;
 static void *amy_malloc_site;
 static LPCRITICAL_SECTION mutexes[2];
 extern uint16_t *voice_to_base_osc;
@@ -46,6 +48,7 @@ void *__wrap_malloc(size_t size) {
     void *caller = __builtin_return_address(0);
     if (capture_amy_malloc_site) amy_malloc_site = caller;
     bool amy_allocation = tracking && caller == amy_malloc_site;
+    if (amy_allocation && fail_amy_malloc_countdown && --fail_amy_malloc_countdown == 0) return NULL;
     if (amy_allocation && ++allocation_attempts == fail_allocation) return NULL;
     void *ptr = __real_malloc(size);
     if (amy_allocation && ptr) {
@@ -229,7 +232,10 @@ static void test_juno(bool partial) {
             assert(synth[base] && synth[base]->wave == SINE);
             assert(synth[base]->amp_coefs[COEF_CONST] > 0.29f);
             assert(synth[base]->amp_coefs[COEF_CONST] < 0.31f);
-            assert(synth[base + 5] && synth[base + 5]->amp_coefs[COEF_CONST] == 0);
+            for (unsigned i = 1; i < 6; ++i) {
+                assert(synth[base + i] && synth[base + i]->amp_coefs[COEF_CONST] == 0);
+                assert(synth[base + i]->amp_coefs[COEF_VEL] == 0);
+            }
         }
         struct delta *queue = amy_global.delta_queue;
         for (unsigned id = 0; id < 128; ++id) {
@@ -292,6 +298,170 @@ static void test_juno(bool partial) {
 
 static HANDLE lock_held, lock_release;
 
+static noju_recall_result recall(noju_preset_id id) {
+    tulip_win_amy_control_lock();
+    noju_recall_result result = modula_noju_recall(id);
+    tulip_win_amy_control_unlock();
+    return result;
+}
+
+static void render_blocks(unsigned count) {
+    for (unsigned block = 0; block < count; ++block)
+        assert(amy_simple_fill_buffer() != NULL);
+}
+
+static void noju_note(bool on) {
+    uint8_t message[] = {on ? 0x90 : 0x80, 60, on ? 100 : 0};
+    tulip_win_midi_route(message, sizeof(message));
+}
+
+static void noju_pedal(bool down) {
+    uint8_t message[] = {0xb0, 64, down ? 127 : 0};
+    tulip_win_midi_route(message, sizeof(message));
+}
+
+static uint64_t noju_signature(void) {
+    uint64_t signature = UINT64_C(14695981039346656037);
+    bool audible = false;
+    noju_note(true);
+    for (unsigned block = 0; block < 96; ++block) {
+        const int16_t *samples = amy_simple_fill_buffer();
+        assert(samples);
+        for (unsigned i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i) {
+            audible |= samples[i] != 0;
+            signature = (signature ^ (uint16_t)samples[i]) * UINT64_C(1099511628211);
+        }
+    }
+    assert(audible);
+    noju_note(false);
+    render_blocks(420);
+    return signature;
+}
+
+static void test_noju_presets(void) {
+    amy_config_t config = offline_config();
+    config.max_memory_patches = 1;
+    begin(0, 0);
+    assert(amy_core_init(config) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_INACTIVE);
+
+    /* Fail registration, then the first oscillator allocation after the
+     * instrument and its two voice FIFOs were successfully allocated. */
+    const unsigned allocation_failures[] = {1, 4};
+    for (unsigned trial = 0; trial < 2; ++trial) {
+        fail_amy_malloc_countdown = allocation_failures[trial];
+        assert(modula_module_activate() == MODULA_MODULE_ACTIVATE_FAILED);
+        assert(!fail_amy_malloc_countdown && !instrument_number_exists(1, NULL));
+        for (unsigned i = 0; i < AMY_OSCS; ++i) assert(!AMY_IS_SET(osc_to_voice[i]) && !synth[i]);
+        assert(modula_noju_current_preset() == NOJU_PRESET_NONE);
+    }
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(modula_noju_current_preset() == NOJU_PRESET_INIT);
+
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+    assert(instrument_get_num_voices(1, voices) == 6);
+    uint16_t bases[6];
+    for (unsigned i = 0; i < 6; ++i) bases[i] = voice_to_base_osc[voices[i]];
+    uint64_t signatures[4] = {noju_signature()};
+    const char *names[] = {"Init", "Bass", "Pluck", "Pad"};
+    for (int id = NOJU_PRESET_INIT; id <= NOJU_PRESET_PAD; ++id) {
+        assert(!strcmp(modula_noju_preset_name(id), names[id - 1]));
+        assert(recall(id) == NOJU_RECALL_OK);
+        assert(modula_noju_current_preset() == id);
+        for (unsigned i = 1; i <= 4; ++i) {
+            assert(synth[bases[0] + i]->amp_coefs[COEF_CONST] == 0);
+            assert(synth[bases[0] + i]->amp_coefs[COEF_VEL] == 0);
+        }
+        uint64_t signature = noju_signature();
+        for (int prior = NOJU_PRESET_INIT; prior < id; ++prior)
+            assert(signature != signatures[prior - 1]);
+        signatures[id - 1] = signature;
+        for (unsigned i = 0; i < 6; ++i) assert(voice_to_base_osc[voices[i]] == bases[i]);
+    }
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+    assert(noju_signature() == signatures[0]);
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+    assert(noju_signature() == signatures[0]);
+    assert(recall((noju_preset_id)-1) == NOJU_RECALL_INVALID);
+    assert(recall((noju_preset_id)128) == NOJU_RECALL_INVALID);
+    assert(modula_noju_preset_name(NOJU_PRESET_NONE) == NULL);
+    assert(modula_noju_current_preset() == NOJU_PRESET_INIT);
+
+    assert(recall(NOJU_PRESET_PLUCK) == NOJU_RECALL_OK);
+    noju_note(true);
+    render_blocks(160);
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_BUSY);
+    noju_note(false);
+    render_blocks(120);
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+
+    noju_note(true);
+    render_blocks(12);
+    assert(recall(NOJU_PRESET_BASS) == NOJU_RECALL_BUSY);
+    noju_pedal(true);
+    noju_note(false);
+    render_blocks(100);
+    assert(recall(NOJU_PRESET_BASS) == NOJU_RECALL_BUSY);
+    noju_pedal(false);
+    render_blocks(2);
+    assert(recall(NOJU_PRESET_BASS) == NOJU_RECALL_BUSY);
+    render_blocks(120);
+    noju_pedal(true);
+    assert(recall(NOJU_PRESET_BASS) == NOJU_RECALL_BUSY);
+    noju_pedal(false);
+    render_blocks(2);
+    assert(modula_noju_current_preset() == NOJU_PRESET_INIT);
+
+    amy_event pending = amy_default_event();
+    pending.time = amy_sysclock() + 100;
+    pending.osc = bases[0];
+    pending.midi_note = 60;
+    amy_event_to_deltas_queue(&pending, 0, 0, &amy_global.delta_queue);
+    struct delta *queued = amy_global.delta_queue;
+    assert(queued && recall(NOJU_PRESET_BASS) == NOJU_RECALL_BUSY);
+    assert(amy_global.delta_queue == queued);
+    render_blocks(80);
+    assert(amy_global.delta_queue == NULL);
+
+    amy_event reserved = amy_default_event();
+    char scratch[] = "v0w0Z";
+    patches_store_patch(&reserved, scratch);
+    assert(AMY_IS_SET(reserved.patch_number));
+    assert(recall(NOJU_PRESET_BASS) == NOJU_RECALL_FAILED);
+    assert(modula_noju_current_preset() == NOJU_PRESET_INIT);
+    patches_reset_patch(reserved.patch_number);
+    assert(noju_signature() == signatures[0]);
+
+    LARGE_INTEGER frequency, start, stop;
+    assert(QueryPerformanceFrequency(&frequency));
+    size_t heap_attempts = allocation_attempts;
+    double max_us = 0, total_us = 0;
+    for (int i = 0; i < 100; ++i) {
+        QueryPerformanceCounter(&start);
+        assert(recall((noju_preset_id)(1 + i % 4)) == NOJU_RECALL_OK);
+        QueryPerformanceCounter(&stop);
+        double us = (stop.QuadPart - start.QuadPart) * 1000000.0 / frequency.QuadPart;
+        if (us > max_us) max_us = us;
+        total_us += us;
+    }
+    assert(allocation_attempts == heap_attempts);
+    printf("NOJU: four distinct renders, reproducible Init, idle guards, allocation failure and retry; "
+           "100 recalls mean %.1f us, max %.1f us\n", total_us / 100, max_us);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(modula_noju_current_preset() == NOJU_PRESET_NONE);
+    render_blocks(1);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(modula_noju_current_preset() == NOJU_PRESET_INIT);
+    assert(noju_signature() == signatures[0]);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    render_blocks(1);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+}
+
 static DWORD WINAPI hold_render_lock(LPVOID arg) {
     (void)arg;
     amy_grab_render_lock();
@@ -344,6 +514,10 @@ static void test_juno_lock_contention(void) {
 
     holder = start_lock_holder();
     started = GetTickCount64();
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_BUSY);
+    assert_bounded_wait(started);
+    assert(modula_noju_current_preset() == NOJU_PRESET_INIT);
+    started = GetTickCount64();
     assert(modula_module_deactivate() == MODULA_MODULE_DEACTIVATE_FAILED);
     assert_bounded_wait(started);
     // Still active and retryable; nothing was released under contention.
@@ -377,7 +551,7 @@ int main(void) {
     test_failures(config);
     test_juno(false);
     test_juno(true);
-    test_juno(false);
+    test_noju_presets();
     test_juno_lock_contention();
     return 0;
 }

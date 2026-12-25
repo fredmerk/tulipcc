@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef MODULA_NOJU_PRESETS_H
+#define MODULA_NOJU_PRESETS_H
+
+/* Public catalog IDs are independent of AMY's temporary patch slots. */
+typedef enum {
+    NOJU_PRESET_NONE = 0,
+    NOJU_PRESET_INIT = 1,
+    NOJU_PRESET_BASS = 2,
+    NOJU_PRESET_PLUCK = 3,
+    NOJU_PRESET_PAD = 4,
+} noju_preset_id;
+
+typedef enum {
+    NOJU_RECALL_OK,
+    NOJU_RECALL_INVALID,
+    NOJU_RECALL_INACTIVE,
+    NOJU_RECALL_BUSY,
+    NOJU_RECALL_FAILED,
+} noju_recall_result;
+
+const char *modula_noju_preset_name(noju_preset_id id);
+
+/* Call from the serialized instrument control owner. On Windows hold its
+ * AMY control lock, just as when routing MIDI. Never call from render or UI. */
+noju_preset_id modula_noju_current_preset(void);
+noju_recall_result modula_noju_recall(noju_preset_id id);
+
+#endif

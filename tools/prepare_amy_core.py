@@ -61,6 +61,42 @@ def exclude_juno_factory_bank(stage):
     loader.write_bytes(code.replace(anchor, anchor + guard, 1))
 
 
+def support_noju_recall(stage):
+    instrument = stage / "instrument.c"
+    code = instrument.read_bytes().replace(b"\r\n", b"\n")
+    anchor = b"int instrument_get_bus(int instrument_number) {\n"
+    idle_query = b"""/* Also require render silence and an empty event queue at the call site. */
+bool modula_amy_instrument_idle(int instrument_number) {
+    if (!instrument_number_exists(instrument_number, NULL)) return false;
+    const struct instrument_info *instrument = instruments[instrument_number];
+    if (instrument->in_sustain || !voice_fifo_empty(instrument->active_voices)) return false;
+    for (uint8_t voice = 0; voice < instrument->num_voices; ++voice) {
+        if (instrument->note_per_voice[voice] != _INSTRUMENT_NO_NOTE ||
+            instrument->pending_release[voice]) return false;
+    }
+    return true;
+}
+
+"""
+    if code.count(anchor) != 1:
+        raise RuntimeError("Unexpected pinned AMY instrument implementation")
+    instrument.write_bytes(code.replace(anchor, idle_query + anchor, 1))
+
+    # Registration can fail after assigning voices. Return the orphaned
+    # assignments while the loader still has their IDs.
+    loader = stage / "patches.c"
+    code = loader.read_bytes()
+    anchor = b"        instrument_add_new(e->synth, num_voices, voices, stored_patch_number, oscs_per_voice, bus, flags);\n"
+    if code.count(anchor) != 1:
+        raise RuntimeError("Unexpected pinned AMY instrument registration")
+    loader.write_bytes(code.replace(anchor, anchor + b"""        if (!instrument_number_exists(e->synth, NULL)) {
+            for (uint8_t v = 0; v < num_voices; ++v) release_voice_oscs(voices[v], e->time);
+            instrument_release(e->synth);
+            goto done;
+        }
+""", 1))
+
+
 def prepare(output):
     if git("rev-parse", "HEAD").decode().strip() != PIN:
         raise RuntimeError(f"Checked AMY core requires {PIN}")
@@ -92,6 +128,7 @@ def prepare(output):
                     input=patch_data, cwd=stage, env=env, check=True,
                 )
         exclude_juno_factory_bank(stage)
+        support_noju_recall(stage)
         for source in stage.iterdir():
             target = output / source.name
             data = source.read_bytes()
