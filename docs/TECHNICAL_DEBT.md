@@ -60,6 +60,48 @@ in **6.841 seconds** total with zero skips. The helper retirement received
 human acceptance. The driver stall and internal join requirements above
 remain open for release qualification.
 
+## Windows WinMM lifecycle
+
+The SDL main thread starts the selected WinMM ports before it starts the audio
+owner. It waits up to five seconds for MIDI readiness while pumping window
+messages and gives quit priority over readiness. During shutdown it closes
+MIDI traffic, joins the audio owner, then requests WinMM port shutdown and
+observes a separate five-second acknowledgment deadline. These budgets bound
+failure reporting and follow the existing M2-001E policy. Synchronous driver
+calls can outlast either deadline.
+
+The WinMM worker retains port ownership throughout. A late driver return can
+complete cleanup, and main releases the session handles only after confirmed
+port release and worker exit. A failed port close keeps the worker and its input
+notification target alive with traffic closed and restart disabled. While
+release remains unconfirmed, main continues to pump window messages without
+running LVGL. A failed message wait uses the existing 100 ms sleep fallback.
+The process may remain resident indefinitely. An ordinary quit
+with confirmed cleanup can return zero. A timeout or a lifecycle error produces
+a nonzero result if cleanup eventually completes.
+
+The WinMM harness closes admission and quiesces audio routing before injecting
+an input close failure, then posts `MM_MIM_DATA` to the retained callback thread. It
+checks that the worker removes the message without publishing RX or calling
+the audio routing hook, that session handles remain valid, and that restart is
+rejected. The SDL fault harness injects a session handle close failure followed
+by three failed message waits. It checks that each failure requests the sleep
+fallback before another wait. Both terminal cases run in bounded test processes.
+The focused WinMM suite, both standalone retained-session cases, and all 15
+SDL lifecycle cases passed. Native Windows Debug and Release built successfully.
+The operator confirmed that both remaining Windows Release playback tests,
+`test_midi_with_native_lvgl` and `test_mouse_controls_and_close_during_note`,
+passed. The WinMM software lifecycle correction received human acceptance.
+
+Modula 1.0.0 release qualification still requires supported WinMM devices in
+input-only, output-only, and duplex operation. Verify physical note and sustain
+input, outbound bytes at a receiver or loopback, close during live traffic,
+and immediate reopen after confirmed release. Exercise unavailable ports and
+device disconnect with traffic active. Record the device and driver versions.
+The two playback smoke tests require a working audio endpoint and exercise
+scripted notes. Synchronous WinMM calls and the separate Miniaudio driver-stall
+limits remain open.
+
 ## R11 hardware qualification and activation
 
 The tested Direct PSRAM R11 configuration has conditional development

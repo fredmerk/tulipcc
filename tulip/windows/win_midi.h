@@ -28,18 +28,23 @@ enum { WIN_MIDI_DEVICE_NAME_BYTES = 128 };
 unsigned win_midi_device_count(bool input);
 bool win_midi_device_name(bool input, unsigned index, char name[WIN_MIDI_DEVICE_NAME_BYTES]);
 
-/* One session. Start and stop are serialized control-thread operations and
- * can wait for the driver. -1 disables a direction. Quiesce application
- * producers before switching devices if their traffic belongs to the old port.
- * Receive from one consumer. Send copies a complete short message and may
+/* Main owns lifecycle calls for one session. -1 disables a direction.
+ * Begin returns borrowed readiness and worker handles, both NULL with no
+ * ports. Check readiness after its event fires. Quiesce closes traffic before
+ * audio teardown. Request stop after the RX consumer exits. Finish releases
+ * handles only after the worker confirms port release and exits. Call finish
+ * even if begin failed, to release handles allocated before the failure.
+ * Send copies a complete short message and may
  * be called by multiple producers. A full queue drops the new message.
  * Send uses try-lock acquisition, drops on contention and signals pending TX
  * work on an empty transition. Success means queued. The worker may wait
- * for the short TX queue lock. Join the control consumer before stop, which
- * joins the worker, closes the ports and work events, and discards pending
- * messages. */
+ * for the short TX queue lock. Finish discards pending messages. */
 void win_midi_list(void);
-bool win_midi_start(int input, int output);
+bool win_midi_begin(int input, int output, HANDLE *readiness, HANDLE *owner);
+bool win_midi_is_ready(void);
+void win_midi_quiesce(void);
+void win_midi_request_stop(void);
+bool win_midi_finish_stop(void);
 bool win_midi_send(const uint8_t *bytes, size_t length);
 /* Single audio-control consumer only. May wait for the short RX queue lock.
  * Loss discards the backlog under the lock. The consumer must release held
@@ -48,7 +53,6 @@ win_midi_input win_midi_receive(win_midi_message *message);
 /* One control consumer, after start and before stop. Shutdown has priority.
  * WAIT_OBJECT_0 + 1 means RX work, WAIT_TIMEOUT is a failure-check wake. */
 DWORD win_midi_wait_rx(HANDLE shutdown, volatile LONG *shutdown_requested);
-void win_midi_stop(void);
 win_midi_stats win_midi_get_stats(void);
 
 /* Called by the native audio control thread, never the WASAPI render callback. */

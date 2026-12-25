@@ -44,6 +44,7 @@ static enum run_mode run_mode = RUN_NATIVE_MIDI;
 bool native_lvgl_init(bool report_volume);
 enum { AUDIO_STARTING, AUDIO_READY, AUDIO_START_FAILED, AUDIO_CANCELLED };
 enum { AUDIO_STARTUP_MS = 5000, AUDIO_SHUTDOWN_MS = 5000, STOP_CHECK_MS = 100 };
+enum { MIDI_STARTUP_MS = 5000, MIDI_SHUTDOWN_MS = 5000 };
 static volatile LONG audio_status = AUDIO_STARTING;
 static volatile LONG audio_failed;
 static HANDLE audio_stop_event;
@@ -213,13 +214,14 @@ stop_instrument:
     return 0;
 }
 
-static bool wait_for_audio_ready(HANDLE thread) {
-    const HANDLE events[] = { audio_ready_event, thread };
+enum startup_wait { STARTUP_READY_EVENT, STARTUP_CANCELLED, STARTUP_OWNER_EXIT, STARTUP_WAIT_FAILED };
+
+static enum startup_wait wait_for_ready_event(HANDLE ready, HANDLE thread, DWORD budget, const char *name) {
+    const HANDLE events[] = { ready, thread };
     const ULONGLONG started = GetTickCount64();
     bool signaled = false;
     for (;;) {
-        // Pump Win32 window messages on the SDL owner. Leave other events
-        // queued until the audio owner is ready to accept UI input.
+        // Leave other SDL events queued until the audio owner can accept UI input.
         SDL_PumpEvents();
         SDL_Event quit;
         int pending_quit = SDL_PeepEvents(&quit, 1, SDL_GETEVENT, SDL_QUIT, SDL_QUIT);
@@ -227,34 +229,40 @@ static bool wait_for_audio_ready(HANDLE thread) {
             fprintf(stderr, "Unable to check native startup events: %s\n", SDL_GetError());
             break;
         }
-        if (pending_quit || tulip_win_shutdown_requested()) return false;
+        if (pending_quit || tulip_win_shutdown_requested()) return STARTUP_CANCELLED;
         ULONGLONG elapsed = GetTickCount64() - started;
-        if (elapsed >= AUDIO_STARTUP_MS) {
-            fprintf(stderr, "Native audio startup timed out (%u ms)\n", AUDIO_STARTUP_MS);
+        if (elapsed >= budget) {
+            fprintf(stderr, "%s startup timed out (%lu ms)\n", name, (unsigned long)budget);
             fflush(stderr);
             break;
         }
-        if (signaled) return audio_status_get() == AUDIO_READY && !audio_has_failed();
-        DWORD remaining = AUDIO_STARTUP_MS - (DWORD)elapsed;
+        if (signaled) return STARTUP_READY_EVENT;
+        DWORD remaining = budget - (DWORD)elapsed;
         // The short fallback observes console cancellation, which need not
         // post an SDL event. Window messages and readiness wake immediately.
         DWORD wait = MsgWaitForMultipleObjectsEx(2, events,
             remaining < STOP_CHECK_MS ? remaining : STOP_CHECK_MS, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (wait == WAIT_OBJECT_0) signaled = true;
-        else if (wait == WAIT_OBJECT_0 + 1) {
-            if (audio_has_failed()) return false;
-            fprintf(stderr, "Native audio owner exited before readiness\n");
-            break;
-        } else if (wait == WAIT_FAILED) {
-            fprintf(stderr, "Native audio readiness wait failed (%lu)\n", (unsigned long)GetLastError());
+        else if (wait == WAIT_OBJECT_0 + 1) return STARTUP_OWNER_EXIT;
+        else if (wait == WAIT_FAILED) {
+            fprintf(stderr, "%s readiness wait failed (%lu)\n", name, (unsigned long)GetLastError());
             break;
         }
     }
+    return STARTUP_WAIT_FAILED;
+}
+
+static bool wait_for_audio_ready(HANDLE thread) {
+    enum startup_wait result = wait_for_ready_event(audio_ready_event, thread, AUDIO_STARTUP_MS, "Native audio");
+    if (result == STARTUP_READY_EVENT) return audio_status_get() == AUDIO_READY && !audio_has_failed();
+    if (result == STARTUP_CANCELLED) return false;
+    if (result == STARTUP_OWNER_EXIT && !audio_has_failed())
+        fprintf(stderr, "Native audio owner exited before readiness\n");
     win_exit_code = 1;
     return false;
 }
 
-static DWORD wait_for_audio_exit(HANDLE thread, DWORD timeout) {
+static DWORD wait_for_owner_exit(HANDLE thread, DWORD timeout) {
     const ULONGLONG started = GetTickCount64();
     for (;;) {
         ULONGLONG elapsed = GetTickCount64() - started;
@@ -275,7 +283,7 @@ static void stop_audio_owner(HANDLE thread) {
         fprintf(stderr, "Unable to signal native audio stop event (%lu)\n", (unsigned long)GetLastError());
         win_exit_code = 1;
     }
-    DWORD wait = wait_for_audio_exit(thread, AUDIO_SHUTDOWN_MS);
+    DWORD wait = wait_for_owner_exit(thread, AUDIO_SHUTDOWN_MS);
     if (wait != WAIT_OBJECT_0) {
         fprintf(stderr, "Native audio shutdown unconfirmed (%u ms); retaining resources until the owner exits\n",
                 AUDIO_SHUTDOWN_MS);
@@ -283,7 +291,7 @@ static void stop_audio_owner(HANDLE thread) {
         win_exit_code = 1;
         // Terminal retention: keep pumping window messages without UI work.
         // No teardown is safe until the thread handle signals completion.
-        if (wait_for_audio_exit(thread, INFINITE) != WAIT_OBJECT_0 &&
+        if (wait_for_owner_exit(thread, INFINITE) != WAIT_OBJECT_0 &&
             WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0) {
             fprintf(stderr, "Unable to verify native audio owner exit; retaining process resources\n");
             fflush(stderr);
@@ -291,6 +299,45 @@ static void stop_audio_owner(HANDLE thread) {
         }
     }
     CloseHandle(thread);
+}
+
+static bool wait_for_midi_ready(HANDLE readiness, HANDLE thread) {
+    if (!thread) return true;
+    enum startup_wait result = wait_for_ready_event(readiness, thread, MIDI_STARTUP_MS, "MIDI");
+    if (result == STARTUP_READY_EVENT && win_midi_is_ready()) return true;
+    if (result == STARTUP_CANCELLED) return false;
+    if (result == STARTUP_READY_EVENT) fprintf(stderr, "Could not start requested MIDI ports\n");
+    if (result == STARTUP_OWNER_EXIT) fprintf(stderr, "MIDI worker exited before readiness\n");
+    win_exit_code = 1;
+    return false;
+}
+
+static void stop_midi_owner(HANDLE thread) {
+    win_midi_request_stop();
+    if (thread && wait_for_owner_exit(thread, MIDI_SHUTDOWN_MS) != WAIT_OBJECT_0) {
+        fprintf(stderr, "MIDI shutdown unconfirmed (%u ms); retaining the session until the worker exits\n",
+                MIDI_SHUTDOWN_MS);
+        fflush(stderr);
+        win_exit_code = 1;
+        // A failed message wait must still leave the window responsive.
+        while (wait_for_owner_exit(thread, INFINITE) != WAIT_OBJECT_0) {
+            if (WaitForSingleObject(thread, 0) == WAIT_OBJECT_0) break;
+            SDL_PumpEvents();
+            SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+            Sleep(STOP_CHECK_MS);
+        }
+    }
+    if (!win_midi_finish_stop()) {
+        fprintf(stderr, "Unable to confirm MIDI session release; retaining process resources\n");
+        fflush(stderr);
+        win_exit_code = 1;
+        for (;;) {
+            SDL_PumpEvents();
+            SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+            if (MsgWaitForMultipleObjectsEx(0, NULL, STOP_CHECK_MS, QS_ALLINPUT,
+                                            MWMO_INPUTAVAILABLE) == WAIT_FAILED) Sleep(STOP_CHECK_MS);
+        }
+    }
 }
 
 
@@ -412,26 +459,26 @@ int main(int argc, char **argv) {
         goto display_exit;
     }
 
-    if (!win_midi_start(midi_input_id, midi_output_id)) {
+    HANDLE midi_ready, midi_thread;
+    if (!win_midi_begin(midi_input_id, midi_output_id, &midi_ready, &midi_thread)) {
         fprintf(stderr, "Could not start requested MIDI ports\n");
         win_exit_code = 1;
-        goto display_exit;
+        goto midi_exit;
     }
+    if (!wait_for_midi_ready(midi_ready, midi_thread)) goto midi_exit;
     audio_stop_event = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (!audio_stop_event) {
         DWORD error = GetLastError();
         fprintf(stderr, "Unable to create native audio stop event (%lu)\n", (unsigned long)error);
         win_exit_code = 1;
-        win_midi_stop();
-        goto display_exit;
+        goto midi_exit;
     }
     audio_ready_event = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (!audio_ready_event) {
         fprintf(stderr, "Unable to create native audio readiness event (%lu)\n", (unsigned long)GetLastError());
         win_exit_code = 1;
         CloseHandle(audio_stop_event);
-        win_midi_stop();
-        goto display_exit;
+        goto midi_exit;
     }
     HANDLE audio_thread = (HANDLE)_beginthreadex(NULL, 0, run_native_audio, NULL, 0, NULL);
     if (!audio_thread) {
@@ -439,8 +486,7 @@ int main(int argc, char **argv) {
         win_exit_code = 1;
         CloseHandle(audio_ready_event);
         CloseHandle(audio_stop_event);
-        win_midi_stop();
-        goto display_exit;
+        goto midi_exit;
     }
     if (!wait_for_audio_ready(audio_thread)) goto audio_exit;
     // Pump SDL on the main thread.
@@ -452,12 +498,14 @@ int main(int argc, char **argv) {
     }
 
 audio_exit:
+    win_midi_quiesce();
     stop_audio_owner(audio_thread);
     CloseHandle(audio_ready_event);
     CloseHandle(audio_stop_event);
-    win_midi_stop();
     if (audio_has_failed()) win_exit_code = 1;
 
+midi_exit:
+    stop_midi_owner(midi_thread);
     if (midi_input_id >= 0 || midi_output_id >= 0) {
         win_midi_stats stats = win_midi_get_stats();
         fprintf(stderr, "MIDI: input_dropped=%u output_dropped=%u sent=%u driver_errors=%u\n",

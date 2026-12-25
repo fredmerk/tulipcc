@@ -6,14 +6,29 @@
 #include <assert.h>
 
 static bool use_real_driver;
+static HANDLE input_start_entered, input_start_continue;
+static HANDLE output_close_entered, output_close_continue, retention_entered;
+static MMRESULT input_start_result, input_close_result, output_close_result;
+static volatile LONG input_closes, output_closes;
+static DWORD retained_callback_thread;
+
 static MMRESULT WINAPI test_input_open(LPHMIDIIN input, UINT id, DWORD_PTR callback,
                                        DWORD_PTR instance, DWORD flags) {
     if (use_real_driver) return midiInOpen(input, id, callback, instance, flags);
+    if (input_close_result != MMSYSERR_NOERROR) {
+        assert(flags == CALLBACK_THREAD && callback == GetCurrentThreadId());
+        retained_callback_thread = (DWORD)callback;
+    }
     *input = (HMIDIIN)(UINT_PTR)1;
     return MMSYSERR_NOERROR;
 }
 static MMRESULT WINAPI test_input_start(HMIDIIN input) {
-    return use_real_driver ? midiInStart(input) : MMSYSERR_NOERROR;
+    if (use_real_driver) return midiInStart(input);
+    if (input_start_entered) {
+        assert(SetEvent(input_start_entered));
+        assert(WaitForSingleObject(input_start_continue, 5000) == WAIT_OBJECT_0);
+    }
+    return input_start_result;
 }
 static MMRESULT WINAPI test_input_stop(HMIDIIN input) {
     return use_real_driver ? midiInStop(input) : MMSYSERR_NOERROR;
@@ -22,7 +37,9 @@ static MMRESULT WINAPI test_input_reset(HMIDIIN input) {
     return use_real_driver ? midiInReset(input) : MMSYSERR_NOERROR;
 }
 static MMRESULT WINAPI test_input_close(HMIDIIN input) {
-    return use_real_driver ? midiInClose(input) : MMSYSERR_NOERROR;
+    if (use_real_driver) return midiInClose(input);
+    InterlockedIncrement(&input_closes);
+    return input_close_result;
 }
 #define midiInOpen test_input_open
 #define midiInStart test_input_start
@@ -54,7 +71,12 @@ static MMRESULT WINAPI baseline_send(HMIDIOUT output, DWORD message) {
 static MMRESULT WINAPI baseline_close(HMIDIOUT output) {
     if (use_real_driver) return midiOutClose(output);
     (void)output;
-    return MMSYSERR_NOERROR;
+    InterlockedIncrement(&output_closes);
+    if (output_close_entered) {
+        assert(SetEvent(output_close_entered));
+        assert(WaitForSingleObject(output_close_continue, 5000) == WAIT_OBJECT_0);
+    }
+    return output_close_result;
 }
 static MMRESULT WINAPI baseline_reset(HMIDIOUT output) {
     if (use_real_driver) return midiOutReset(output);
@@ -66,6 +88,9 @@ static MMRESULT WINAPI baseline_reset(HMIDIOUT output) {
 #define midiOutClose baseline_close
 
 static volatile LONG fail_worker_wait;
+static HANDLE late_rx_discarded;
+static bool late_rx_removed;
+enum { LATE_RX_NOTE = 0x00404590 };
 static HANDLE notification_target, reset_entered, reset_continue;
 static volatile LONG fail_signal, fail_reset;
 static bool fail_startup_tx_event;
@@ -121,6 +146,11 @@ static BOOL test_reset_event(HANDLE event) {
 }
 
 static DWORD test_worker_wait(DWORD count, const HANDLE *handles, DWORD timeout, DWORD mask, DWORD flags) {
+    if (retention_entered && count == 0) {
+        assert(SetEvent(retention_entered));
+        // A second wait after the matching peek proves the discard batch completed.
+        if (late_rx_removed) assert(SetEvent(late_rx_discarded));
+    }
     if (InterlockedExchange(&fail_worker_wait, 0)) {
         SetLastError(ERROR_INVALID_HANDLE);
         return WAIT_FAILED;
@@ -128,7 +158,17 @@ static DWORD test_worker_wait(DWORD count, const HANDLE *handles, DWORD timeout,
     return MsgWaitForMultipleObjectsEx(count, handles, timeout, mask, flags);
 }
 
+static BOOL test_peek_message(LPMSG message, HWND window, UINT first, UINT last, UINT flags) {
+    BOOL found = PeekMessage(message, window, first, last, flags);
+    if (late_rx_discarded && found && (flags & PM_REMOVE) && message->message == MM_MIM_DATA &&
+        message->wParam == (WPARAM)1 && message->lParam == LATE_RX_NOTE)
+        late_rx_removed = true;
+    return found;
+}
+
 #define MsgWaitForMultipleObjectsEx test_worker_wait
+#undef PeekMessage
+#define PeekMessage test_peek_message
 #undef CreateEvent
 #define CreateEvent test_create_event
 #define CloseHandle test_close_handle
@@ -136,11 +176,31 @@ static DWORD test_worker_wait(DWORD count, const HANDLE *handles, DWORD timeout,
 #define ResetEvent test_reset_event
 #include "../tulip/windows/win_midi.c"
 #undef MsgWaitForMultipleObjectsEx
+#undef PeekMessage
 #undef CreateEvent
 #define CreateEvent CreateEventA
 #undef CloseHandle
 #undef SetEvent
 #undef ResetEvent
+
+// Keep the queue regressions synchronous while production main owns its waits.
+static void win_midi_stop(void) {
+    win_midi_request_stop();
+    if (worker) assert(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0);
+    assert(win_midi_finish_stop());
+}
+
+static bool win_midi_start(int input, int output) {
+    HANDLE readiness, thread;
+    if (win_midi_begin(input, output, &readiness, &thread)) {
+        if (!thread) return true;
+        const HANDLE signals[] = { readiness, thread };
+        if (WaitForMultipleObjects(2, signals, FALSE, 5000) == WAIT_OBJECT_0 && win_midi_is_ready())
+            return true;
+    }
+    win_midi_stop();
+    return false;
+}
 #include <stdlib.h>
 #include <string.h>
 
@@ -509,7 +569,133 @@ static void test_partial_startup_cleanup(void) {
     assert(!worker && !stop && !ready && !rx_pending && !tx_pending);
 }
 
+static void test_cancellation_and_release(void) {
+    input_start_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    input_start_continue = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(input_start_entered && input_start_continue);
+    HANDLE readiness, thread;
+    assert(win_midi_begin(0, 0, &readiness, &thread));
+    assert(WaitForSingleObject(input_start_entered, 5000) == WAIT_OBJECT_0);
+    assert(WaitForSingleObject(readiness, 0) == WAIT_TIMEOUT && !win_midi_is_ready());
+    win_midi_quiesce();
+    win_midi_request_stop();
+    assert(!win_midi_finish_stop() && rx_pending && tx_pending);
+    assert(SetEvent(input_start_continue));
+    assert(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0);
+    assert(!win_midi_is_ready() && win_midi_get_stats().driver_errors == 0);
+    assert(win_midi_finish_stop());
+    CloseHandle(input_start_entered);
+    CloseHandle(input_start_continue);
+    input_start_entered = input_start_continue = NULL;
+
+    LONG prior_input_closes = read_counter(&input_closes);
+    LONG prior_output_closes = read_counter(&output_closes);
+    input_start_result = MMSYSERR_ERROR;
+    assert(!win_midi_start(0, 0));
+    input_start_result = MMSYSERR_NOERROR;
+    assert(read_counter(&input_closes) == prior_input_closes + 1);
+    assert(read_counter(&output_closes) == prior_output_closes + 1);
+    assert(win_midi_get_stats().driver_errors == 1);
+
+    output_close_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    output_close_continue = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(output_close_entered && output_close_continue);
+    assert(win_midi_start(0, 0));
+    win_midi_quiesce();
+    const uint8_t note[] = {0x90, 60, 64};
+    assert(!win_midi_send(note, sizeof(note)));
+    assert(WaitForSingleObject(output_close_entered, 0) == WAIT_TIMEOUT);
+    win_midi_request_stop();
+    assert(WaitForSingleObject(output_close_entered, 5000) == WAIT_OBJECT_0);
+    assert(!win_midi_finish_stop() && rx_pending && tx_pending);
+    assert(!win_midi_begin(0, 0, &readiness, &thread));
+    assert(SetEvent(output_close_continue));
+    win_midi_stop();
+    assert(!worker && !rx_pending && !tx_pending);
+    CloseHandle(output_close_entered);
+    CloseHandle(output_close_continue);
+    output_close_entered = output_close_continue = NULL;
+    assert(win_midi_start(0, 0));
+    win_midi_stop();
+}
+
+static void test_failed_close_retains_session(void) {
+    // This case runs in its own process. The simulated failed close retains
+    // the worker and notification handles until the harness process exits.
+    retention_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(retention_entered);
+    output_close_result = MMSYSERR_ERROR;
+    assert(win_midi_start(0, 0));
+    win_midi_request_stop();
+    assert(WaitForSingleObject(retention_entered, 5000) == WAIT_OBJECT_0);
+    assert(!win_midi_finish_stop() && worker && rx_pending && tx_pending);
+    assert(WaitForSingleObject(worker, 0) == WAIT_TIMEOUT);
+    assert(win_midi_get_stats().driver_errors == 1);
+    HANDLE readiness, thread;
+    assert(!win_midi_begin(0, 0, &readiness, &thread));
+    puts("PASS: failed close retains the MIDI session and rejects restart");
+}
+
+static void test_late_rx_after_failed_input_close(void) {
+    retention_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    late_rx_discarded = CreateEvent(NULL, TRUE, FALSE, NULL);
+    HANDLE audio_shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(retention_entered && late_rx_discarded && audio_shutdown);
+    input_close_result = MMSYSERR_ERROR;
+    assert(win_midi_start(0, 0));
+    assert(retained_callback_thread == GetThreadId(worker));
+
+    // Prove the live RX path routes a note, then quiesce the harness's sole
+    // audio consumer before requesting port shutdown, as main does in production.
+    assert(PostThreadMessage(retained_callback_thread, MM_MIM_DATA, 1, 0x00403c90));
+    assert(WaitForSingleObject(rx_pending, 5000) == WAIT_OBJECT_0);
+    assert(win_midi_wait_rx(audio_shutdown, &shutdown_flag) == WAIT_OBJECT_0 + 1);
+    tulip_win_midi_drain();
+    assert(routed == 1 && last_note == 60 && released == 0);
+    win_midi_quiesce();
+    const uint8_t note[] = {0x90, 60, 64};
+    assert(!win_midi_is_ready() && !win_midi_send(note, sizeof(note)));
+    assert(SetEvent(audio_shutdown));
+    assert(win_midi_wait_rx(audio_shutdown, &shutdown_flag) == WAIT_OBJECT_0);
+    win_midi_request_stop();
+
+    // The worker enters this wait only after recording the input close failure.
+    assert(WaitForSingleObject(retention_entered, 5000) == WAIT_OBJECT_0);
+    assert(read_counter(&input_closes) == 1 && win_midi_get_stats().driver_errors == 1);
+    assert(WaitForSingleObject(worker, 0) == WAIT_TIMEOUT);
+    assert(PostThreadMessage(retained_callback_thread, MM_MIM_DATA, 1, LATE_RX_NOTE));
+    assert(WaitForSingleObject(late_rx_discarded, 5000) == WAIT_OBJECT_0);
+
+    AcquireSRWLockShared(&rx.lock);
+    assert(rx.count == 0 && !rx.input_lost);
+    ReleaseSRWLockShared(&rx.lock);
+    assert(WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
+    assert(win_midi_get_stats().input_dropped == 0);
+    tulip_win_midi_drain();
+    assert(routed == 1 && last_note == 60 && released == 0);
+    assert(!win_midi_finish_stop());
+    const HANDLE retained[] = { worker, stop, ready, rx_pending, tx_pending };
+    for (unsigned i = 0; i < sizeof(retained) / sizeof(retained[0]); ++i) {
+        DWORD flags;
+        assert(GetHandleInformation(retained[i], &flags));
+    }
+    assert(GetThreadId(worker) == retained_callback_thread);
+    assert(WaitForSingleObject(worker, 0) == WAIT_TIMEOUT);
+    HANDLE readiness, thread;
+    assert(!win_midi_begin(0, 0, &readiness, &thread));
+    CloseHandle(audio_shutdown);
+    puts("PASS: retained input worker discards late RX without publication or routing");
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--retained-close") == 0) {
+        test_failed_close_retains_session();
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--late-rx-retained-input") == 0) {
+        test_late_rx_after_failed_input_close();
+        return 0;
+    }
 #ifdef WIN_MIDI_BASELINE
     if (argc == 2 && strcmp(argv[1], "--baseline") == 0) {
         baseline_run("idle", 0, 20, 0, 0);
@@ -527,10 +713,9 @@ int main(int argc, char **argv) {
         baseline_run("device burst TX", 320, 300, input, output);
         return 0;
     }
-#else
-    (void)argc; (void)argv;
 #endif
     test_partial_startup_cleanup();
+    test_cancellation_and_release();
     const uint8_t lengths[] = {3, 3, 3, 3, 2, 2, 3};
     for (unsigned family = 0; family < sizeof(lengths); ++family) {
         for (unsigned channel = 0; channel < 16; ++channel) {
@@ -547,9 +732,9 @@ int main(int argc, char **argv) {
     assert(!valid((uint8_t[]){0x90, 60}, 2));
     assert(!valid((uint8_t[]){0x90, 0x80, 1}, 3));
     // Direct TX ring tests own the consumer, with the worker's output closed.
+    assert(win_midi_start(0, -1));
     tx_pending = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(tx_pending);
-    assert(win_midi_start(0, -1));
     InterlockedOr(&running, OUTPUT_ACTIVE);
     HANDLE shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(shutdown);
