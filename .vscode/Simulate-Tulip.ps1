@@ -1,6 +1,6 @@
 param(
     [switch]$BuildOnly, [switch]$SkipBuild,
-    [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
+    [ValidateSet('Debug', 'Release', 'Coverage')][string]$Configuration = 'Debug',
     [string]$ToolchainBin = $env:TULIP_DESKTOP_TOOLCHAIN,
     [string]$SdlRoot = $env:TULIP_DESKTOP_SDL,
     [string]$Python = $env:TULIP_DESKTOP_PYTHON
@@ -20,7 +20,7 @@ if (-not $SdlRoot -and -not (Test-Path $tulipSdl)) {
     $tulipSdl = Join-Path $tulipWindows '_sdl/SDL2-2.30.9/x86_64-w64-mingw32'
 }
 $tulipSdl = [IO.Path]::GetFullPath($tulipSdl)
-$tulipBuildRoot = 'build-standard/native'
+$tulipBuildRoot = if ($Configuration -eq 'Coverage') { 'build-coverage/native' } else { 'build-standard/native' }
 $tulipOutput = Join-Path $tulipWindows $tulipBuildRoot
 $tulipExe = Join-Path $tulipOutput 'tulip.exe'
 $tulipSavedPath = $env:Path
@@ -36,6 +36,7 @@ if (-not $SkipBuild) {
         throw 'Submodules must be initialized at recorded pins. See docs/WINDOWS.md.'
     }
     if (-not (Test-Path "$tulipRoot/amy/build/drums_bin.c")) {
+        if ($Configuration -eq 'Coverage') { throw 'Prepare the Windows audio bank with the standard build first.' }
         # Preserve the committed header; the generator changes its path comments.
         $tulipHeader = Join-Path $tulipRoot 'amy/src/pcm_samples_gamma808.h'
         $tulipHeaderBytes = [IO.File]::ReadAllBytes($tulipHeader)
@@ -49,13 +50,14 @@ if (-not $SkipBuild) {
         }
     }
     $tulipSdlMake = $tulipSdl.Replace('\', '/')
-    $tulipDebug = if ($Configuration -eq 'Debug') { '1' } else { '0' }
+    $tulipDebug = if ($Configuration -eq 'Release') { '0' } else { '1' }
+    $tulipCoverage = if ($Configuration -eq 'Coverage') { '1' } else { '0' }
     $tulipBuild = "$tulipBuildRoot/$($Configuration.ToLower())/tulip/obj"
     Push-Location $tulipWindows
     try {
         $ErrorActionPreference = 'Continue'
         & "$tulipTools/make.exe" -j8 'SHELL=C:/PROGRA~1/Git/bin/sh.exe' `
-            "BUILD=$tulipBuild" "DEBUG=$tulipDebug" `
+            "BUILD=$tulipBuild" "DEBUG=$tulipDebug" "COVERAGE=$tulipCoverage" `
             "PYTHON=$tulipPython" `
             "SDL_INC=-I$tulipSdlMake/include/SDL2 -I$tulipSdlMake/include" `
             "SDL_LIB=-L$tulipSdlMake/lib -lmingw32 -lSDL2main -lSDL2"

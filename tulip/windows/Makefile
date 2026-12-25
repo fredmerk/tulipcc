@@ -3,6 +3,7 @@
 .DELETE_ON_ERROR:
 
 DEBUG ?= 1
+COVERAGE ?= 0
 BUILD ?= build-standard/native/tulip/obj
 
 Q = $(if $(filter 1,$(V)),,@)
@@ -64,6 +65,13 @@ LIB += -lole32 -loleaut32 -limm32 -lversion -lsetupapi -lwinmm -lksuser -luuid
 LIB += -lgdi32 -luser32 -lshell32 -lws2_32 -lbcrypt -lm
 LIB += -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic -static-libgcc
 LDFLAGS += -Wl,--gc-sections -mwindows
+IDENTITY_CONFIGURATION = $(if $(filter 1,$(DEBUG)),Debug,Release)
+ifeq ($(COVERAGE),1)
+IDENTITY_CONFIGURATION = Coverage
+LDFLAGS += --coverage
+# Keep vendored code and data out of the coverage counters.
+$(filter-out %/u8g2_fonts.o %/u8fontdata.o %/smallfont.o %/bigfont.o,$(filter $(BUILD)/tulip/%.o,$(OBJ))): private CFLAGS += --coverage -fprofile-update=atomic
+endif
 
 .PHONY: all
 all: $(PROG)
@@ -117,6 +125,6 @@ $(BUILD)/win_miniaudio.c: ../../amy/src/libminiaudio-audio.c win_miniaudio.patch
 modula_identity_force:
 
 $(HEADER_BUILD)/build_identity.h: modula_identity_force
-	$(Q)$(PYTHON) ../../tools/build_identity.py --output $(HEADER_BUILD) --configuration $(if $(filter 1,$(DEBUG)),Debug,Release)
+	$(Q)$(PYTHON) ../../tools/build_identity.py --output $(HEADER_BUILD) --configuration $(IDENTITY_CONFIGURATION)
 
 $(MAIN_OBJ): $(HEADER_BUILD)/build_identity.h

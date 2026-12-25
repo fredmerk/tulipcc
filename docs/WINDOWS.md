@@ -129,3 +129,52 @@ installations. The checkout generates its own AMY data.
 
 See [M1-010B results](M1_010B_RESULTS.md) for independent validation and
 [M1-011A results](M1_011A_RESULTS.md) for the legacy cleanup.
+
+## Windows measured-scope coverage pilot
+
+From the repository root, use the documented Windows toolchain and have the
+existing Windows build's AMY audio bank available. The reporting environment
+uses CPython 3.11 x86-64. First use installs the hash-pinned PyPI wheels in
+`.idf/windows-coverage/venv`. The wheel licenses remain in that environment.
+[Coverage lockfile](../tools/windows-coverage-requirements.txt) · [gcovr 8.6 provenance and license](https://pypi.org/project/gcovr/8.6/)
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Measure-WindowsCoverage.ps1
+```
+
+Use `-SkipAudioReason 'No usable playback device in this session'` if playback
+is unavailable. This explicitly skips the successful-playback MIDI and mouse
+smoke cases. The expected audio-start failure case still runs. A test failure
+returns a nonzero status even when the command produces a report.
+
+Open `tulip/windows/build-coverage/native/report/index.html` for line and
+branch coverage. The same directory holds case logs, `test-status.txt`,
+`summary.json`, and `unmeasured-sources.txt`. Each run clears its prior coverage
+counters. Run one measurement at a time per checkout because the counters and
+reports share a directory. The existing Windows smoke, WinMM MIDI, module
+lifecycle and checked AMY core/Juno tests run against isolated coverage objects
+or executables.
+
+The denominator contains measured Windows and shared native code. Vendor
+libraries, imported fonts, generated code, harnesses and mocks are filtered
+out. The unmeasured list identifies missing Windows build units and native
+R11 counterparts. Compiled first-party files with executable lines and zero
+hits can still appear at 0% in the HTML report. At least 80% line coverage of
+first-party testable native code remains a long-term, non-blocking objective.
+
+The recorded baseline at `99329fde` (`0.0.0-dev`, dirty, `windows-x86_64`,
+GCC/gcov 15.2.0, gcovr 8.6) is **33.2% lines (677/2,039)** and **27.6% branches
+(421/1,525)**. The Windows measured scope contains these 15 source files:
+
+- `tulip/windows/`: `main.c`, `native_lvgl.c`, `native_storage.c`,
+  `win_console.c`, `win_midi.c`, `win_midi_bridge.c`
+- `tulip/shared/`: `amy_connector.c`, `bresenham.c`, `desktop/unix_display.c`,
+  `display.c`, `keyscan.c`, `lvgl_u8g2.c`, `modula/juno_module.c`,
+  `modula/module.c`, `polyfills.c`
+
+Five smoke cases passed. `test_midi_with_native_lvgl` and
+`test_mouse_controls_and_close_during_note` were skipped with the explicit
+reason `No usable playback device in the current Windows session`. The MIDI,
+module and core/Juno runs passed. The cold attempt took about 68 seconds
+including the two playback failures. The recorded valid warm run took 23.5
+seconds. Build/reports and the local environment used about 113 MiB together.

@@ -16,11 +16,12 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "tulip/windows/build-standard/native"
+OUTPUT = Path(os.environ.get("MODULA_WINDOWS_TEST_OUTPUT", ROOT / "tulip/windows/build-standard/native"))
 EXE = OUTPUT / "tulip.exe"
 ENV = dict(os.environ)
 DEVICE_ARGS = ["-d", os.environ.get("M0_PLAYBACK_DEVICE", "0"),
                "-C", os.environ.get("M0_CAPTURE_DEVICE", "0")]
+AUDIO_SKIP = os.environ.get("MODULA_WINDOWS_AUDIO_SKIP", "")
 
 
 class NativeStorageSmoke(unittest.TestCase):
@@ -101,6 +102,7 @@ class NativeLvglSmoke(unittest.TestCase):
         self.assertNotIn(b"Native instrument juno active", result.stdout)
         self.assertNotIn(b"Native MIDI ready", result.stdout)
 
+    @unittest.skipIf(AUDIO_SKIP, AUDIO_SKIP)
     def test_midi_with_native_lvgl(self):
         result = subprocess.run([str(EXE), *DEVICE_ARGS, "--native-midi-test"],
                                 cwd=EXE.parent, env=ENV,
@@ -115,6 +117,7 @@ class NativeLvglSmoke(unittest.TestCase):
             self.assertIn(marker, result.stdout[offset:])
             offset = result.stdout.index(marker, offset) + len(marker)
 
+    @unittest.skipIf(AUDIO_SKIP, AUDIO_SKIP)
     def test_mouse_controls_and_close_during_note(self):
         from ctypes.wintypes import RECT
 

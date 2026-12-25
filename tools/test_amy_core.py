@@ -6,8 +6,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = ROOT / "tulip/windows"
-OUTPUT = WINDOWS / "build-standard/native"
-OBJ = OUTPUT / "debug/tulip/obj"
+OUTPUT = Path(os.environ.get("MODULA_WINDOWS_TEST_OUTPUT", WINDOWS / "build-standard/native"))
+OBJ = OUTPUT / os.environ.get("MODULA_WINDOWS_TEST_OBJECTS", "debug/tulip/obj")
 CORE = OBJ / "amy_core"
 GCC = Path(os.environ.get("TULIP_DESKTOP_TOOLCHAIN",
                           ROOT / ".idf/host/w64devkit/bin")) / "gcc.exe"
@@ -28,7 +28,7 @@ def run():
     ], cwd=WINDOWS, env=env, check=True)
 
     args = (OBJ / "link-args.txt").read_text()
-    main = "build-standard/native/debug/tulip/obj/tulip/windows/main.o"
+    main = (OBJ.relative_to(WINDOWS) / "tulip/windows/main.o").as_posix()
     if args.count(main) != 1 or args.count("-mwindows") != 1:
         raise RuntimeError("Unexpected Windows Debug link inputs")
     args = args.replace(main, '"' + test_object.as_posix() + '"').replace("-mwindows", "")

@@ -30,7 +30,7 @@ def write_changed(path, content):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--configuration", choices=["Debug", "Release"], required=True)
+    parser.add_argument("--configuration", choices=["Debug", "Release", "Coverage"], required=True)
     args = parser.parse_args()
     identity = generate(Path(__file__).resolve().parents[1], args.configuration)
     serialized = json.dumps(identity, sort_keys=True)
