@@ -77,24 +77,37 @@
 +    return result;
 @@ -336,0 +348 @@
 +    leftover_buf = NULL;
-@@ -352 +364 @@
+@@ -341,24 +353,9 @@
+-static HANDLE amy_live_thread_handle = NULL;
+-
+-static DWORD WINAPI miniaudio_run(LPVOID lpParam) {
+-    (void)lpParam;
+-    while(amy_global.running) {
+-        Sleep(1000);
+-    }
+-    return 0;
+-}
+-
+-void miniaudio_start(void) {
 -    miniaudio_init();
-+    if (miniaudio_init() != AMY_OK) return;
-@@ -354,0 +367,6 @@
-+    if (!amy_live_thread_handle) {
-+        DWORD error = GetLastError();
-+        fprintf(stderr, "Failed to create the audio worker (%lu).\n", (unsigned long)error);
-+        amy_global.running = 0;
-+        miniaudio_deinit();
-+    }
-@@ -357,0 +376 @@
-+    if (!amy_live_thread_handle) return;
-@@ -359,5 +378,3 @@
+-    amy_global.running = 1;
+-    amy_live_thread_handle = CreateThread(NULL, 0, miniaudio_run, NULL, 0, NULL);
+-}
+-
+-void miniaudio_stop(void) {
+-    amy_global.running = 0;
 -    if (amy_live_thread_handle) {
 -        WaitForSingleObject(amy_live_thread_handle, 2000);
 -        CloseHandle(amy_live_thread_handle);
 -        amy_live_thread_handle = NULL;
 -    }
-+    WaitForSingleObject(amy_live_thread_handle, 2000);
-+    CloseHandle(amy_live_thread_handle);
-+    amy_live_thread_handle = NULL;
+-    miniaudio_deinit();
++void miniaudio_start(void) {
++    if (miniaudio_init() != AMY_OK) return;
++    amy_global.running = 1;
++}
++
++void miniaudio_stop(void) {
++    if (!amy_global.running) return;
++    amy_global.running = 0;
++    miniaudio_deinit();

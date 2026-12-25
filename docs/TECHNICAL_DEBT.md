@@ -23,6 +23,43 @@ evidence; this register records activation prerequisites and current mitigation.
 These issues remain deferred. Existing audit IDs and historical findings are
 retained in [FINDINGS.md](audit/FINDINGS.md) and the linked reports.
 
+## Windows Miniaudio lifecycle
+
+The Windows build-local patch removes the AMY liveness helper and its
+unchecked two-second wait. The pinned device callback still renders audio.
+The native audio control owner initializes the AMY state, publishes and reads
+`amy_global.running` after device startup, and clears it in backend stop
+before releasing the device, context and buffer. The Windows link uses the
+patched glue. Neither the SDL owner nor the device callback accesses this
+flag. Non-Windows paths keep their existing behavior.
+
+The device API remains synchronous. Startup may wait for its driver worker
+and device uninitialization may wait indefinitely for that worker. The
+pinned Miniaudio internal join and its unchecked wait result are unchanged.
+The [M2-001E contract](M2_001E_RESULTS.md#ownership-and-deadlines) still
+limits the readiness wait to five seconds and requests cooperative stop.
+If the control owner has not exited after the five-second stop budget, main
+reports failure, pumps window messages while the message-aware wait works,
+and retains dependent resources until owner exit is confirmed. A late
+acknowledgment permits cleanup with a nonzero result. A permanently blocked
+driver may keep the process alive. Removing the helper does not resolve
+driver stalls or complete Windows release qualification.
+
+`python -B tools/test_windows_miniaudio_lifecycle.py` builds the patched glue
+against test-only device stubs after a Windows Debug build. It exercises
+successful publication, ordered release, failed initialization and start,
+stop after failure, repeated stop, and restart. The existing standalone
+M2-001E cases continue to exercise delayed owner exit and resource retention.
+The glue tests, all 11 focused M2-001E cases and the checked AMY core/Juno
+regressions passed. Windows Debug and Release built successfully, and five
+smoke cases passed in each configuration. The initial playback probe could
+not open an endpoint in the development session. On the existing Windows
+Release build with a usable endpoint, the operator passed
+`test_midi_with_native_lvgl` and `test_mouse_controls_and_close_during_note`
+in **6.841 seconds** total with zero skips. The helper retirement received
+human acceptance. The driver stall and internal join requirements above
+remain open for release qualification.
+
 ## R11 hardware qualification and activation
 
 The tested Direct PSRAM R11 configuration has conditional development
