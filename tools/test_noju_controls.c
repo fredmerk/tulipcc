@@ -13,6 +13,7 @@
 
 extern bool native_lvgl_init(bool report_volume);
 extern uint16_t *voice_to_base_osc;
+extern bool modula_amy_instrument_idle(int instrument_number);
 
 static HANDLE owner_wake, owner_stop, render_stop;
 static LARGE_INTEGER frequency;
@@ -53,6 +54,7 @@ static DWORD WINAPI control_owner(void *unused) {
         DWORD wait = WaitForMultipleObjects(2, events, FALSE, 100);
         if (wait == WAIT_OBJECT_0) return 0;
         assert(wait == WAIT_OBJECT_0 + 1 || wait == WAIT_TIMEOUT);
+        win_midi_service_channel();
         win_noju_service();
     }
 }
@@ -255,6 +257,172 @@ static void test_midi_input_view(void) {
     win_midi_request_stop();
     assert(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0 && win_midi_finish_stop());
     puts("PASS: MIDI popup, active and unavailable status, and pointer refresh");
+}
+
+static void send_midi(unsigned status, unsigned channel, uint8_t first, uint8_t second) {
+    uint8_t bytes[] = {status | (channel - 1), first, second};
+    tulip_win_midi_route(bytes, sizeof(bytes));
+}
+
+static unsigned channel_option(unsigned channel) {
+    return channel ? channel - 1 : MODULA_MIDI_LAST_CHANNEL;
+}
+
+static void queue_channel(lv_obj_t *selector, unsigned channel) {
+    unsigned previous = lv_dropdown_get_selected(selector);
+    lv_dropdown_set_selected(selector, channel_option(channel));
+    lv_obj_send_event(selector, LV_EVENT_VALUE_CHANGED, NULL);
+    assert(lv_dropdown_get_selected(selector) == previous);
+}
+
+static void await_channel(lv_obj_t *selector, unsigned channel) {
+    for (unsigned i = 0; i < 100; ++i) {
+        frame();
+        if (win_midi_channel() == channel && lv_dropdown_get_selected(selector) == channel_option(channel))
+            return;
+        Sleep(1);
+    }
+    assert(!"MIDI channel selection did not reach the routing owner and view");
+}
+
+static bool instrument_idle(void) {
+    tulip_win_amy_control_lock();
+    bool idle = modula_amy_instrument_idle(1);
+    tulip_win_amy_control_unlock();
+    return idle;
+}
+
+static bool audible_block(void) {
+    const int16_t *samples = amy_simple_fill_buffer();
+    assert(samples);
+    for (unsigned i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i)
+        if (samples[i] < -8 || samples[i] > 8) return true;
+    return false;
+}
+
+static void click_channel(lv_obj_t *selector, unsigned channel) {
+    unsigned previous = lv_dropdown_get_selected(selector);
+    lv_indev_t *device = lv_indev_get_next(NULL);
+    pointer_at(device, 725, 30, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 725, 30, LV_INDEV_STATE_RELEASED);
+    assert(lv_dropdown_is_open(selector));
+    lv_obj_t *list = lv_dropdown_get_list(selector);
+    lv_obj_update_layout(list);
+    lv_obj_t *options = lv_obj_get_child(list, 0);
+    int height = lv_font_get_line_height(lv_obj_get_style_text_font(options, LV_PART_MAIN));
+    int row_height = height + lv_obj_get_style_text_line_space(options, LV_PART_MAIN);
+    int row_offset = (int)channel_option(channel) * row_height;
+    lv_obj_scroll_to_y(list, row_offset, LV_ANIM_OFF);
+    lv_area_t area;
+    lv_obj_get_coords(options, &area);
+    int row = area.y1 + row_offset + height / 2;
+    pointer_at(device, 725, row, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 725, row, LV_INDEV_STATE_RELEASED);
+    assert(!lv_dropdown_is_open(selector) && lv_dropdown_get_selected(selector) == previous);
+}
+
+static void test_midi_channels(void) {
+    lv_obj_t *selector = find_widget(lv_screen_active(), &lv_dropdown_class, 725, 30);
+    assert(selector && win_midi_channel() == 1 && lv_dropdown_get_selected(selector) == 0);
+    send_midi(0x90, 2, 60, 100);
+    assert(instrument_idle());
+    send_midi(0x90, 1, 60, 100);
+    render(4);
+    assert(!instrument_idle() && audible_block());
+
+    click_channel(selector, 2);
+    await_channel(selector, 2);
+    assert(instrument_idle());
+    render(200);
+    assert(!audible_block());
+    send_midi(0x90, 2, 60, 100);
+    render(4);
+    assert(audible_block());
+    send_midi(0xb0, 2, 123, 0);
+    render(200);
+    assert(instrument_idle() && !audible_block());
+
+    for (unsigned channel = 2; channel <= MODULA_MIDI_LAST_CHANNEL; ++channel) {
+        queue_channel(selector, channel);
+        await_channel(selector, channel);
+        send_midi(0x90, channel - 1, 60, 100);
+        assert(instrument_idle());
+        send_midi(0x90, channel, 60, 100);
+        assert(!instrument_idle());
+        send_midi(0x80, channel - 1, 60, 64);
+        assert(!instrument_idle());
+        send_midi(0x90, channel, 60, 0);
+        assert(instrument_idle());
+        render(1);
+    }
+    send_midi(0xb0, 16, 64, 127);
+    send_midi(0x90, 16, 62, 100);
+    render(4);
+    send_midi(0x80, 16, 62, 64);
+    assert(!instrument_idle());
+    click_channel(selector, MODULA_MIDI_OMNI);
+    await_channel(selector, MODULA_MIDI_OMNI);
+    assert(instrument_idle());
+
+    // The same pitch on two physical channels remains held until both release.
+    send_midi(0x90, 2, 65, 100);
+    send_midi(0x90, 16, 65, 100);
+    send_midi(0x80, 2, 65, 64);
+    assert(!instrument_idle());
+    send_midi(0x80, 16, 65, 64);
+    assert(instrument_idle());
+    send_midi(0x90, 2, 65, 100);
+    send_midi(0x90, 16, 65, 100);
+    send_midi(0xb0, 2, 123, 0);
+    assert(!instrument_idle());
+    send_midi(0xb0, 16, 123, 0);
+    assert(instrument_idle());
+
+    send_midi(0xb0, 2, 64, 127);
+    send_midi(0xb0, 16, 64, 127);
+    send_midi(0x90, 9, 67, 100);
+    send_midi(0x80, 9, 67, 64);
+    send_midi(0xb0, 2, 64, 0);
+    assert(!instrument_idle());
+    send_midi(0xb0, 16, 64, 0);
+    assert(instrument_idle());
+    render(200);
+    assert(!audible_block());
+
+    // Race a burst of UI requests with the paced renderer and held sustain.
+    assert(ResetEvent(render_stop));
+    memset(&render_cost, 0, sizeof(render_cost));
+    HANDLE renderer = CreateThread(NULL, 0, render_worker, NULL, 0, NULL);
+    assert(renderer);
+    send_midi(0xb0, 8, 64, 127);
+    send_midi(0x90, 8, 72, 100);
+    for (unsigned i = 0; i < 34; ++i) queue_channel(selector, i % 17);
+    queue_channel(selector, 14);
+    await_channel(selector, 14);
+    assert(instrument_idle());
+    send_midi(0x90, 14, 72, 100);
+    send_midi(0x80, 8, 72, 64);
+    assert(!instrument_idle());
+    send_midi(0x80, 14, 72, 64);
+    assert(instrument_idle());
+    Sleep(100);
+    join(render_stop, renderer);
+    assert(render_cost.blocks);
+    printf("Channel-change workload: %u render blocks, %.2f us max, %u over the block period\n",
+           render_cost.blocks, render_cost.max, render_cost.over_period);
+    render(200);
+    assert(!audible_block());
+
+    // The same recovery path must clear tracking before the owner shuts down.
+    send_midi(0xb0, 14, 64, 127);
+    send_midi(0x90, 14, 72, 100);
+    tulip_win_midi_release_notes();
+    assert(instrument_idle());
+    send_midi(0xb0, 14, 64, 127);
+    send_midi(0x90, 14, 72, 100);
+    render(1);
+    assert(!instrument_idle()); // Exercise module shutdown with a held key and pedal.
+    puts("PASS: MIDI channels 1-16, Omni, acknowledgement, rapid changes, held notes and sustain cleanup");
 }
 
 static void check_readback(const noju_control_snapshot *state) {
@@ -494,6 +662,7 @@ int main(void) {
     render_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(owner_wake && owner_stop && render_stop);
     win_noju_bind_wake(owner_wake);
+    win_midi_bind_control(owner_wake);
     win_noju_started();
     HANDLE owner = CreateThread(NULL, 0, control_owner, NULL, 0, NULL);
     assert(owner);
@@ -591,7 +760,9 @@ int main(void) {
     assert(pick_preset(NOJU_PRESET_PAD).preset == NOJU_PRESET_PAD);
     test_active_sliders();
     test_midi_input_view();
+    test_midi_channels();
     join(owner_stop, owner);
+    win_midi_bind_control(NULL);
     CloseHandle(owner_stop);
     CloseHandle(owner_wake);
     CloseHandle(render_stop);

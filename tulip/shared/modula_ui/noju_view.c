@@ -415,7 +415,7 @@ static void master_reset(lv_event_t *event) {
     queue_master(100);
 }
 
-static bool header(lv_obj_t *screen, lv_obj_t **midi_input) {
+static bool header(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t **midi_channel) {
     static const slider_spec volume = {"Master", PERCENT, 0, 100, 100, 0};
     if (!label(screen, "NOJU", 16, 11, &lv_font_montserrat_36, CREAM) ||
         !label(screen, "MODULA", 132, 23, &lv_font_montserrat_18, MUTED_CREAM) ||
@@ -424,8 +424,17 @@ static bool header(lv_obj_t *screen, lv_obj_t **midi_input) {
         !label(screen, "MIDI In", 456, 23, &lv_font_montserrat_18, CREAM) ||
         !(*midi_input = header_field(screen, "Unassigned", 530, 121, true)) ||
         !label(screen, "Ch", 666, 23, &lv_font_montserrat_18, CREAM) ||
-        !header_field(screen, "1", 695, 37, false) ||
         !label(screen, "Master", 763, 23, &lv_font_montserrat_18, CREAM)) return false;
+
+    lv_obj_t *channel = *midi_channel = lv_dropdown_create(screen);
+    if (!channel) return false;
+    box_style(channel, PANEL, BORDER);
+    lv_obj_set_pos(channel, 695, 14);
+    lv_obj_set_size(channel, 58, 36);
+    lv_obj_set_style_pad_ver(channel, 6, 0);
+    lv_obj_set_style_text_align(channel, LV_TEXT_ALIGN_CENTER, 0);
+    lv_dropdown_set_symbol(channel, NULL);
+    style_dropdown_list(channel);
 
     view.master.slider = slider(screen, 841, 30, 76, &volume);
     view.master.value = label(screen, "100%", 924, 23, &lv_font_montserrat_18, CREAM);
@@ -448,7 +457,7 @@ static bool header(lv_obj_t *screen, lv_obj_t **midi_input) {
     return true;
 }
 
-bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input) {
+bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t **midi_channel) {
     memset(&view, 0, sizeof(view));
     view.state.master = 100;
     lv_obj_remove_style_all(screen);
@@ -457,7 +466,8 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input) {
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_style_text_font(screen, &lv_font_montserrat_18, 0);
     lv_obj_set_style_text_color(screen, lv_color_hex(CREAM), 0);
-    if (!header(screen, midi_input) || !tone_row(screen, false, 76) || !tone_row(screen, true, 324)) return false;
+    if (!header(screen, midi_input, midi_channel) ||
+        !tone_row(screen, false, 76) || !tone_row(screen, true, 324)) return false;
     view.status = label(screen, "Waiting for instrument", 16, 572, &lv_font_montserrat_18, MUTED_CREAM);
     view.edited = label(screen, "", 848, 572, &lv_font_montserrat_18, MUTED_CREAM);
     if (!view.status || !view.edited) return false;

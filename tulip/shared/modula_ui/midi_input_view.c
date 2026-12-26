@@ -6,13 +6,33 @@ enum { PANEL = 0x402b25, BORDER = 0x796047, CREAM = 0xf5d9b1, AMBER = 0xffb65c }
 
 static struct {
     lv_obj_t *header, *popup, *active, *devices, *refresh_button, *refresh_label;
+    lv_obj_t *channel;
     bool (*request_refresh)(void);
+    void (*select_channel)(uint8_t);
+    uint8_t acknowledged_channel;
     uint32_t revision;
     modula_midi_input_state state;
     int port;
     bool ready, refreshing;
     char list[MODULA_MIDI_INPUT_LIMIT * (MODULA_MIDI_NAME_BYTES + 14) + 64];
 } midi_view;
+
+static unsigned channel_option(uint8_t channel) {
+    return channel == MODULA_MIDI_OMNI ? MODULA_MIDI_LAST_CHANNEL : channel - 1;
+}
+
+static void request_channel(lv_event_t *event) {
+    lv_obj_t *dropdown = lv_event_get_target(event);
+    unsigned option = lv_dropdown_get_selected(dropdown);
+    midi_view.select_channel(option == MODULA_MIDI_LAST_CHANNEL ? MODULA_MIDI_OMNI : option + 1);
+    lv_dropdown_set_selected(dropdown, channel_option(midi_view.acknowledged_channel));
+}
+
+void modula_midi_channel_view_sync(uint8_t channel) {
+    if (channel == midi_view.acknowledged_channel || channel > MODULA_MIDI_LAST_CHANNEL) return;
+    midi_view.acknowledged_channel = channel;
+    lv_dropdown_set_selected(midi_view.channel, channel_option(channel));
+}
 
 static void toggle_devices(lv_event_t *event) {
     (void)event;
@@ -41,12 +61,18 @@ static lv_obj_t *midi_label(lv_obj_t *parent, const char *text) {
     return label;
 }
 
-bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, bool (*refresh)(void)) {
+bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t *channel,
+                                   bool (*refresh)(void), void (*select_channel)(uint8_t)) {
     midi_view.revision = 0;
     midi_view.state = MODULA_MIDI_UNASSIGNED;
     midi_view.port = -1;
     midi_view.ready = midi_view.refreshing = false;
     midi_view.request_refresh = refresh;
+    midi_view.select_channel = select_channel;
+    midi_view.channel = channel;
+    midi_view.acknowledged_channel = MODULA_MIDI_DEFAULT_CHANNEL;
+    lv_dropdown_set_options_static(channel, "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\nOmni");
+    lv_obj_add_event_cb(channel, request_channel, LV_EVENT_VALUE_CHANGED, NULL);
     midi_view.header = lv_obj_get_child(button, 0);
     /* LVGL's dot mode writes into the label's text buffer. */
     lv_label_set_text(midi_view.header, "Unassigned");

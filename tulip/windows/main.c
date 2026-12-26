@@ -71,6 +71,11 @@ extern int unix_display_draw(void);
 extern void unix_display_init(void);
 extern void destroy_window(void);
 extern int8_t unix_display_flag;
+
+static void service_native_controls(void) {
+    win_midi_service_channel();
+    win_noju_service();
+}
 extern SDL_Window *window; // global in unix_display.c; NULL when headless
 
 // A failed wait returns immediately, so it is reported once from this control thread (never the render
@@ -81,7 +86,7 @@ static DWORD wait_audio_stop(DWORD timeout_ms) {
     DWORD wait;
     for (;;) {
         if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) return WAIT_OBJECT_0;
-        win_noju_service();
+        service_native_controls();
         ULONGLONG elapsed = GetTickCount64() - start;
         if (elapsed >= timeout_ms) return WAIT_TIMEOUT;
         wait = WaitForMultipleObjects(2, events, FALSE, timeout_ms - (DWORD)elapsed);
@@ -188,7 +193,7 @@ static unsigned __stdcall run_native_audio(void *unused) {
         if (midi_input_id >= 0) {
             for (;;) {
                 if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) break;
-                win_noju_service();
+                service_native_controls();
                 DWORD wait = win_midi_wait_rx_or_control(audio_stop_event, &audio_stop_requested,
                                                        audio_control_event);
                 if (wait == WAIT_OBJECT_0) break;
@@ -488,6 +493,7 @@ int main(int argc, char **argv) {
         goto midi_exit;
     }
     win_noju_bind_wake(audio_control_event);
+    win_midi_bind_control(audio_control_event);
     audio_stop_event = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (!audio_stop_event) {
         DWORD error = GetLastError();
@@ -528,6 +534,7 @@ audio_exit:
 
 midi_exit:
     win_noju_bind_wake(NULL);
+    win_midi_bind_control(NULL);
     if (audio_control_event) CloseHandle(audio_control_event);
     stop_midi_owner(midi_thread);
     if (midi_ports_requested) {

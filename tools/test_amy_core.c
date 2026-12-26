@@ -201,7 +201,7 @@ static void assert_midi_loss_release(void) {
         assert(release_events[0].pedal == (inverted ? 127 : 0));
         assert(!AMY_IS_SET(release_events[0].midi_note));
         assert(!AMY_IS_SET(release_events[1].pedal));
-        assert(release_events[1].midi_note == 0 && release_events[1].velocity == 0);
+        assert(!AMY_IS_SET(release_events[1].midi_note) && release_events[1].velocity == 0);
     }
     instrument_set_flags(1, flags);
 }

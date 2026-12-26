@@ -22,6 +22,7 @@ static void exchange_midi_inputs(lv_timer_t *timer) {
 
 static void exchange_controls(lv_timer_t *timer) {
     (void)timer;
+    modula_midi_channel_view_sync(win_midi_channel());
     noju_control_snapshot snapshot;
     if (win_noju_read(revision, &snapshot)) {
         modula_noju_view_sync(&snapshot);
@@ -47,10 +48,11 @@ bool native_lvgl_init(bool report_volume) {
     if (!display_create_lvgl() || !unix_display_create_lvgl_pointer()) return false;
 
     tfb_active = 0;
-    lv_obj_t *midi_button;
+    lv_obj_t *midi_button, *midi_channel;
     lv_obj_t *screen = lv_screen_active();
-    if (!modula_noju_view_create(screen, &midi_button) ||
-        !modula_midi_input_view_create(screen, midi_button, win_midi_refresh_inputs)) return false;
+    if (!modula_noju_view_create(screen, &midi_button, &midi_channel) ||
+        !modula_midi_input_view_create(screen, midi_button, midi_channel,
+                                       win_midi_refresh_inputs, win_midi_request_channel)) return false;
     lv_timer_t *timer = lv_timer_create(exchange_controls, 16, NULL);
     if (!timer) return false;
     lv_timer_ready(timer);

@@ -68,6 +68,13 @@ void tulip_win_midi_drain(void);
 void tulip_win_midi_route(uint8_t *bytes, uint8_t length);
 void tulip_win_midi_release_notes(void);
 
+/* Modula routing. Main binds the existing audio-control wake for the
+ * lifetime of the UI and control owner. UI submits; audio control applies. */
+void win_midi_bind_control(HANDLE control);
+void win_midi_request_channel(uint8_t channel);
+uint8_t win_midi_channel(void);
+void win_midi_service_channel(void);
+
 /* Serialize AMY's mutable instrument and MIDI-mapping control state across
  * native input and the VM bindings. The audio render callback never takes it. */
 void tulip_win_amy_control_lock(void);
