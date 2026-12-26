@@ -3,7 +3,8 @@ param([string]$SkipAudioReason)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$output = Join-Path $root 'tulip/windows/build-coverage/native'
+$buildRoot = 'build-coverage/native'
+$output = Join-Path $root "tulip/windows/$buildRoot"
 $objects = Join-Path $output 'coverage/tulip/obj'
 $focused = Join-Path $output 'focused'
 $report = Join-Path $output 'report'
@@ -80,19 +81,29 @@ try {
     Invoke-Test 'module-overflow' $module @('overflow')
     Invoke-Test 'amy-core' $python @('tools/test_amy_core.py')
 
+    # Use current link inputs to keep old objects and notes out of the report after renames.
+    $objectPrefix = "$buildRoot/$env:MODULA_WINDOWS_TEST_OBJECTS/"
+    $nativeUnits = (Get-Content -Raw -LiteralPath (Join-Path $objects 'link-args.txt')) -split '\s+' |
+        Where-Object { $_.StartsWith("${objectPrefix}tulip/") -and $_.EndsWith('.o') } |
+        ForEach-Object { $_.Substring($objectPrefix.Length) -replace '\.o$', '.c' } |
+        Where-Object { $_ -notmatch '/(smallfont|bigfont|u8fontdata|u8g2_fonts)\.c$' }
+    $nativeCounters = @($nativeUnits | ForEach-Object {
+        $data = Join-Path $objects ($_ -replace '\.c$', '.gcda')
+        $notes = [IO.Path]::ChangeExtension($data, 'gcno')
+        if (Test-Path -LiteralPath $data -PathType Leaf) { $data }
+        elseif (Test-Path -LiteralPath $notes -PathType Leaf) { $notes }
+    })
+    if (!$nativeCounters.Count) { throw 'No coverage data or notes found for linked Windows objects.' }
+
     $summaryPath = Join-Path $report 'summary.json'
-    Invoke-Checked $reportPython @('-m', 'gcovr', '--root', $root, '--gcov-executable', 'gcov',
+    Invoke-Checked $reportPython (@('-m', 'gcovr', '--root', $root, '--gcov-executable', 'gcov',
         '--gcov-object-directory', $report,
         '--filter', '^tulip/(windows|shared)/', '--exclude', '/build-[^/]+/',
         '--exclude', '/(smallfont|bigfont|u8fontdata|u8g2_fonts)\.c$',
         '--html-title', $title, '--html-details', (Join-Path $report 'index.html'),
-        '--json-summary', $summaryPath, '--print-summary', $objects, $focused)
+        '--json-summary', $summaryPath, '--print-summary', $focused) + $nativeCounters)
     $summary = Get-Content -Raw $summaryPath | ConvertFrom-Json
     $measured = @($summary.files | ForEach-Object { $_.filename.Replace('\', '/') })
-    $nativeObjects = Join-Path $objects 'tulip'
-    $nativeUnits = Get-ChildItem -LiteralPath $nativeObjects -Recurse -File -Filter '*.o' |
-        ForEach-Object { (($_.FullName.Substring($objects.Length + 1)) -replace '\.o$', '.c').Replace('\', '/') } |
-        Where-Object { $_ -notmatch '/(smallfont|bigfont|u8fontdata|u8g2_fonts)\.c$' }
     $espSources = Get-ChildItem 'tulip/esp32s3/*' -File -Include 'native_*.c', 'esp32s3_display.c', 'gt911_touchscreen.c' |
         ForEach-Object { "tulip/esp32s3/$($_.Name)" }
     $unmeasured = @($nativeUnits + $espSources | Sort-Object -Unique | Where-Object { $_ -notin $measured })

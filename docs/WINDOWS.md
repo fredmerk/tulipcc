@@ -149,7 +149,9 @@ returns a nonzero status even when the command produces a report.
 Open `tulip/windows/build-coverage/native/report/index.html` for line and
 branch coverage. The same directory holds case logs, `test-status.txt`,
 `summary.json`, and `unmeasured-sources.txt`. Each run clears its prior coverage
-counters. Run one measurement at a time per checkout because the counters and
+counters and uses the current native link inputs to select counters and notes.
+Objects and notes left behind by a source rename stay outside the report.
+Run one measurement at a time per checkout because the counters and
 reports share a directory. The existing Windows smoke, WinMM MIDI, module
 lifecycle and checked AMY core/NOJU tests run against isolated coverage objects
 or executables.
