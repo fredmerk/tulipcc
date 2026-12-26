@@ -7,6 +7,7 @@
 #include "amy.h"
 #include "display.h"
 #include "modula/module.h"
+#include "modula_ui/midi_input_view.h"
 #include "win_midi.h"
 #include "win_noju.h"
 
@@ -198,6 +199,64 @@ static bool has_label(const char *text) {
     return false;
 }
 
+static lv_obj_t *visible_label(lv_obj_t *parent, const char *text) {
+    if (lv_obj_has_flag(parent, LV_OBJ_FLAG_HIDDEN)) return NULL;
+    if (lv_obj_check_type(parent, &lv_label_class) && !strcmp(lv_label_get_text(parent), text))
+        return parent;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(parent); ++i) {
+        lv_obj_t *found = visible_label(lv_obj_get_child(parent, i), text);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static void test_midi_input_view(void) {
+    HANDLE ready, worker;
+    assert(win_midi_begin(-1, -1, true, &ready, &worker));
+    assert(WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0);
+    modula_midi_inputs actual;
+    for (unsigned i = 0; !win_midi_read_inputs(0, &actual); ++i) {
+        assert(i < 2000);
+        Sleep(1);
+    }
+
+    modula_midi_inputs fixture = {.revision = UINT32_MAX, .total = 2,
+                                  .names = {"Keyboard"}, .active_name = "Opened keyboard"};
+    lv_obj_t *screen = lv_screen_active();
+    lv_indev_t *device = lv_indev_get_next(NULL);
+    modula_midi_input_view_sync(&fixture, MODULA_MIDI_UNASSIGNED, -1, true);
+    assert(visible_label(screen, "Unassigned"));
+    assert(!visible_label(screen, "0  Keyboard\n1  Unavailable"));
+    pointer_at(device, 575, 30, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 575, 30, LV_INDEV_STATE_RELEASED);
+    lv_obj_update_layout(screen);
+    assert(visible_label(screen, "0  Keyboard\n1  Unavailable"));
+    modula_midi_input_view_sync(&fixture, MODULA_MIDI_ACTIVE, 1, true);
+    assert(visible_label(screen, "Active input 1: Opened keyboard"));
+    pointer_at(device, 941, 82, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 941, 82, LV_INDEV_STATE_RELEASED);
+    assert(visible_label(screen, "Refreshing"));
+    assert(visible_label(screen, "Active input 1: Opened keyboard"));
+    for (unsigned i = 0; !win_midi_read_inputs(actual.revision, &actual); ++i) {
+        assert(i < 2000);
+        Sleep(1);
+    }
+    fixture.revision--;
+    fixture.total = 0;
+    modula_midi_input_view_sync(&fixture, MODULA_MIDI_ACTIVE, 1, true);
+    assert(visible_label(screen, "No MIDI input devices found"));
+    assert(visible_label(screen, "Refresh"));
+    modula_midi_input_view_sync(&fixture, MODULA_MIDI_UNAVAILABLE, 1, false);
+    assert(visible_label(screen, "MIDI input 1 unavailable"));
+    assert(visible_label(screen, "MIDI discovery unavailable"));
+    pointer_at(device, 575, 30, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 575, 30, LV_INDEV_STATE_RELEASED);
+    assert(!visible_label(screen, "MIDI discovery unavailable"));
+    win_midi_request_stop();
+    assert(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0 && win_midi_finish_stop());
+    puts("PASS: MIDI popup, active and unavailable status, and pointer refresh");
+}
+
 static void check_readback(const noju_control_snapshot *state) {
     tulip_win_amy_control_lock();
     assert(modula_noju_current_preset() == state->preset);
@@ -322,6 +381,9 @@ static void test_active_sliders(void) {
     assert(visible_value(NOJU_PARAM_TONE_A_ATTACK_MS) == 480);
 
     memset(&render_cost, 0, sizeof(render_cost));
+    HANDLE midi_ready, midi_worker;
+    assert(win_midi_begin(-1, -1, true, &midi_ready, &midi_worker));
+    assert(WaitForSingleObject(midi_ready, 5000) == WAIT_OBJECT_0);
     HANDLE thread = CreateThread(NULL, 0, render_worker, NULL, 0, NULL);
     assert(thread);
     lv_indev_t *device = lv_indev_get_next(NULL);
@@ -339,6 +401,7 @@ static void test_active_sliders(void) {
         {NOJU_PARAM_TONE_A_DETUNE, 5}, {NOJU_PARAM_TONE_B_PULSE_WIDTH, 55},
     };
     for (unsigned i = 0; i < 64; ++i) {
+        if (i % 16 == 0) assert(win_midi_refresh_inputs());
         int before = visible_value(NOJU_PARAM_TONE_A_PAN);
         int x = i % 2 ? 578 : 482;
         LARGE_INTEGER start = now();
@@ -385,6 +448,10 @@ static void test_active_sliders(void) {
     }
     const double cpu_percent = (process_ticks() - cpu) * 10.0 / elapsed_us(start_run);
     join(render_stop, thread);
+    modula_midi_inputs discovered;
+    assert(win_midi_read_inputs(0, &discovered) && discovered.revision > 1);
+    win_midi_request_stop();
+    assert(WaitForSingleObject(midi_worker, 5000) == WAIT_OBJECT_0 && win_midi_finish_stop());
     for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
         const struct synthinfo *osc = synth[voice_to_base_osc[voices[v]]];
         assert(osc->note_on_clock == onset[v] && !AMY_IS_SET(osc->note_off_clock));
@@ -523,6 +590,7 @@ int main(void) {
     render(40);
     assert(pick_preset(NOJU_PRESET_PAD).preset == NOJU_PRESET_PAD);
     test_active_sliders();
+    test_midi_input_view();
     join(owner_stop, owner);
     CloseHandle(owner_stop);
     CloseHandle(owner_wake);

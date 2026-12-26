@@ -17,7 +17,13 @@ typedef struct {
 
 static midi_queue rx = { .lock = SRWLOCK_INIT }, tx = { .lock = SRWLOCK_INIT };
 static HANDLE worker, ready, stop, rx_pending, tx_pending;
-static int input_id, output_id;
+static int input_id = -1, output_id;
+static bool discovery_enabled;
+static DWORD worker_id;
+static volatile LONG refresh_requested;
+static SRWLOCK inputs_lock = SRWLOCK_INIT;
+static modula_midi_inputs published_inputs;
+static uint32_t inputs_revision;
 static volatile LONG running, input_dropped, output_dropped, output_sent, errors;
 static volatile LONG rx_notification_error, tx_notification_error;
 static volatile LONG stop_requested, ports_released;
@@ -185,13 +191,20 @@ unsigned win_midi_device_count(bool input) {
     return input ? midiInGetNumDevs() : midiOutGetNumDevs();
 }
 
+static bool input_name(UINT_PTR device, char name[WIN_MIDI_DEVICE_NAME_BYTES]) {
+    MIDIINCAPSW info = {0};
+    if (midiInGetDevCapsW(device, &info, sizeof(info)) != MMSYSERR_NOERROR) return false;
+    info.szPname[MAXPNAMELEN - 1] = 0;
+    if (!WideCharToMultiByte(CP_UTF8, 0, info.szPname, -1, name,
+                             WIN_MIDI_DEVICE_NAME_BYTES, NULL, NULL)) return false;
+    for (char *c = name; *c; ++c)
+        if ((unsigned char)*c < 32) *c = ' ';
+    return name[0] != 0;
+}
+
 bool win_midi_device_name(bool input, unsigned index, char name[WIN_MIDI_DEVICE_NAME_BYTES]) {
     if (!name || index >= win_midi_device_count(input)) return false;
-    if (input) {
-        MIDIINCAPSW info;
-        return midiInGetDevCapsW(index, &info, sizeof(info)) == MMSYSERR_NOERROR &&
-            WideCharToMultiByte(CP_UTF8, 0, info.szPname, -1, name, WIN_MIDI_DEVICE_NAME_BYTES, NULL, NULL) > 0;
-    }
+    if (input) return input_name(index, name);
     MIDIOUTCAPSW info;
     return midiOutGetDevCapsW(index, &info, sizeof(info)) == MMSYSERR_NOERROR &&
         WideCharToMultiByte(CP_UTF8, 0, info.szPname, -1, name, WIN_MIDI_DEVICE_NAME_BYTES, NULL, NULL) > 0;
@@ -226,6 +239,40 @@ static void midi_worker_failed(void) {
     ReleaseSRWLockExclusive(&rx.lock);
 }
 
+typedef struct {
+    modula_midi_inputs catalog;
+    unsigned next;
+    bool counting_done;
+} input_scan;
+
+/* At most one potentially blocking driver call per turn. RX and TX are
+ * serviced before advancing the scan. Driver calls run outside all locks. */
+static void scan_inputs_step(input_scan *scan, HMIDIIN opened_input) {
+    if (!scan->counting_done) {
+        scan->catalog.total = win_midi_device_count(true);
+        scan->next = 0;
+        scan->counting_done = true;
+        return;
+    }
+    if (scan->next < scan->catalog.total && scan->next < MODULA_MIDI_INPUT_LIMIT) {
+        unsigned index = scan->next++;
+        char *name = scan->catalog.names[index];
+        if (!input_name(index, name)) name[0] = 0;
+        return;
+    }
+    if (opened_input && !scan->catalog.active_name[0]) {
+        if (!input_name((UINT_PTR)opened_input, scan->catalog.active_name))
+            scan->catalog.active_name[0] = 0;
+    }
+    AcquireSRWLockExclusive(&inputs_lock);
+    if (++inputs_revision == 0) ++inputs_revision;
+    scan->catalog.revision = inputs_revision;
+    published_inputs = scan->catalog;
+    InterlockedExchange(&refresh_requested, 0);
+    ReleaseSRWLockExclusive(&inputs_lock);
+    scan->counting_done = false;
+}
+
 static DWORD WINAPI run_midi_worker(void *unused) {
     (void)unused;
     HMIDIIN input = NULL;
@@ -252,6 +299,7 @@ static DWORD WINAPI run_midi_worker(void *unused) {
     }
 
     HANDLE events[] = { stop, output ? tx_pending : NULL };
+    input_scan scan = {0};
     while (started && !read_counter(&stop_requested)) {
         if (!read_counter(&running)) {
             // Traffic is closed. Main requests port shutdown after the audio owner exits.
@@ -270,9 +318,12 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             break;
         }
         // A bounded timeout detects failed TX or stop signals; it never
-        // services the queues. A work wake services both bounded batches.
-        DWORD wait = MsgWaitForMultipleObjectsEx(output ? 2 : 1, events,
-            output ? 250 : 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        // services the queues unless a scan is in progress. A work wake
+        // services both bounded batches.
+        bool refresh = discovery_enabled && read_counter(&refresh_requested);
+        DWORD timeout = input && !output ? 100 : STOP_CHECK_MS;
+        DWORD wait = MsgWaitForMultipleObjectsEx(output ? 2 : 1, events, refresh ? 0 : timeout,
+                                                 QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (wait == WAIT_FAILED) {
             DWORD error = GetLastError();
             midi_worker_failed();
@@ -285,7 +336,7 @@ static DWORD WINAPI run_midi_worker(void *unused) {
         ++worker_wakes;
         if (wait == WAIT_TIMEOUT) ++worker_timeouts;
 #endif
-        if (wait == WAIT_TIMEOUT || read_counter(&tx_notification_error)) continue;
+        if ((wait == WAIT_TIMEOUT && !refresh) || read_counter(&tx_notification_error)) continue;
         for (unsigned i = 0; i < BATCH_SIZE && PeekMessage(&event, NULL, 0, 0, PM_REMOVE); ++i) {
             if (event.message == MM_MIM_ERROR) InterlockedIncrement(&errors);
             if (event.message != MM_MIM_DATA) continue;
@@ -306,6 +357,11 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             if (midiOutShortMsg(output, packed)) InterlockedIncrement(&errors);
             else InterlockedIncrement(&output_sent);
         }
+        if (refresh && !read_counter(&stop_requested) && read_counter(&running) &&
+            !read_counter(&tx_notification_error) &&
+            (!input || !PeekMessage(&event, NULL, MM_MIM_DATA, MM_MIM_DATA, PM_NOREMOVE)) &&
+            (!output || WaitForSingleObject(tx_pending, 0) == WAIT_TIMEOUT))
+            scan_inputs_step(&scan, input);
     }
     bool input_closed = true, output_closed = true;
     if (input) {
@@ -331,12 +387,17 @@ static DWORD WINAPI run_midi_worker(void *unused) {
     return 0;
 }
 
-bool win_midi_begin(int input, int output, HANDLE *readiness, HANDLE *owner) {
+bool win_midi_begin(int input, int output, bool discover, HANDLE *readiness, HANDLE *owner) {
     *readiness = *owner = NULL;
     if (worker || stop || ready || rx_pending || tx_pending || input < -1 || output < -1) return false;
-    if (input < 0 && output < 0) return true;
     input_id = input;
     output_id = output;
+    discovery_enabled = discover;
+    if (input < 0 && output < 0 && !discover) return true;
+    AcquireSRWLockExclusive(&inputs_lock);
+    published_inputs = (modula_midi_inputs){0};
+    ReleaseSRWLockExclusive(&inputs_lock);
+    InterlockedExchange(&refresh_requested, discover);
     InterlockedExchange(&input_dropped, 0);
     InterlockedExchange(&output_dropped, 0);
     InterlockedExchange(&output_sent, 0);
@@ -351,7 +412,7 @@ bool win_midi_begin(int input, int output, HANDLE *readiness, HANDLE *owner) {
     if (ready && (input < 0 || rx_pending) && output >= 0) tx_pending = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (ready && (input < 0 || rx_pending) && (output < 0 || tx_pending)) {
         InterlockedExchange(&running, SESSION_STARTING);
-        worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, NULL);
+        worker = CreateThread(NULL, 0, run_midi_worker, NULL, 0, &worker_id);
     }
     if (!worker) {
         DWORD error = GetLastError();
@@ -366,6 +427,27 @@ bool win_midi_begin(int input, int output, HANDLE *readiness, HANDLE *owner) {
 
 bool win_midi_is_ready(void) {
     return (read_counter(&running) & SESSION_READY) != 0;
+}
+
+bool win_midi_refresh_inputs(void) {
+    if (!discovery_enabled || !win_midi_is_ready()) return false;
+    if (!InterlockedExchange(&refresh_requested, 1))
+        PostThreadMessage(worker_id, WM_NULL, 0, 0); // The bounded wait also checks the flag.
+    return true;
+}
+
+bool win_midi_read_inputs(uint32_t revision, modula_midi_inputs *inputs) {
+    if (!TryAcquireSRWLockShared(&inputs_lock)) return false;
+    bool changed = revision != published_inputs.revision;
+    if (changed) *inputs = published_inputs;
+    ReleaseSRWLockShared(&inputs_lock);
+    return changed;
+}
+
+modula_midi_input_state win_midi_input_status(int *port) {
+    *port = input_id;
+    if (input_id < 0) return MODULA_MIDI_UNASSIGNED;
+    return (read_counter(&running) & INPUT_ACTIVE) ? MODULA_MIDI_ACTIVE : MODULA_MIDI_UNAVAILABLE;
 }
 
 void win_midi_quiesce(void) {

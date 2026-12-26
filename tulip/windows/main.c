@@ -473,12 +473,14 @@ int main(int argc, char **argv) {
     }
 
     HANDLE midi_ready, midi_thread;
-    if (!win_midi_begin(midi_input_id, midi_output_id, &midi_ready, &midi_thread)) {
+    bool midi_ports_requested = midi_input_id >= 0 || midi_output_id >= 0;
+    if (!win_midi_begin(midi_input_id, midi_output_id, true, &midi_ready, &midi_thread) && midi_ports_requested) {
         fprintf(stderr, "Could not start requested MIDI ports\n");
         win_exit_code = 1;
         goto midi_exit;
     }
-    if (!wait_for_midi_ready(midi_ready, midi_thread)) goto midi_exit;
+    // Discovery alone is optional. Only requested ports gate audio startup.
+    if (midi_ports_requested && !wait_for_midi_ready(midi_ready, midi_thread)) goto midi_exit;
     audio_control_event = CreateEvent(NULL, FALSE, FALSE, NULL);
     if (!audio_control_event) {
         fprintf(stderr, "Unable to create native audio control event (%lu)\n", (unsigned long)GetLastError());
@@ -528,7 +530,7 @@ midi_exit:
     win_noju_bind_wake(NULL);
     if (audio_control_event) CloseHandle(audio_control_event);
     stop_midi_owner(midi_thread);
-    if (midi_input_id >= 0 || midi_output_id >= 0) {
+    if (midi_ports_requested) {
         win_midi_stats stats = win_midi_get_stats();
         fprintf(stderr, "MIDI: input_dropped=%u output_dropped=%u sent=%u driver_errors=%u\n",
                 stats.input_dropped, stats.output_dropped, stats.output_sent, stats.driver_errors);

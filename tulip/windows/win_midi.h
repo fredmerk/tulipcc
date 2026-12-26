@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <windows.h>
+#include "../shared/modula_ui/midi_inputs.h"
 
 typedef struct {
     uint32_t timestamp_ms; /* Windows message-post time, modulo 2^32 */
@@ -24,13 +25,14 @@ typedef enum {
     WIN_MIDI_EMPTY, WIN_MIDI_MESSAGE, WIN_MIDI_INPUT_LOST
 } win_midi_input;
 
-enum { WIN_MIDI_DEVICE_NAME_BYTES = 128 };
+enum { WIN_MIDI_DEVICE_NAME_BYTES = MODULA_MIDI_NAME_BYTES };
 unsigned win_midi_device_count(bool input);
 bool win_midi_device_name(bool input, unsigned index, char name[WIN_MIDI_DEVICE_NAME_BYTES]);
 
 /* Main owns lifecycle calls for one session. -1 disables a direction.
  * Begin returns borrowed readiness and worker handles, both NULL with no
- * ports. Check readiness after its event fires. Quiesce closes traffic before
+ * ports or discovery. Discovery uses the same worker even with no open ports.
+ * Check readiness after its event fires. Quiesce closes traffic before
  * audio teardown. Request stop after the RX consumer exits. Finish releases
  * handles only after the worker confirms port release and exits. Call finish
  * even if begin failed, to release handles allocated before the failure.
@@ -40,8 +42,12 @@ bool win_midi_device_name(bool input, unsigned index, char name[WIN_MIDI_DEVICE_
  * work on an empty transition. Success means queued. The worker may wait
  * for the short TX queue lock. Finish discards pending messages. */
 void win_midi_list(void);
-bool win_midi_begin(int input, int output, HANDLE *readiness, HANDLE *owner);
+bool win_midi_begin(int input, int output, bool discover, HANDLE *readiness, HANDLE *owner);
 bool win_midi_is_ready(void);
+/* SDL owner only. These never query a driver or wait for the worker. */
+bool win_midi_refresh_inputs(void);
+bool win_midi_read_inputs(uint32_t revision, modula_midi_inputs *inputs);
+modula_midi_input_state win_midi_input_status(int *port);
 void win_midi_quiesce(void);
 void win_midi_request_stop(void);
 bool win_midi_finish_stop(void);

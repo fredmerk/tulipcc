@@ -2,12 +2,23 @@
 #include <stdio.h>
 #include <SDL.h>
 #include "display.h"
+#include "modula_ui/midi_input_view.h"
 #include "modula_ui/noju_view.h"
+#include "win_midi.h"
 #include "win_noju.h"
 
 static bool report_changes;
 static uint32_t revision;
 static unsigned master_volume;
+static modula_midi_inputs midi_inputs;
+
+static void exchange_midi_inputs(lv_timer_t *timer) {
+    (void)timer;
+    win_midi_read_inputs(midi_inputs.revision, &midi_inputs);
+    int port;
+    modula_midi_input_state state = win_midi_input_status(&port);
+    modula_midi_input_view_sync(&midi_inputs, state, port, win_midi_is_ready());
+}
 
 static void exchange_controls(lv_timer_t *timer) {
     (void)timer;
@@ -30,14 +41,18 @@ static void exchange_controls(lv_timer_t *timer) {
 bool native_lvgl_init(bool report_volume) {
     report_changes = report_volume;
     revision = 0;
+    midi_inputs = (modula_midi_inputs){0};
     lv_init();
     lv_tick_set_cb(SDL_GetTicks);
     if (!display_create_lvgl() || !unix_display_create_lvgl_pointer()) return false;
 
     tfb_active = 0;
-    if (!modula_noju_view_create(lv_screen_active())) return false;
+    lv_obj_t *midi_button;
+    lv_obj_t *screen = lv_screen_active();
+    if (!modula_noju_view_create(screen, &midi_button) ||
+        !modula_midi_input_view_create(screen, midi_button, win_midi_refresh_inputs)) return false;
     lv_timer_t *timer = lv_timer_create(exchange_controls, 16, NULL);
     if (!timer) return false;
     lv_timer_ready(timer);
-    return true;
+    return lv_timer_create(exchange_midi_inputs, 100, NULL) != NULL;
 }

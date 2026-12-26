@@ -4,6 +4,7 @@
 #include <mmsystem.h>
 #include <stdbool.h>
 #include <assert.h>
+#include <wchar.h>
 
 static bool use_real_driver;
 static HANDLE input_start_entered, input_start_continue;
@@ -11,6 +12,29 @@ static HANDLE output_close_entered, output_close_continue, retention_entered;
 static MMRESULT input_start_result, input_close_result, output_close_result;
 static volatile LONG input_closes, output_closes;
 static DWORD retained_callback_thread;
+static bool mock_discovery;
+static volatile LONG mock_device_count;
+static DWORD discovery_test_thread;
+static HANDLE discovery_entered, discovery_continue;
+enum { OPENED_INPUT = 0x1000 };
+
+static UINT WINAPI test_input_count(void) {
+    if (!mock_discovery) return midiInGetNumDevs();
+    assert(GetCurrentThreadId() != discovery_test_thread);
+    if (discovery_entered) {
+        assert(SetEvent(discovery_entered));
+        assert(WaitForSingleObject(discovery_continue, 5000) == WAIT_OBJECT_0);
+    }
+    return InterlockedCompareExchange(&mock_device_count, 0, 0);
+}
+
+static MMRESULT WINAPI test_input_caps(UINT_PTR device, LPMIDIINCAPSW info, UINT size) {
+    if (!mock_discovery) return midiInGetDevCapsW(device, info, size);
+    assert(GetCurrentThreadId() != discovery_test_thread && size == sizeof(*info));
+    if (device == 1) return MMSYSERR_NODRIVER;
+    wcscpy(info->szPname, device == OPENED_INPUT ? L"Opened keyboard" : L"Scan\nkeyboard");
+    return MMSYSERR_NOERROR;
+}
 
 static MMRESULT WINAPI test_input_open(LPHMIDIIN input, UINT id, DWORD_PTR callback,
                                        DWORD_PTR instance, DWORD flags) {
@@ -19,7 +43,7 @@ static MMRESULT WINAPI test_input_open(LPHMIDIIN input, UINT id, DWORD_PTR callb
         assert(flags == CALLBACK_THREAD && callback == GetCurrentThreadId());
         retained_callback_thread = (DWORD)callback;
     }
-    *input = (HMIDIIN)(UINT_PTR)1;
+    *input = (HMIDIIN)(UINT_PTR)(mock_discovery ? OPENED_INPUT : 1);
     return MMSYSERR_NOERROR;
 }
 static MMRESULT WINAPI test_input_start(HMIDIIN input) {
@@ -46,6 +70,8 @@ static MMRESULT WINAPI test_input_close(HMIDIIN input) {
 #define midiInStop test_input_stop
 #define midiInReset test_input_reset
 #define midiInClose test_input_close
+#define midiInGetNumDevs test_input_count
+#define midiInGetDevCapsW test_input_caps
 
 /* A successful no-op driver boundary, with an optional regression gate at
  * a selected submission to test the worker's batch and shutdown ordering. */
@@ -192,7 +218,7 @@ static void win_midi_stop(void) {
 
 static bool win_midi_start(int input, int output) {
     HANDLE readiness, thread;
-    if (win_midi_begin(input, output, &readiness, &thread)) {
+    if (win_midi_begin(input, output, false, &readiness, &thread)) {
         if (!thread) return true;
         const HANDLE signals[] = { readiness, thread };
         if (WaitForMultipleObjects(2, signals, FALSE, 5000) == WAIT_OBJECT_0 && win_midi_is_ready())
@@ -574,7 +600,7 @@ static void test_cancellation_and_release(void) {
     input_start_continue = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(input_start_entered && input_start_continue);
     HANDLE readiness, thread;
-    assert(win_midi_begin(0, 0, &readiness, &thread));
+    assert(win_midi_begin(0, 0, false, &readiness, &thread));
     assert(WaitForSingleObject(input_start_entered, 5000) == WAIT_OBJECT_0);
     assert(WaitForSingleObject(readiness, 0) == WAIT_TIMEOUT && !win_midi_is_ready());
     win_midi_quiesce();
@@ -608,7 +634,7 @@ static void test_cancellation_and_release(void) {
     win_midi_request_stop();
     assert(WaitForSingleObject(output_close_entered, 5000) == WAIT_OBJECT_0);
     assert(!win_midi_finish_stop() && rx_pending && tx_pending);
-    assert(!win_midi_begin(0, 0, &readiness, &thread));
+    assert(!win_midi_begin(0, 0, false, &readiness, &thread));
     assert(SetEvent(output_close_continue));
     win_midi_stop();
     assert(!worker && !rx_pending && !tx_pending);
@@ -632,7 +658,7 @@ static void test_failed_close_retains_session(void) {
     assert(WaitForSingleObject(worker, 0) == WAIT_TIMEOUT);
     assert(win_midi_get_stats().driver_errors == 1);
     HANDLE readiness, thread;
-    assert(!win_midi_begin(0, 0, &readiness, &thread));
+    assert(!win_midi_begin(0, 0, false, &readiness, &thread));
     puts("PASS: failed close retains the MIDI session and rejects restart");
 }
 
@@ -682,9 +708,97 @@ static void test_late_rx_after_failed_input_close(void) {
     assert(GetThreadId(worker) == retained_callback_thread);
     assert(WaitForSingleObject(worker, 0) == WAIT_TIMEOUT);
     HANDLE readiness, thread;
-    assert(!win_midi_begin(0, 0, &readiness, &thread));
+    assert(!win_midi_begin(0, 0, false, &readiness, &thread));
     CloseHandle(audio_shutdown);
     puts("PASS: retained input worker discards late RX without publication or routing");
+}
+
+static void await_catalog(uint32_t revision, modula_midi_inputs *catalog) {
+    ULONGLONG start = GetTickCount64();
+    while (!win_midi_read_inputs(revision, catalog)) {
+        assert(GetTickCount64() - start < 5000);
+        Sleep(1);
+    }
+}
+
+static uint64_t worker_cpu_ticks(HANDLE thread) {
+    FILETIME created, exited, kernel, user;
+    assert(GetThreadTimes(thread, &created, &exited, &kernel, &user));
+    return ((uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime) +
+           ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime);
+}
+
+static void test_input_discovery(void) {
+    mock_discovery = true;
+    discovery_test_thread = GetCurrentThreadId();
+    InterlockedExchange(&mock_device_count, MODULA_MIDI_INPUT_LIMIT + 1);
+    HANDLE readiness, thread;
+    int port;
+    modula_midi_inputs catalog;
+    assert(win_midi_begin(-1, -1, true, &readiness, &thread));
+    assert(WaitForSingleObject(readiness, 5000) == WAIT_OBJECT_0 && win_midi_is_ready());
+    assert(win_midi_input_status(&port) == MODULA_MIDI_UNASSIGNED && port == -1);
+    await_catalog(0, &catalog);
+    assert(catalog.total == MODULA_MIDI_INPUT_LIMIT + 1);
+    assert(!strcmp(catalog.names[0], "Scan keyboard") && !catalog.names[1][0]);
+    assert(catalog.names[MODULA_MIDI_INPUT_LIMIT - 1][0]);
+    ULONG64 cycles_before, cycles_after;
+    uint64_t before = worker_cpu_ticks(thread);
+    assert(QueryThreadCycleTime(thread, &cycles_before));
+    Sleep(1000);
+    assert(QueryThreadCycleTime(thread, &cycles_after));
+    printf("Discovery-only worker CPU over 1 s idle: %.3f ms, %llu cycles\n",
+           (worker_cpu_ticks(thread) - before) / 10000.0, (unsigned long long)(cycles_after - cycles_before));
+    LARGE_INTEGER freq, start, end;
+    assert(QueryPerformanceFrequency(&freq) && QueryPerformanceCounter(&start));
+    before = worker_cpu_ticks(thread);
+    assert(QueryThreadCycleTime(thread, &cycles_before));
+    for (unsigned i = 0; i < 64; ++i) {
+        assert(win_midi_refresh_inputs());
+        await_catalog(catalog.revision, &catalog);
+    }
+    assert(QueryPerformanceCounter(&end));
+    assert(QueryThreadCycleTime(thread, &cycles_after));
+    printf("64 discovery refreshes with 32 mock inputs: %.3f ms worker CPU, %llu cycles, %.2f ms mean wall\n",
+           (worker_cpu_ticks(thread) - before) / 10000.0,
+           (unsigned long long)(cycles_after - cycles_before),
+           (end.QuadPart - start.QuadPart) * 1000.0 / freq.QuadPart / 64);
+    win_midi_stop();
+
+    discovery_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
+    discovery_continue = CreateEvent(NULL, FALSE, FALSE, NULL);
+    assert(discovery_entered && discovery_continue);
+    assert(win_midi_begin(1, -1, true, &readiness, &thread));
+    assert(WaitForSingleObject(readiness, 5000) == WAIT_OBJECT_0 && win_midi_is_ready());
+    assert(WaitForSingleObject(discovery_entered, 5000) == WAIT_OBJECT_0);
+    assert(win_midi_input_status(&port) == MODULA_MIDI_ACTIVE && port == 1);
+    assert(!win_midi_read_inputs(0, &catalog));
+    assert(SetEvent(discovery_continue));
+    await_catalog(0, &catalog);
+    assert(!strcmp(catalog.active_name, "Opened keyboard") && !catalog.names[port][0]);
+    LONG closes = InterlockedCompareExchange(&input_closes, 0, 0);
+    InterlockedExchange(&mock_device_count, 0);
+    assert(win_midi_refresh_inputs());
+    assert(WaitForSingleObject(discovery_entered, 5000) == WAIT_OBJECT_0);
+    assert(!win_midi_read_inputs(catalog.revision, &catalog));
+    assert(win_midi_input_status(&port) == MODULA_MIDI_ACTIVE && port == 1);
+    assert(PostThreadMessage(GetThreadId(thread), MM_MIM_DATA, OPENED_INPUT, 0x00643c90));
+    assert(win_midi_refresh_inputs()); // Coalesce while the driver is blocked.
+    assert(SetEvent(discovery_continue));
+    await_catalog(catalog.revision, &catalog);
+    assert(catalog.total == 0 && !strcmp(catalog.active_name, "Opened keyboard"));
+    win_midi_message note;
+    assert(win_midi_receive(&note) == WIN_MIDI_MESSAGE && note.bytes[1] == 60);
+    assert(InterlockedCompareExchange(&input_closes, 0, 0) == closes);
+    win_midi_quiesce();
+    assert(win_midi_input_status(&port) == MODULA_MIDI_UNAVAILABLE && port == 1);
+    assert(!win_midi_refresh_inputs());
+    win_midi_stop();
+    CloseHandle(discovery_entered);
+    CloseHandle(discovery_continue);
+    discovery_entered = discovery_continue = NULL;
+    mock_discovery = false;
+    puts("PASS: MIDI discovery, active handle identity, refresh and queued MIDI delivery");
 }
 
 int main(int argc, char **argv) {
@@ -716,6 +830,7 @@ int main(int argc, char **argv) {
 #endif
     test_partial_startup_cleanup();
     test_cancellation_and_release();
+    test_input_discovery();
     const uint8_t lengths[] = {3, 3, 3, 3, 2, 2, 3};
     for (unsigned family = 0; family < sizeof(lengths); ++family) {
         for (unsigned channel = 0; channel < 16; ++channel) {
