@@ -161,18 +161,6 @@ static noju_control_snapshot accept_batch(void) {
     return next;
 }
 
-static noju_control_snapshot pick_preset(noju_preset_id id) {
-    lv_obj_t *widget = find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30);
-    assert(widget);
-    uint32_t old = lv_dropdown_get_selected(widget);
-    lv_dropdown_set_selected(widget, id - NOJU_PRESET_INIT);
-    lv_obj_send_event(widget, LV_EVENT_VALUE_CHANGED, NULL);
-    assert(lv_dropdown_get_selected(widget) == old);
-    noju_control_snapshot state = accept_batch();
-    assert(lv_dropdown_get_selected(widget) + NOJU_PRESET_INIT == state.preset);
-    return state;
-}
-
 static void render(unsigned count) {
     while (count--) assert(amy_simple_fill_buffer());
 }
@@ -200,15 +188,120 @@ static void pointer_at(lv_indev_t *device, int x, int y, lv_indev_state_t state)
     lv_indev_read(device);
 }
 
+static bool has_label(const char *text) {
+    lv_obj_t *screen = lv_screen_active();
+    for (uint32_t i = 0; i < lv_obj_get_child_count(screen); ++i) {
+        lv_obj_t *child = lv_obj_get_child(screen, i);
+        if (lv_obj_check_type(child, &lv_label_class) && !strcmp(lv_label_get_text(child), text))
+            return true;
+    }
+    return false;
+}
+
+static void check_readback(const noju_control_snapshot *state) {
+    tulip_win_amy_control_lock();
+    assert(modula_noju_current_preset() == state->preset);
+    assert(modula_noju_is_edited() == state->edited);
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
+        unsigned value;
+        assert(modula_noju_get_parameter(i + 1, &value) && value == state->values[i]);
+    }
+    tulip_win_amy_control_unlock();
+
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
+        unsigned tone = i % 2;
+        int value = state->values[i];
+        bool disabled = false;
+        switch (i + 1) {
+        case NOJU_PARAM_TONE_A_CUTOFF_HZ:
+        case NOJU_PARAM_TONE_B_CUTOFF_HZ:
+            disabled = value == 0;
+            if (disabled) {
+                lv_obj_t *readout = lv_obj_get_sibling(control_widget(i + 1), -1);
+                assert(!strcmp(lv_label_get_text(readout), "Bypass"));
+                value = 100; // The slider rests at its minimum while bypassed.
+            }
+            break;
+        case NOJU_PARAM_TONE_A_RESONANCE_Q100:
+        case NOJU_PARAM_TONE_B_RESONANCE_Q100:
+            disabled = state->values[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1 + tone] == 0;
+            break;
+        case NOJU_PARAM_TONE_A_PULSE_WIDTH:
+        case NOJU_PARAM_TONE_B_PULSE_WIDTH:
+            disabled = state->values[NOJU_PARAM_TONE_A_WAVEFORM - 1 + tone] != NOJU_WAVE_PULSE;
+            break;
+        case NOJU_PARAM_TONE_A_DETUNE:
+        case NOJU_PARAM_TONE_B_DETUNE: value -= NOJU_DETUNE_CENTER; break;
+        case NOJU_PARAM_TONE_A_PITCH:
+        case NOJU_PARAM_TONE_B_PITCH: value -= NOJU_PITCH_CENTER; break;
+        }
+        assert(visible_value(i + 1) == value);
+        assert(lv_obj_has_state(control_widget(i + 1), LV_STATE_DISABLED) == disabled);
+    }
+    for (unsigned tone = 0; tone < 2; ++tone) {
+        lv_obj_t *curve = find_widget(lv_screen_active(), &lv_line_class, 755, 127 + 248 * tone);
+        assert(curve);
+        const lv_point_precise_t *points = lv_line_get_points(curve);
+        assert(points[1].x == 25 + state->values[NOJU_PARAM_TONE_A_ATTACK_MS - 1 + tone] * 50 / 5000);
+        assert(points[2].x == points[1].x + 32 + state->values[NOJU_PARAM_TONE_A_DECAY_MS - 1 + tone] * 38 / 5000);
+        assert(points[2].y == 29 - state->values[NOJU_PARAM_TONE_A_SUSTAIN - 1 + tone] * 27 / 100);
+        assert(points[3].x == 265 - state->values[NOJU_PARAM_TONE_A_RELEASE_MS - 1 + tone] * 65 / 5000);
+    }
+    assert(has_label("Preset edited") == state->edited);
+}
+
+static noju_control_snapshot pick_preset(noju_preset_id id) {
+    lv_obj_t *widget = find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30);
+    assert(widget);
+    uint32_t old = lv_dropdown_get_selected(widget);
+    lv_indev_t *device = lv_indev_get_next(NULL);
+    pointer_at(device, 345, 30, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 345, 30, LV_INDEV_STATE_RELEASED);
+    assert(lv_dropdown_is_open(widget));
+    lv_obj_t *list = lv_dropdown_get_list(widget);
+    lv_obj_update_layout(list);
+    lv_obj_t *options = lv_obj_get_child(list, 0);
+    lv_area_t area;
+    lv_obj_get_coords(options, &area);
+    int font_height = lv_font_get_line_height(lv_obj_get_style_text_font(options, LV_PART_MAIN));
+    int spacing = lv_obj_get_style_text_line_space(options, LV_PART_MAIN);
+    int y = area.y1 + font_height / 2 + (id - NOJU_PRESET_INIT) * (font_height + spacing);
+    pointer_at(device, 345, y, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 345, y, LV_INDEV_STATE_RELEASED);
+    assert(!lv_dropdown_is_open(widget));
+    assert(lv_dropdown_get_selected(widget) == old);
+    lv_refr_now(NULL);
+    flushed_pixels = 0;
+    lv_display_t *display = lv_display_get_default();
+    lv_display_add_event_cb(display, count_flush, LV_EVENT_FLUSH_START, NULL);
+    noju_control_snapshot state = accept_batch();
+    lv_refr_now(NULL);
+    lv_display_remove_event_cb_with_user_data(display, count_flush, NULL);
+    assert(flushed_pixels < H_RES * V_RES);
+    if (state.preset != old + NOJU_PRESET_INIT) {
+        assert(flushed_pixels);
+        printf("Changed preset draws %u pixels through the partial flush callback\n", flushed_pixels);
+    }
+    assert(lv_dropdown_get_selected(widget) + NOJU_PRESET_INIT == state.preset);
+    check_readback(&state);
+    return state;
+}
+
 static void test_active_sliders(void) {
     edit(NOJU_PARAM_TONE_A_WAVEFORM, NOJU_WAVE_SINE);
     edit(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_PULSE);
     noju_control_snapshot held = accept_batch();
     assert(held.values[NOJU_PARAM_TONE_B_WAVEFORM - 1] == NOJU_WAVE_PULSE);
-    uint8_t pedal[] = {0xb0, 64, 127};
-    tulip_win_midi_route(pedal, sizeof(pedal));
     chord(true);
     render(140);
+    noju_control_snapshot rejected = pick_preset(NOJU_PRESET_PLUCK);
+    assert(rejected.preset == NOJU_PRESET_PAD && rejected.recall_result == NOJU_RECALL_BUSY);
+    assert(rejected.edited && !memcmp(held.values, rejected.values, sizeof(held.values)));
+    assert(has_label("Release notes and sustain before recalling a preset."));
+
+    uint8_t pedal[] = {0xb0, 64, 127};
+    tulip_win_midi_route(pedal, sizeof(pedal));
+    render(1);
     chord(false);
     render(1);
     uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
@@ -219,8 +312,10 @@ static void test_active_sliders(void) {
         onset[v] = osc->note_on_clock;
         assert(AMY_IS_SET(onset[v]) && osc->status == SYNTH_AUDIBLE);
     }
-    held = pick_preset(NOJU_PRESET_BASS);
-    assert(held.preset == NOJU_PRESET_PAD && held.recall_result == NOJU_RECALL_BUSY);
+    rejected = pick_preset(NOJU_PRESET_BASS);
+    assert(rejected.preset == NOJU_PRESET_PAD && rejected.recall_result == NOJU_RECALL_BUSY);
+    assert(rejected.edited && !memcmp(held.values, rejected.values, sizeof(held.values)));
+    assert(has_label("Release notes and sustain before recalling a preset."));
     edit(NOJU_PARAM_TONE_A_ATTACK_MS, 1);
     held = accept_batch();
     assert(held.results[NOJU_PARAM_TONE_A_ATTACK_MS - 1] == NOJU_PARAM_BUSY);
@@ -311,6 +406,11 @@ int main(void) {
     assert(SDL_Init(SDL_INIT_TIMER | SDL_INIT_EVENTS) == 0);
     assert(display_init() && native_lvgl_init(false));
     lv_tick_set_cb(NULL);
+    lv_obj_update_layout(lv_screen_active());
+    lv_obj_t *preset = find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30);
+    assert(preset && lv_obj_has_state(preset, LV_STATE_DISABLED));
+    const char *waiting = lv_dropdown_get_text(preset);
+    assert(waiting && !strcmp(waiting, "Unavailable"));
 
     amy_config_t config = amy_default_config();
     config.audio = AMY_AUDIO_IS_NONE;
@@ -335,7 +435,17 @@ int main(void) {
     for (unsigned i = 0; i < 32 && lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_LEVEL),
                                                         LV_STATE_DISABLED); ++i) frame();
     assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_LEVEL), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(preset, LV_STATE_DISABLED) && lv_dropdown_get_text(preset) == NULL);
     assert(visible_value(NOJU_PARAM_TONE_A_LEVEL) == 30);
+    lv_indev_t *device = lv_indev_get_next(NULL);
+    lv_indev_set_read_cb(device, pointer_read);
+    const unsigned attacks[] = {12, 7, 3, 480};
+    for (noju_preset_id id = NOJU_PRESET_INIT; id <= NOJU_PRESET_PAD; ++id) {
+        noju_control_snapshot factory = pick_preset(id);
+        assert(factory.preset == id && factory.recall_result == NOJU_RECALL_OK && !factory.edited);
+        assert(factory.values[NOJU_PARAM_TONE_A_ATTACK_MS - 1] == attacks[id - NOJU_PRESET_INIT]);
+    }
+    assert(pick_preset(NOJU_PRESET_INIT).preset == NOJU_PRESET_INIT);
     uint32_t revision = snapshot().revision;
     amy_grab_render_lock();
     edit(NOJU_PARAM_TONE_A_LEVEL, 33);
@@ -349,7 +459,11 @@ int main(void) {
     frame();
     assert(state.values[NOJU_PARAM_TONE_A_LEVEL - 1] == 33);
     assert(visible_value(NOJU_PARAM_TONE_A_LEVEL) == 33);
+    assert(state.edited && has_label("Preset edited"));
+    edit(NOJU_PARAM_TONE_A_LEVEL, 30);
+    assert(!accept_batch().edited && !has_label("Preset edited"));
     lv_refr_now(NULL);
+    flushed_pixels = 0;
     lv_display_t *display = lv_display_get_default();
     lv_display_add_event_cb(display, count_flush, LV_EVENT_FLUSH_START, NULL);
     edit(NOJU_PARAM_TONE_A_DETUNE, 20);
@@ -359,8 +473,6 @@ int main(void) {
     printf("Single accepted slider edit: %u pixels through the partial flush callback\n", flushed_pixels);
     lv_display_remove_event_cb_with_user_data(display, count_flush, NULL);
 
-    lv_indev_t *device = lv_indev_get_next(NULL);
-    lv_indev_set_read_cb(device, pointer_read);
     pointer_at(device, 837, 32, LV_INDEV_STATE_PRESSED);
     pointer_at(device, 837, 32, LV_INDEV_STATE_RELEASED);
     assert(accept_batch().master == 0);
@@ -369,11 +481,20 @@ int main(void) {
     assert(accept_batch().master == 100);
     render(1);
 
+    assert(lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_CUTOFF_HZ), LV_STATE_DISABLED));
+    assert(lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_PULSE_WIDTH), LV_STATE_DISABLED));
     edit(NOJU_PARAM_TONE_A_CUTOFF_HZ, 2000);
     edit(NOJU_PARAM_TONE_A_PULSE_WIDTH, 32);
+    edit(NOJU_PARAM_TONE_A_LEVEL, 31);
     state = accept_batch();
-    assert(state.results[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1] == NOJU_PARAM_BYPASSED);
-    assert(state.results[NOJU_PARAM_TONE_A_PULSE_WIDTH - 1] == NOJU_PARAM_INAPPLICABLE);
+    assert(state.results[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1] == NOJU_PARAM_OK);
+    assert(state.results[NOJU_PARAM_TONE_A_PULSE_WIDTH - 1] == NOJU_PARAM_OK);
+    assert(state.values[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1] == 0);
+    assert(state.values[NOJU_PARAM_TONE_A_PULSE_WIDTH - 1] == 50);
+    assert(state.edited && has_label("Preset edited"));
+    state = pick_preset(NOJU_PRESET_INIT); // Re-selecting the current preset clears edits.
+    assert(state.preset == NOJU_PRESET_INIT && state.recall_result == NOJU_RECALL_OK && !state.edited);
+    assert(!has_label("Preset edited"));
     assert(pick_preset(NOJU_PRESET_PAD).preset == NOJU_PRESET_PAD);
     assert(visible_value(NOJU_PARAM_TONE_B_CUTOFF_HZ) == 2300);
     lv_obj_t *curve = find_widget(lv_screen_active(), &lv_line_class, 755, 127);

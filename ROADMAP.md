@@ -116,6 +116,7 @@ Ordinary playback, MIDI, USB, touch and recovery checks need the supported equip
 
 ### Optional and post-1.0.0 work
 
+- **Deferred NOJU preset recall.** Allow preset selection while notes are active. Display the pending preset alongside the acknowledged active preset. Apply the latest pending selection when the instrument is safely idle. Preserve the six-voice resource budget. [Current NOJU-001D3A validation](docs/NOJU_001D3A_RESULTS.md)
 - M3 acceleration remains optional when the supported workload meets its deadlines. Reopen completed graphics optimization or coverage work only on evidence of a regression. The 80% line coverage objective remains long-term and non-blocking.
 - Keep deferred AMY file operations, file-backed PCM, MIDI file transfer and dumps behind their existing ownership and deadline gates. They are outside the built-in preset scope. Continue legacy-only cleanup after 1.0.0 where it does not block the two native deliverables.
 - After 1.0.0 stabilization, evaluate ESP-IDF 6.1 for API and firmware compatibility, audio/display timing, flash and RAM use, and retirement of the I2S backports. Dependency migration requires its own validation and human approval.

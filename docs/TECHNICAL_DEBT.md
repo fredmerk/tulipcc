@@ -60,6 +60,15 @@ in **6.841 seconds** total with zero skips. The helper retirement received
 human acceptance. The driver stall and internal join requirements above
 remain open for release qualification.
 
+## Windows NOJU audio crackles
+
+The operator heard occasional minor audio crackles during physical MIDI
+keyboard validation. Playback passed, and preset selection and ergonomics
+were accepted for development. The source of the crackles remains
+undetermined. A future investigation should distinguish audio driver
+behavior, missed rendering deadlines, UI activity and preset changes.
+[NOJU-001D3A results](NOJU_001D3A_RESULTS.md)
+
 ## Windows WinMM lifecycle
 
 The SDL main thread starts the selected WinMM ports before it starts the audio

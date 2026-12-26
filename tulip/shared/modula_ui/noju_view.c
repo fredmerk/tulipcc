@@ -49,6 +49,7 @@ static struct {
     } master;
     lv_obj_t *preset;
     lv_obj_t *status;
+    lv_obj_t *edited;
     noju_control_snapshot state;
     noju_control_request pending, sent;
     uint8_t retries[NOJU_CONTROL_COUNT];
@@ -153,6 +154,8 @@ static lv_obj_t *slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width,
     lv_obj_add_style(obj, &indicator_style, LV_PART_INDICATOR);
     lv_obj_add_style(obj, &knob_style, LV_PART_KNOB);
     lv_obj_add_style(obj, &pressed_knob_style, LV_PART_KNOB | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(BORDER), LV_PART_INDICATOR | LV_STATE_DISABLED);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(BORDER), LV_PART_KNOB | LV_STATE_DISABLED);
     lv_slider_set_range(obj, spec->min, spec->max);
     lv_slider_set_value(obj, spec->initial, LV_ANIM_OFF);
     lv_obj_set_user_data(obj, (void *)spec);
@@ -205,7 +208,8 @@ static void restore_control(unsigned slot) {
 
 static void queue_parameter(unsigned slot, uint16_t value) {
     const uint32_t bit = UINT32_C(1) << slot;
-    if (view.state.preset == NOJU_PRESET_NONE || view.pending.recall || view.sent.recall) return;
+    if (lv_obj_has_state(view.slots[slot].control, LV_STATE_DISABLED) ||
+        view.pending.recall || view.sent.recall) return;
     if (view.pending.edits & bit) {
         if (view.pending.values[slot] == value) return;
     } else if ((view.sent.edits & bit) && view.sent.values[slot] == value) {
@@ -244,6 +248,7 @@ static bool slider_row(lv_obj_t *parent, const slider_spec *spec, unsigned tone,
     if (!caption || !value || !obj) return false;
     lv_obj_set_width(value, VALUE_WIDTH);
     lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(value, lv_color_hex(MUTED_CREAM), LV_STATE_DISABLED);
     readout(value, spec, spec->initial);
     unsigned slot = spec->first_id + tone - 1;
     view.slots[slot].control = obj;
@@ -379,8 +384,11 @@ static bool preset_control(lv_obj_t *screen) {
     lv_obj_set_style_pad_ver(view.preset, 6, 0);
     lv_obj_set_style_text_align(view.preset, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(view.preset, lv_color_hex(BACKGROUND), 0);
+    lv_obj_set_style_bg_color(view.preset, lv_color_hex(BORDER), LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(view.preset, lv_color_hex(CREAM), LV_STATE_DISABLED);
     lv_dropdown_set_symbol(view.preset, NULL);
     lv_dropdown_set_options_static(view.preset, "01  INIT\n02  BASS\n03  PLUCK\n04  PAD");
+    lv_dropdown_set_text(view.preset, "Unavailable");
     style_dropdown_list(view.preset);
     lv_obj_add_event_cb(view.preset, preset_input, LV_EVENT_VALUE_CHANGED, NULL);
     return true;
@@ -450,11 +458,49 @@ bool modula_noju_view_create(lv_obj_t *screen) {
     lv_obj_set_style_text_font(screen, &lv_font_montserrat_18, 0);
     lv_obj_set_style_text_color(screen, lv_color_hex(CREAM), 0);
     if (!header(screen) || !tone_row(screen, false, 76) || !tone_row(screen, true, 324)) return false;
-    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
-        lv_obj_add_state(view.slots[i].control, LV_STATE_DISABLED);
-    lv_obj_add_state(view.preset, LV_STATE_DISABLED);
     view.status = label(screen, "Waiting for instrument", 16, 572, &lv_font_montserrat_18, MUTED_CREAM);
-    return view.status != NULL;
+    view.edited = label(screen, "", 848, 572, &lv_font_montserrat_18, MUTED_CREAM);
+    if (!view.status || !view.edited) return false;
+    lv_obj_set_width(view.edited, 160);
+    lv_obj_set_style_text_align(view.edited, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_add_state(view.preset, LV_STATE_DISABLED);
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
+        lv_obj_add_state(view.slots[i].control, LV_STATE_DISABLED);
+        if (view.slots[i].readout) lv_obj_add_state(view.slots[i].readout, LV_STATE_DISABLED);
+    }
+    return true;
+}
+
+static bool parameter_available(unsigned slot, const noju_control_snapshot *state) {
+    if (state->preset == NOJU_PRESET_NONE) return false;
+    unsigned tone = slot % 2;
+    switch (slot + 1) {
+    case NOJU_PARAM_TONE_A_CUTOFF_HZ:
+    case NOJU_PARAM_TONE_B_CUTOFF_HZ:
+    case NOJU_PARAM_TONE_A_RESONANCE_Q100:
+    case NOJU_PARAM_TONE_B_RESONANCE_Q100:
+        return state->values[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1 + tone] != 0;
+    case NOJU_PARAM_TONE_A_PULSE_WIDTH:
+    case NOJU_PARAM_TONE_B_PULSE_WIDTH:
+        return state->values[NOJU_PARAM_TONE_A_WAVEFORM - 1 + tone] == NOJU_WAVE_PULSE;
+    default:
+        return true;
+    }
+}
+
+static void invalidate_recall_panels(const noju_control_snapshot *prior,
+                                     const noju_control_snapshot *state) {
+    unsigned changed = 0;
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
+        changed += prior->values[i] != state->values[i];
+    if (changed < 8) return;
+
+    // Reserve one invalid area per affected panel before the widget setters.
+    // Otherwise simultaneous slider, label and curve updates can fill LVGL's
+    // invalidation buffer and trigger a full-screen refresh.
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
+        if (prior->values[i] != state->values[i])
+            lv_obj_invalidate(lv_obj_get_parent(view.slots[i].control));
 }
 
 static bool live_control(unsigned slot, const noju_control_snapshot *state) {
@@ -480,14 +526,23 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     noju_control_snapshot prior = view.state;
     view.state = *state;
     view.syncing = true;
-    const char *status = state->edited ? "Preset edited" : "";
+    const char *status = "";
+    if (prior.preset && state->preset && view.sent.recall && state->recall_result == NOJU_RECALL_OK)
+        invalidate_recall_panels(&prior, state);
+    if (prior.edited != state->edited)
+        lv_label_set_text_static(view.edited, state->edited ? "Preset edited" : "");
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
+        bool available = parameter_available(i, state);
+        if (available == parameter_available(i, &prior)) continue;
+        lv_obj_set_state(view.slots[i].control, LV_STATE_DISABLED, !available);
+        if (view.slots[i].readout) lv_obj_set_state(view.slots[i].readout, LV_STATE_DISABLED, !available);
+    }
     if (!state->preset) {
         status = "Instrument unavailable.";
         view.pending = (noju_control_request){0};
         lv_dropdown_set_text(view.preset, "Unavailable");
         lv_obj_add_state(view.preset, LV_STATE_DISABLED);
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
-            lv_obj_add_state(view.slots[i].control, LV_STATE_DISABLED);
             if (view.slots[i].readout) lv_label_set_text_static(view.slots[i].readout, "-");
         }
     } else {
@@ -497,7 +552,6 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
             lv_obj_remove_state(view.preset, LV_STATE_DISABLED);
         }
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
-            if (!prior.preset) lv_obj_remove_state(view.slots[i].control, LV_STATE_DISABLED);
             if (prior.preset && prior.values[i] == state->values[i]) continue;
             restore_control(i);
             if (view.slots[i].readout) {
