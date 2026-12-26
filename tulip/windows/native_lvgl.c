@@ -3,18 +3,10 @@
 #include <SDL.h>
 #include "amy.h"
 #include "display.h"
+#include "modula_ui/noju_view.h"
 #include "win_midi.h"
 
-enum {
-    MASTER_BUS = 0,
-    FULL_VOLUME = 100,
-    CONTROL_LEFT = 40,
-    LABEL_TOP = 40,
-    SLIDER_TOP = 84,
-    SLIDER_WIDTH = 320,
-    SLIDER_HEIGHT = 16,
-    BUTTON_TOP = 124,
-};
+enum { MASTER_BUS = 0, FULL_VOLUME = 100 };
 
 static lv_obj_t *volume_label;
 static bool report_changes;
@@ -27,7 +19,7 @@ static void set_volume(int32_t percent) {
     tulip_win_amy_control_lock();
     amy_add_event(&event);
     tulip_win_amy_control_unlock();
-    lv_label_set_text_fmt(volume_label, "Master volume %d%%", (int)percent);
+    lv_label_set_text_fmt(volume_label, "%d%%", (int)percent);
     if (report_changes) {
         printf("Native LVGL volume %d%%\n", (int)percent);
         fflush(stdout);
@@ -51,28 +43,11 @@ bool native_lvgl_init(bool report_volume) {
     lv_tick_set_cb(SDL_GetTicks);
     if (!display_create_lvgl() || !unix_display_create_lvgl_pointer()) return false;
 
-    lv_obj_t *screen = lv_screen_active();
     tfb_active = 0;
-
-    volume_label = lv_label_create(screen);
-    if (!volume_label) return false;
-    lv_obj_set_pos(volume_label, CONTROL_LEFT, LABEL_TOP);
-    lv_label_set_text(volume_label, "Master volume 100%");
-
-    lv_obj_t *slider = lv_slider_create(screen);
-    if (!slider) return false;
-    lv_obj_set_pos(slider, CONTROL_LEFT, SLIDER_TOP);
-    lv_obj_set_size(slider, SLIDER_WIDTH, SLIDER_HEIGHT);
-    lv_slider_set_range(slider, 0, FULL_VOLUME);
-    lv_slider_set_value(slider, FULL_VOLUME, LV_ANIM_OFF);
-    lv_obj_add_event_cb(slider, volume_changed, LV_EVENT_VALUE_CHANGED, NULL);
-
-    lv_obj_t *reset = lv_button_create(screen);
-    if (!reset) return false;
-    lv_obj_set_pos(reset, CONTROL_LEFT, BUTTON_TOP);
-    lv_obj_t *caption = lv_label_create(reset);
-    if (!caption) return false;
-    lv_label_set_text(caption, "Restore volume");
-    lv_obj_add_event_cb(reset, restore_volume, LV_EVENT_CLICKED, slider);
+    modula_noju_master_controls master;
+    if (!modula_noju_view_create(lv_screen_active(), &master)) return false;
+    volume_label = master.value;
+    lv_obj_add_event_cb(master.slider, volume_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(master.reset, restore_volume, LV_EVENT_CLICKED, master.slider);
     return true;
 }

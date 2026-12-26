@@ -180,9 +180,9 @@ class NativeLvglSmoke(unittest.TestCase):
                 self.assertTrue(user32.PostMessageW(hwnd, 0x202, 0, position))  # WM_LBUTTONUP
 
             wait_for(b"Native MIDI Note On")
-            click(41, 92)  # Slider minimum, allowing for SDL coordinate rounding.
+            click(837, 32)  # Slider minimum, within the expanded hit area.
             wait_for(b"Native LVGL volume 0%")
-            click(100, 140)  # Restore button.
+            click(990, 32)  # Restore button.
             wait_for(b"Native LVGL volume 100%")
             self.assertTrue(user32.PostMessageW(hwnd, 0x10, 0, 0))  # WM_CLOSE
             self.assertEqual(process.wait(timeout=10), 0)
