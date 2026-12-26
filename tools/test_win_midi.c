@@ -834,10 +834,16 @@ int main(int argc, char **argv) {
     tulip_win_midi_drain();
     assert(last_note == 61 && WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
 
+    HANDLE instrument_control = CreateEvent(NULL, FALSE, TRUE, NULL);
+    assert(instrument_control);
+    assert(win_midi_wait_rx_or_control(shutdown, &shutdown_flag, instrument_control) == WAIT_OBJECT_0 + 2);
     assert(push(&rx, &message));
+    assert(SetEvent(instrument_control));
     SetEvent(shutdown);
-    assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_OBJECT_0);
+    assert(win_midi_wait_rx_or_control(shutdown, &shutdown_flag, instrument_control) == WAIT_OBJECT_0);
     ResetEvent(shutdown);
+    assert(win_midi_wait_rx_or_control(shutdown, &shutdown_flag, instrument_control) == WAIT_OBJECT_0 + 1);
+    CloseHandle(instrument_control);
     InterlockedExchange(&shutdown_flag, 1);
     assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_OBJECT_0);
     InterlockedExchange(&shutdown_flag, 0);

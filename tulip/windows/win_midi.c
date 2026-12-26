@@ -418,13 +418,13 @@ win_midi_input win_midi_receive(win_midi_message *message) {
     return message ? pop(&rx, message) : WIN_MIDI_EMPTY;
 }
 
-DWORD win_midi_wait_rx(HANDLE shutdown, volatile LONG *shutdown_requested) {
+DWORD win_midi_wait_rx_or_control(HANDLE shutdown, volatile LONG *shutdown_requested, HANDLE control) {
     enum { FAILURE_CHECK_MS = 250 };
-    HANDLE events[] = { shutdown, rx_pending };
+    HANDLE events[] = { shutdown, rx_pending, control };
     if (read_counter(shutdown_requested)) return WAIT_OBJECT_0;
     // The bounded timeout detects failed SetEvent calls, including shutdown.
     // Normal delivery is driven exclusively by rx_pending.
-    DWORD wait = WaitForMultipleObjects(2, events, FALSE, FAILURE_CHECK_MS);
+    DWORD wait = WaitForMultipleObjects(control ? 3 : 2, events, FALSE, FAILURE_CHECK_MS);
     if (wait == WAIT_OBJECT_0 || read_counter(shutdown_requested)) return WAIT_OBJECT_0;
     LONG error = read_counter(&rx_notification_error);
     if (error) {
@@ -432,6 +432,10 @@ DWORD win_midi_wait_rx(HANDLE shutdown, volatile LONG *shutdown_requested) {
         return WAIT_FAILED;
     }
     return wait;
+}
+
+DWORD win_midi_wait_rx(HANDLE shutdown, volatile LONG *shutdown_requested) {
+    return win_midi_wait_rx_or_control(shutdown, shutdown_requested, NULL);
 }
 
 void tulip_win_midi_drain(void) {

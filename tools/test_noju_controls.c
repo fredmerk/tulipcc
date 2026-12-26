@@ -1,0 +1,417 @@
+/* SPDX-License-Identifier: MIT */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#include "amy.h"
+#include "display.h"
+#include "modula/module.h"
+#include "win_midi.h"
+#include "win_noju.h"
+
+extern bool native_lvgl_init(bool report_volume);
+extern uint16_t *voice_to_base_osc;
+
+static HANDLE owner_wake, owner_stop, render_stop;
+static LARGE_INTEGER frequency;
+static unsigned flushed_pixels;
+static struct {
+    unsigned blocks;
+    unsigned over_period;
+    double sum;
+    double max;
+} render_cost;
+
+static void count_flush(lv_event_t *event) {
+    const lv_area_t *area = lv_event_get_param(event);
+    flushed_pixels += lv_area_get_width(area) * lv_area_get_height(area);
+}
+
+static LARGE_INTEGER now(void) {
+    LARGE_INTEGER ticks;
+    assert(QueryPerformanceCounter(&ticks));
+    return ticks;
+}
+
+static double elapsed_us(LARGE_INTEGER start) {
+    return (now().QuadPart - start.QuadPart) * 1000000.0 / frequency.QuadPart;
+}
+
+static uint64_t process_ticks(void) {
+    FILETIME creation, exit, kernel, user;
+    assert(GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user));
+    return (((uint64_t)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) +
+           (((uint64_t)user.dwHighDateTime << 32) | user.dwLowDateTime);
+}
+
+static DWORD WINAPI control_owner(void *unused) {
+    (void)unused;
+    HANDLE events[] = {owner_stop, owner_wake};
+    for (;;) {
+        DWORD wait = WaitForMultipleObjects(2, events, FALSE, 100);
+        if (wait == WAIT_OBJECT_0) return 0;
+        assert(wait == WAIT_OBJECT_0 + 1 || wait == WAIT_TIMEOUT);
+        win_noju_service();
+    }
+}
+
+static DWORD WINAPI render_worker(void *unused) {
+    (void)unused;
+    const double period = 1000000.0 * AMY_BLOCK_SIZE / AMY_SAMPLE_RATE;
+    HANDLE timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!timer) timer = CreateWaitableTimerW(NULL, FALSE, NULL);
+    assert(timer);
+    LARGE_INTEGER due;
+    due.QuadPart = -(LONGLONG)(period * 10);
+    assert(SetWaitableTimer(timer, &due, (LONG)(period / 1000 + 0.5), NULL, NULL, FALSE));
+    HANDLE events[] = {render_stop, timer};
+    DWORD wait;
+    while ((wait = WaitForMultipleObjects(2, events, FALSE, INFINITE)) == WAIT_OBJECT_0 + 1) {
+        LARGE_INTEGER start = now();
+        assert(amy_simple_fill_buffer());
+        double us = elapsed_us(start);
+        if (us > render_cost.max) render_cost.max = us;
+        render_cost.sum += us;
+        render_cost.over_period += us > period;
+        ++render_cost.blocks;
+    }
+    assert(wait == WAIT_OBJECT_0);
+    CloseHandle(timer);
+    return 0;
+}
+
+static void join(HANDLE stop, HANDLE thread) {
+    assert(SetEvent(stop));
+    assert(WaitForSingleObject(thread, 2000) == WAIT_OBJECT_0);
+    CloseHandle(thread);
+}
+
+static void frame(void) {
+    lv_tick_inc(16);
+    lv_timer_handler();
+}
+
+static lv_obj_t *find_widget(lv_obj_t *parent, const lv_obj_class_t *type, int x, int y) {
+    if (lv_obj_check_type(parent, type)) {
+        lv_area_t a;
+        lv_obj_get_coords(parent, &a);
+        if (x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2) return parent;
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(parent); ++i) {
+        lv_obj_t *found = find_widget(lv_obj_get_child(parent, i), type, x, y);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static lv_obj_t *control_widget(noju_parameter_id id) {
+    static const struct { int x, y; bool wave; } locations[] = {
+        {520, 174, false}, {520, 132, false}, {520, 216, false}, {520, 258, false},
+        {192, 216, false}, {192, 258, false}, {192, 174, false}, {192, 132, true},
+        {855, 168, false}, {855, 209, false}, {855, 250, false}, {855, 291, false},
+    };
+    unsigned pair = (id - 1) / 2, tone = (id - 1) % 2;
+    lv_obj_t *widget = find_widget(lv_screen_active(),
+        locations[pair].wave ? &lv_dropdown_class : &lv_slider_class,
+        locations[pair].x, locations[pair].y + 248 * tone);
+    assert(widget);
+    return widget;
+}
+
+static int visible_value(noju_parameter_id id) {
+    lv_obj_t *widget = control_widget(id);
+    if (lv_obj_check_type(widget, &lv_dropdown_class)) return lv_dropdown_get_selected(widget);
+    return lv_slider_get_value(widget);
+}
+
+static void edit(noju_parameter_id id, int desired) {
+    lv_obj_t *widget = control_widget(id);
+    int before = visible_value(id);
+    if (lv_obj_check_type(widget, &lv_dropdown_class)) lv_dropdown_set_selected(widget, desired);
+    else lv_slider_set_value(widget, desired, LV_ANIM_OFF);
+    lv_obj_send_event(widget, LV_EVENT_VALUE_CHANGED, NULL);
+    if (visible_value(id) != before)
+        fprintf(stderr, "Unacknowledged widget %d moved from %d to %d for request %d\n",
+                (int)id, before, visible_value(id), desired);
+    assert(visible_value(id) == before);
+}
+
+static noju_control_snapshot snapshot(void) {
+    noju_control_snapshot state;
+    assert(win_noju_read(0, &state));
+    return state;
+}
+
+static noju_control_snapshot await_owner(uint32_t old) {
+    for (unsigned i = 0; i < 40; ++i) {
+        noju_control_snapshot next;
+        if (win_noju_read(old, &next)) return next;
+        Sleep(1);
+    }
+    assert(!"Instrument owner did not acknowledge the batch");
+    return (noju_control_snapshot){0};
+}
+
+static noju_control_snapshot accept_batch(void) {
+    uint32_t old = snapshot().revision;
+    frame();
+    noju_control_snapshot next = await_owner(old);
+    frame();
+    return next;
+}
+
+static noju_control_snapshot pick_preset(noju_preset_id id) {
+    lv_obj_t *widget = find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30);
+    assert(widget);
+    uint32_t old = lv_dropdown_get_selected(widget);
+    lv_dropdown_set_selected(widget, id - NOJU_PRESET_INIT);
+    lv_obj_send_event(widget, LV_EVENT_VALUE_CHANGED, NULL);
+    assert(lv_dropdown_get_selected(widget) == old);
+    noju_control_snapshot state = accept_batch();
+    assert(lv_dropdown_get_selected(widget) + NOJU_PRESET_INIT == state.preset);
+    return state;
+}
+
+static void render(unsigned count) {
+    while (count--) assert(amy_simple_fill_buffer());
+}
+
+static void chord(bool on) {
+    const uint8_t pitches[] = {42, 45, 50, 54, 57, 62};
+    for (unsigned i = 0; i < NOJU_VOICE_COUNT; ++i) {
+        uint8_t msg[] = {on ? 0x90 : 0x80, pitches[i], on ? 100 : 0};
+        tulip_win_midi_route(msg, sizeof(msg));
+    }
+}
+
+static lv_point_t pointer;
+static lv_indev_state_t pointer_state;
+
+static void pointer_read(lv_indev_t *device, lv_indev_data_t *data) {
+    (void)device;
+    data->point = pointer;
+    data->state = pointer_state;
+}
+
+static void pointer_at(lv_indev_t *device, int x, int y, lv_indev_state_t state) {
+    pointer = (lv_point_t){x, y};
+    pointer_state = state;
+    lv_indev_read(device);
+}
+
+static void test_active_sliders(void) {
+    edit(NOJU_PARAM_TONE_A_WAVEFORM, NOJU_WAVE_SINE);
+    edit(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_PULSE);
+    noju_control_snapshot held = accept_batch();
+    assert(held.values[NOJU_PARAM_TONE_B_WAVEFORM - 1] == NOJU_WAVE_PULSE);
+    uint8_t pedal[] = {0xb0, 64, 127};
+    tulip_win_midi_route(pedal, sizeof(pedal));
+    chord(true);
+    render(140);
+    chord(false);
+    render(1);
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+    uint32_t onset[NOJU_VOICE_COUNT];
+    assert(instrument_get_num_voices(1, voices) == NOJU_VOICE_COUNT);
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
+        const struct synthinfo *osc = synth[voice_to_base_osc[voices[v]]];
+        onset[v] = osc->note_on_clock;
+        assert(AMY_IS_SET(onset[v]) && osc->status == SYNTH_AUDIBLE);
+    }
+    held = pick_preset(NOJU_PRESET_BASS);
+    assert(held.preset == NOJU_PRESET_PAD && held.recall_result == NOJU_RECALL_BUSY);
+    edit(NOJU_PARAM_TONE_A_ATTACK_MS, 1);
+    held = accept_batch();
+    assert(held.results[NOJU_PARAM_TONE_A_ATTACK_MS - 1] == NOJU_PARAM_BUSY);
+    assert(visible_value(NOJU_PARAM_TONE_A_ATTACK_MS) == 480);
+
+    memset(&render_cost, 0, sizeof(render_cost));
+    HANDLE thread = CreateThread(NULL, 0, render_worker, NULL, 0, NULL);
+    assert(thread);
+    lv_indev_t *device = lv_indev_get_next(NULL);
+    lv_indev_set_read_cb(device, pointer_read);
+    double total = 0, max = 0;
+    const uint64_t cpu = process_ticks();
+    const LARGE_INTEGER start_run = now();
+    const struct {
+        noju_parameter_id id;
+        int base;
+    } simultaneous[] = {
+        {NOJU_PARAM_TONE_B_PAN, 32}, {NOJU_PARAM_TONE_A_LEVEL, 22},
+        {NOJU_PARAM_TONE_A_CUTOFF_HZ, 1900}, {NOJU_PARAM_TONE_B_CUTOFF_HZ, 2300},
+        {NOJU_PARAM_TONE_A_RESONANCE_Q100, 70}, {NOJU_PARAM_TONE_B_RESONANCE_Q100, 75},
+        {NOJU_PARAM_TONE_A_DETUNE, 5}, {NOJU_PARAM_TONE_B_PULSE_WIDTH, 55},
+    };
+    for (unsigned i = 0; i < 64; ++i) {
+        int before = visible_value(NOJU_PARAM_TONE_A_PAN);
+        int x = i % 2 ? 578 : 482;
+        LARGE_INTEGER start = now();
+        pointer_at(device, 520, 174, LV_INDEV_STATE_PRESSED);
+        pointer_at(device, x != 482 ? 482 : 578, 174, LV_INDEV_STATE_PRESSED);
+        pointer_at(device, x, 174, LV_INDEV_STATE_RELEASED);
+        assert(visible_value(NOJU_PARAM_TONE_A_PAN) == before);
+        int level = i % 2 ? 29 : 17;
+        edit(NOJU_PARAM_TONE_B_LEVEL, level);
+        edit(NOJU_PARAM_TONE_B_LEVEL, level + 1);
+        int shift = i % 2 ? 1 : 0;
+        for (unsigned j = 0; j < sizeof(simultaneous) / sizeof(simultaneous[0]); ++j)
+            edit(simultaneous[j].id, simultaneous[j].base + shift);
+        bool converged = false;
+        for (unsigned tick = 0; tick < 8; ++tick) {
+            // Simulate the next GUI tick, including time before the request
+            // is submitted. A render-lock collision can cost another tick.
+            Sleep(16);
+            frame();
+            converged = visible_value(NOJU_PARAM_TONE_B_LEVEL) == level + 1 &&
+                        (i % 2 ? visible_value(NOJU_PARAM_TONE_A_PAN) >= 95 :
+                                 visible_value(NOJU_PARAM_TONE_A_PAN) <= 5);
+            for (unsigned j = 0; j < sizeof(simultaneous) / sizeof(simultaneous[0]); ++j)
+                converged &= visible_value(simultaneous[j].id) == simultaneous[j].base + shift;
+            if (converged) break;
+        }
+        if (!converged) {
+            held = snapshot();
+            fprintf(stderr, "Batch %u revision %u, A pan %d (result %u), B level %d (result %u)\n",
+                    i, held.revision, visible_value(NOJU_PARAM_TONE_A_PAN),
+                    (unsigned)held.results[NOJU_PARAM_TONE_A_PAN - 1],
+                    visible_value(NOJU_PARAM_TONE_B_LEVEL),
+                    (unsigned)held.results[NOJU_PARAM_TONE_B_LEVEL - 1]);
+            for (unsigned j = 0; j < sizeof(simultaneous) / sizeof(simultaneous[0]); ++j) {
+                noju_parameter_id id = simultaneous[j].id;
+                fprintf(stderr, "  %d visible %d expected %d result %u\n", id, visible_value(id),
+                        simultaneous[j].base + shift, (unsigned)held.results[id - 1]);
+            }
+        }
+        assert(converged);
+        double us = elapsed_us(start);
+        total += us;
+        if (us > max) max = us;
+    }
+    const double cpu_percent = (process_ticks() - cpu) * 10.0 / elapsed_us(start_run);
+    join(render_stop, thread);
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
+        const struct synthinfo *osc = synth[voice_to_base_osc[voices[v]]];
+        assert(osc->note_on_clock == onset[v] && !AMY_IS_SET(osc->note_off_clock));
+    }
+    printf("NOJU live controls: 64 ten-control batches, %.2f ms mean / %.2f ms max to readback, %.1f%% of one CPU\n",
+           total / 64000.0, max / 1000.0, cpu_percent);
+    assert(render_cost.blocks);
+    printf("Host render: %u blocks, %.2f us mean / %.2f us max, %u over the block period\n",
+           render_cost.blocks, render_cost.sum / render_cost.blocks, render_cost.max, render_cost.over_period);
+    pedal[2] = 0;
+    tulip_win_midi_route(pedal, sizeof(pedal));
+    render(200);
+    assert(pick_preset(NOJU_PRESET_INIT).preset == NOJU_PRESET_INIT);
+}
+
+int main(void) {
+    assert(QueryPerformanceFrequency(&frequency));
+    SDL_SetMainReady();
+    assert(SDL_Init(SDL_INIT_TIMER | SDL_INIT_EVENTS) == 0);
+    assert(display_init() && native_lvgl_init(false));
+    lv_tick_set_cb(NULL);
+
+    amy_config_t config = amy_default_config();
+    config.audio = AMY_AUDIO_IS_NONE;
+    config.midi = AMY_MIDI_IS_NONE;
+    config.platform.multicore = 0;
+    config.platform.multithread = 0;
+    config.features.default_synths = 0;
+    config.features.startup_bleep = 0;
+    assert(amy_core_init(config) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    owner_wake = CreateEvent(NULL, FALSE, FALSE, NULL);
+    owner_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
+    render_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(owner_wake && owner_stop && render_stop);
+    win_noju_bind_wake(owner_wake);
+    win_noju_started();
+    HANDLE owner = CreateThread(NULL, 0, control_owner, NULL, 0, NULL);
+    assert(owner);
+    frame();
+    lv_obj_update_layout(lv_screen_active());
+    for (unsigned i = 0; i < 32 && lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_LEVEL),
+                                                        LV_STATE_DISABLED); ++i) frame();
+    assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_LEVEL), LV_STATE_DISABLED));
+    assert(visible_value(NOJU_PARAM_TONE_A_LEVEL) == 30);
+    uint32_t revision = snapshot().revision;
+    amy_grab_render_lock();
+    edit(NOJU_PARAM_TONE_A_LEVEL, 33);
+    frame();
+    noju_control_snapshot state = await_owner(revision);
+    assert(state.results[NOJU_PARAM_TONE_A_LEVEL - 1] == NOJU_PARAM_BUSY);
+    assert(visible_value(NOJU_PARAM_TONE_A_LEVEL) == 30);
+    amy_release_render_lock();
+    frame();
+    state = await_owner(state.revision);
+    frame();
+    assert(state.values[NOJU_PARAM_TONE_A_LEVEL - 1] == 33);
+    assert(visible_value(NOJU_PARAM_TONE_A_LEVEL) == 33);
+    lv_refr_now(NULL);
+    lv_display_t *display = lv_display_get_default();
+    lv_display_add_event_cb(display, count_flush, LV_EVENT_FLUSH_START, NULL);
+    edit(NOJU_PARAM_TONE_A_DETUNE, 20);
+    assert(accept_batch().values[NOJU_PARAM_TONE_A_DETUNE - 1] == 70);
+    lv_refr_now(NULL);
+    assert(flushed_pixels && flushed_pixels < H_RES * V_RES / 10);
+    printf("Single accepted slider edit: %u pixels through the partial flush callback\n", flushed_pixels);
+    lv_display_remove_event_cb_with_user_data(display, count_flush, NULL);
+
+    lv_indev_t *device = lv_indev_get_next(NULL);
+    lv_indev_set_read_cb(device, pointer_read);
+    pointer_at(device, 837, 32, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 837, 32, LV_INDEV_STATE_RELEASED);
+    assert(accept_batch().master == 0);
+    pointer_at(device, 990, 32, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 990, 32, LV_INDEV_STATE_RELEASED);
+    assert(accept_batch().master == 100);
+    render(1);
+
+    edit(NOJU_PARAM_TONE_A_CUTOFF_HZ, 2000);
+    edit(NOJU_PARAM_TONE_A_PULSE_WIDTH, 32);
+    state = accept_batch();
+    assert(state.results[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1] == NOJU_PARAM_BYPASSED);
+    assert(state.results[NOJU_PARAM_TONE_A_PULSE_WIDTH - 1] == NOJU_PARAM_INAPPLICABLE);
+    assert(pick_preset(NOJU_PRESET_PAD).preset == NOJU_PRESET_PAD);
+    assert(visible_value(NOJU_PARAM_TONE_B_CUTOFF_HZ) == 2300);
+    lv_obj_t *curve = find_widget(lv_screen_active(), &lv_line_class, 755, 127);
+    assert(curve);
+    int32_t sustain_y = lv_line_get_points(curve)[2].y;
+    edit(NOJU_PARAM_TONE_A_WAVEFORM, NOJU_WAVE_PULSE);
+    edit(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_PULSE);
+    state = accept_batch();
+    assert(state.values[NOJU_PARAM_TONE_A_WAVEFORM - 1] == NOJU_WAVE_PULSE);
+    assert(state.values[NOJU_PARAM_TONE_B_WAVEFORM - 1] == NOJU_WAVE_PULSE);
+
+    const int requested[] = {
+        30, 70, 32, 26, 3600, 4200, 95, 90, -8, 8, 32, 68,
+        -2, 2, NOJU_WAVE_PULSE, NOJU_WAVE_PULSE, 30, 42, 131, 132, 46, 65, 310, 360,
+    };
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) edit(i + 1, requested[i]);
+    assert(lv_line_get_points(curve)[2].y == sustain_y);
+    state = accept_batch();
+    assert(lv_line_get_points(curve)[2].y > sustain_y);
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
+        if (state.results[i] != NOJU_PARAM_OK)
+            fprintf(stderr, "Idle batch parameter %u returned %u\n", i + 1, (unsigned)state.results[i]);
+        assert(state.results[i] == NOJU_PARAM_OK);
+        assert(visible_value(i + 1) == requested[i]);
+    }
+    render(40);
+    assert(pick_preset(NOJU_PRESET_PAD).preset == NOJU_PRESET_PAD);
+    test_active_sliders();
+    join(owner_stop, owner);
+    CloseHandle(owner_stop);
+    CloseHandle(owner_wake);
+    CloseHandle(render_stop);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    lv_deinit();
+    display_teardown();
+    SDL_Quit();
+    puts("PASS: 24 widgets, preset readback/recall, six held voices, rejected edits and final convergence");
+    return 0;
+}

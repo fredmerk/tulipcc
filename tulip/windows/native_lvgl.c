@@ -1,53 +1,43 @@
 /* SPDX-License-Identifier: MIT */
 #include <stdio.h>
 #include <SDL.h>
-#include "amy.h"
 #include "display.h"
 #include "modula_ui/noju_view.h"
-#include "win_midi.h"
+#include "win_noju.h"
 
-enum { MASTER_BUS = 0, FULL_VOLUME = 100 };
-
-static lv_obj_t *volume_label;
 static bool report_changes;
+static uint32_t revision;
+static unsigned master_volume;
 
-static void set_volume(int32_t percent) {
-    // Serialize with MIDI control. AMY applies the event on its render thread.
-    amy_event event = amy_default_event();
-    event.bus = MASTER_BUS;
-    event.volume = (float)percent / FULL_VOLUME;
-    tulip_win_amy_control_lock();
-    amy_add_event(&event);
-    tulip_win_amy_control_unlock();
-    lv_label_set_text_fmt(volume_label, "%d%%", (int)percent);
-    if (report_changes) {
-        printf("Native LVGL volume %d%%\n", (int)percent);
-        fflush(stdout);
+static void exchange_controls(lv_timer_t *timer) {
+    (void)timer;
+    noju_control_snapshot snapshot;
+    if (win_noju_read(revision, &snapshot)) {
+        modula_noju_view_sync(&snapshot);
+        if (report_changes && revision && master_volume != snapshot.master) {
+            printf("Native LVGL volume %u%%\n", (unsigned)snapshot.master);
+            fflush(stdout);
+        }
+        master_volume = snapshot.master;
+        revision = snapshot.revision;
     }
-}
-
-static void volume_changed(lv_event_t *event) {
-    set_volume(lv_slider_get_value(lv_event_get_target(event)));
-}
-
-static void restore_volume(lv_event_t *event) {
-    lv_slider_set_value(lv_event_get_user_data(event), FULL_VOLUME, LV_ANIM_OFF);
-    set_volume(FULL_VOLUME);
+    noju_control_request request;
+    if (modula_noju_view_take_request(&request)) win_noju_submit(&request);
 }
 
 // Called on the SDL thread before the run loop. LVGL owns the widgets and input
 // device. The existing display layer owns the draw buffer and framebuffer.
 bool native_lvgl_init(bool report_volume) {
     report_changes = report_volume;
+    revision = 0;
     lv_init();
     lv_tick_set_cb(SDL_GetTicks);
     if (!display_create_lvgl() || !unix_display_create_lvgl_pointer()) return false;
 
     tfb_active = 0;
-    modula_noju_master_controls master;
-    if (!modula_noju_view_create(lv_screen_active(), &master)) return false;
-    volume_label = master.value;
-    lv_obj_add_event_cb(master.slider, volume_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_event_cb(master.reset, restore_volume, LV_EVENT_CLICKED, master.slider);
+    if (!modula_noju_view_create(lv_screen_active())) return false;
+    lv_timer_t *timer = lv_timer_create(exchange_controls, 16, NULL);
+    if (!timer) return false;
+    lv_timer_ready(timer);
     return true;
 }

@@ -53,6 +53,8 @@ win_midi_input win_midi_receive(win_midi_message *message);
 /* One control consumer, after start and before stop. Shutdown has priority.
  * WAIT_OBJECT_0 + 1 means RX work, WAIT_TIMEOUT is a failure-check wake. */
 DWORD win_midi_wait_rx(HANDLE shutdown, volatile LONG *shutdown_requested);
+/* As above, with WAIT_OBJECT_0 + 2 for a wake from the instrument controls. */
+DWORD win_midi_wait_rx_or_control(HANDLE shutdown, volatile LONG *shutdown_requested, HANDLE control);
 win_midi_stats win_midi_get_stats(void);
 
 /* Called by the native audio control thread, never the WASAPI render callback. */

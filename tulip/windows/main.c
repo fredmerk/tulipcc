@@ -30,6 +30,7 @@
 #include "amy.h"
 #include "win_console.h"
 #include "win_midi.h"
+#include "win_noju.h"
 #include "modula/module.h"
 #include "native_storage.h"
 
@@ -49,6 +50,7 @@ static volatile LONG audio_status = AUDIO_STARTING;
 static volatile LONG audio_failed;
 static HANDLE audio_stop_event;
 static HANDLE audio_ready_event;
+static HANDLE audio_control_event;
 static volatile LONG audio_stop_requested;
 static volatile LONG shutdown_requested = 0;
 
@@ -74,11 +76,18 @@ extern SDL_Window *window; // global in unix_display.c; NULL when headless
 // A failed wait returns immediately, so it is reported once from this control thread (never the render
 // callback) and recorded as fatal before requesting shutdown.
 static DWORD wait_audio_stop(DWORD timeout_ms) {
-    if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) return WAIT_OBJECT_0;
-    DWORD wait = WaitForSingleObject(audio_stop_event, timeout_ms);
-    if (wait == WAIT_TIMEOUT && InterlockedCompareExchange(&audio_stop_requested, 0, 0)) {
-        return WAIT_OBJECT_0;
+    const HANDLE events[] = {audio_stop_event, audio_control_event};
+    const ULONGLONG start = GetTickCount64();
+    DWORD wait;
+    for (;;) {
+        if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) return WAIT_OBJECT_0;
+        win_noju_service();
+        ULONGLONG elapsed = GetTickCount64() - start;
+        if (elapsed >= timeout_ms) return WAIT_TIMEOUT;
+        wait = WaitForMultipleObjects(2, events, FALSE, timeout_ms - (DWORD)elapsed);
+        if (wait != WAIT_OBJECT_0 + 1) break;
     }
+    if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) return WAIT_OBJECT_0;
     if (wait == WAIT_FAILED) {
         DWORD error = GetLastError();
         fprintf(stderr, "Native audio control wait failed (%lu)\n", (unsigned long)error);
@@ -157,6 +166,7 @@ static unsigned __stdcall run_native_audio(void *unused) {
         amy_stop();
         return 0;
     }
+    win_noju_started();
     if (InterlockedCompareExchange(&audio_status, AUDIO_READY, AUDIO_STARTING) != AUDIO_STARTING)
         goto stop_instrument;
     if (run_mode == RUN_NATIVE_TEST) {
@@ -177,9 +187,12 @@ static unsigned __stdcall run_native_audio(void *unused) {
     if (!audio_has_failed()) {
         if (midi_input_id >= 0) {
             for (;;) {
-                DWORD wait = win_midi_wait_rx(audio_stop_event, &audio_stop_requested);
+                if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) break;
+                win_noju_service();
+                DWORD wait = win_midi_wait_rx_or_control(audio_stop_event, &audio_stop_requested,
+                                                       audio_control_event);
                 if (wait == WAIT_OBJECT_0) break;
-                if (wait == WAIT_TIMEOUT) continue;
+                if (wait == WAIT_TIMEOUT || wait == WAIT_OBJECT_0 + 2) continue;
                 if (wait == WAIT_OBJECT_0 + 1) {
                     tulip_win_midi_drain();
                     continue;
@@ -466,6 +479,13 @@ int main(int argc, char **argv) {
         goto midi_exit;
     }
     if (!wait_for_midi_ready(midi_ready, midi_thread)) goto midi_exit;
+    audio_control_event = CreateEvent(NULL, FALSE, FALSE, NULL);
+    if (!audio_control_event) {
+        fprintf(stderr, "Unable to create native audio control event (%lu)\n", (unsigned long)GetLastError());
+        win_exit_code = 1;
+        goto midi_exit;
+    }
+    win_noju_bind_wake(audio_control_event);
     audio_stop_event = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (!audio_stop_event) {
         DWORD error = GetLastError();
@@ -505,6 +525,8 @@ audio_exit:
     if (audio_has_failed()) win_exit_code = 1;
 
 midi_exit:
+    win_noju_bind_wake(NULL);
+    if (audio_control_event) CloseHandle(audio_control_event);
     stop_midi_owner(midi_thread);
     if (midi_input_id >= 0 || midi_output_id >= 0) {
         win_midi_stats stats = win_midi_get_stats();

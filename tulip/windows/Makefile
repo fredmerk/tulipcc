@@ -26,7 +26,7 @@ rwildcard = $(foreach d,$(wildcard $1*),$(call rwildcard,$d/,$2) $(filter $(subs
 
 # Only the C runtime, platform, instrument, AMY and LVGL are inputs.
 SRC_C = $(addprefix ../../tulip/windows/, \
-    main.c win_console.c win_midi.c win_midi_bridge.c \
+    main.c win_console.c win_midi.c win_midi_bridge.c win_noju.c \
     native_lvgl.c native_storage.c)
 SRC_C += $(addprefix ../../tulip/shared/, \
     desktop/unix_display.c polyfills.c smallfont.c bigfont.c display.c \
