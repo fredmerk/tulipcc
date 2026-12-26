@@ -25,7 +25,8 @@ static volatile LONG dispatches, mixes, submissions, rendered_cores;
 static volatile LONG pre_render_phase;
 static volatile LONG midi_starts, midi_stops, transfers;
 static volatile LONG release_checks;
-static CRITICAL_SECTION render_lock;
+enum { INSTRUMENT_LOCK_MS = 100 };
+static HANDLE render_lock, timed_wait_entered;
 static SemaphoreHandle_t completion;
 static _Thread_local TaskHandle_t current_task;
 static HANDLE render_gate, write_gate, park_gate[ROLE_COUNT], done_dropped;
@@ -340,16 +341,31 @@ void global_deinit(void) {
     assert(!read_long(&instrument_active));  // Never free a core an instrument uses.
     assert(InterlockedExchange(&core_allocated, 0) == 1);
 }
-void amy_grab_render_lock(void) { EnterCriticalSection(&render_lock); }
-void amy_release_render_lock(void) { LeaveCriticalSection(&render_lock); }
-bool amy_try_grab_render_lock(uint32_t timeout_ms) {
-    ULONGLONG start = GetTickCount64();
-    while (!TryEnterCriticalSection(&render_lock)) {
-        if (GetTickCount64() - start >= timeout_ms) return false;
-        Sleep(1);
-    }
-    return true;
+
+// ESP-IDF uses a timed mutex. Sleep-based probes can miss every gap
+// between render blocks. Keep the existing blocking take for the fill
+// task and a single bounded take for the instrument owner.
+void amy_grab_render_lock(void) {
+    assert(WaitForSingleObject(render_lock, INFINITE) == WAIT_OBJECT_0);
 }
+void amy_release_render_lock(void) {
+    assert(ReleaseMutex(render_lock));
+}
+
+static DWORD wait_render_mutex(DWORD timeout_ms) {
+    if (timed_wait_entered && timeout_ms) {
+        assert(timeout_ms == INSTRUMENT_LOCK_MS);
+        assert(SetEvent(timed_wait_entered));
+    }
+    return WaitForSingleObject(render_lock, timeout_ms);
+}
+
+bool amy_try_grab_render_lock(uint32_t timeout_ms) {
+    DWORD result = wait_render_mutex(timeout_ms);
+    assert(result == WAIT_OBJECT_0 || result == WAIT_TIMEOUT);
+    return result == WAIT_OBJECT_0;
+}
+
 void amy_execute_deltas(void) {
     assert(read_long(&core_allocated));
     InterlockedExchange(&rendered_cores, 0);
@@ -361,7 +377,7 @@ void amy_render(uint16_t start, uint16_t end, uint8_t core) {
     assert(end > start);
     if (amy_global.config.amy_external_pre_render_hook) {
         assert(read_long(&pre_render_phase) == 2);
-        if (core == 1) assert(!TryEnterCriticalSection(&render_lock));
+        if (core == 1) assert(!amy_try_grab_render_lock(0));
     }
     if (core == 1 && InterlockedExchange(&request_self_stop, 0)) {
         assert(amy_esp_audio_stop() == AMY_CORE_ERR_BUSY);
@@ -428,7 +444,6 @@ void handle_ticks_message(char *message) { (void)message; assert(0); }
 
 /* A registered "noju" with the production instrument's core pin and bounded
  * render-lock protocol. Engine access asserts that the core is still alive. */
-enum { INSTRUMENT_LOCK_MS = 100 };
 static bool test_instrument_init(unsigned char *state) { state[0] = 0; return true; }
 static void test_instrument_deinit(unsigned char *state) { assert(state[0] == 0); }
 static bool test_instrument_activate(unsigned char *state) {
@@ -498,6 +513,33 @@ static void check_retained(void) {
 
 static void wait_event(HANDLE event) {
     assert(WaitForSingleObject(event, 5000) == WAIT_OBJECT_0);
+}
+
+static DWORD WINAPI acquire_between_blocks(LPVOID unused) {
+    (void)unused;
+    assert(!amy_try_grab_render_lock(0));
+    assert(amy_try_grab_render_lock(INSTRUMENT_LOCK_MS));
+    amy_release_render_lock();
+    return 0;
+}
+
+static void test_render_lock_handoff(void) {
+    // Hold the first block until a bounded wait is requested. Repeated
+    // zero-time probes cannot trigger the release. No sleep races.
+    timed_wait_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
+    assert(timed_wait_entered);
+    amy_grab_render_lock();
+    HANDLE waiter = CreateThread(NULL, 0, acquire_between_blocks, NULL, 0, NULL);
+    assert(waiter);
+    wait_event(timed_wait_entered);
+    amy_release_render_lock();
+    wait_event(waiter);
+    assert(amy_try_grab_render_lock(0));
+    amy_release_render_lock();
+    CloseHandle(waiter);
+    CloseHandle(timed_wait_entered);
+    timed_wait_entered = NULL;
+    puts("Timed render-lock handoff and next block acquisition passed");
 }
 
 static void reset_gate(HANDLE gate, HANDLE entered, volatile LONG *flag) {
@@ -973,9 +1015,7 @@ static void test_native_audio_stalled_render(void) {
 
 #include "test_native_main.inc"
 
-int main(int argc, char **argv) {
-    setvbuf(stdout, NULL, _IONBF, 0);
-    InitializeCriticalSection(&render_lock);
+static int run_tests(int argc, char **argv) {
     owner.role = OWNER;
     owner.notifications = CreateSemaphore(NULL, 0, LONG_MAX, NULL);
     write_gate = CreateEvent(NULL, TRUE, TRUE, NULL);
@@ -1031,7 +1071,13 @@ int main(int argc, char **argv) {
         else return 2;
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "pair")) {
+        test_native_audio_cycle();
+        test_native_audio_runtime_fault();
+        return 0;
+    }
     assert(argc == 1);
+    test_render_lock_handoff();
     test_config_guard();
     test_acquisition_failures();
     test_actual_ready();
@@ -1059,4 +1105,14 @@ int main(int argc, char **argv) {
     printf("Driver release failures, repeated cycles, and %ld consumer-quiescence checks passed\n",
            read_long(&release_checks));
     return 0;
+}
+
+int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    render_lock = CreateMutex(NULL, FALSE, NULL);
+    assert(render_lock);
+    int result = run_tests(argc, argv);
+    assert(!read_long(&tasks));
+    assert(CloseHandle(render_lock));
+    return result;
 }

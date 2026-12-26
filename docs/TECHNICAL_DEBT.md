@@ -121,6 +121,65 @@ The same executable passed that scenario in isolation. This scenario leaves
 the pre-render hook unset. Its cause remains open alongside the earlier
 startup failure. [NOJU-001C2 validation](NOJU_001C2_RESULTS.md#build-and-memory-results)
 
+[STABILITY-001 and 001B](STABILITY_001_RESULTS.md) reproduced missed
+render-lock acquisition during synthetic activation and restart. The
+Windows mock now uses a timed mutex. ESP-IDF already uses a timed
+FreeRTOS take. The exact historical assertions lack sufficient evidence
+for attribution. Native Windows AMY still polls during bounded control
+acquisition. Capture stage, result, owner state and first fault if a
+production startup or teardown fails.
+
+## Xtensa compiler crashes (unresolved)
+
+The [compiler comparison](STABILITY_001_RESULTS.md#xtensa-compilation)
+found identical outputs with one and eight jobs, direct compilation and
+isolated cold and warm caches. Both R11 profiles built twice with stable
+image hashes. Preserve the original reports. Separate ccache temporary
+file permission failures have a known explanation and do not establish
+the cause of the reported compiler crashes.
+
+### Capture on recurrence
+
+1. Before retrying, save the console output, local timestamp, Git SHA and
+   dirty state, build directory, profile and job count. Copy the IDF
+   `log/` directory, `compile_commands.json`, `build.ninja`, `.ninja_log`,
+   response files and any compiler dump or preprocessed input to a fresh
+   ignored evidence directory. Retain the first failure even if a retry
+   succeeds.
+2. In the workspace IDF shell, copy the full failing command from the
+   Ninja failure block. Recover it with `ninja -C build/native-validation
+   -t commands <object>` if needed, substituting the affected build
+   directory and exact object target. Record working directory, launcher,
+   compiler path and version, ccache configuration and stats. The compile
+   database can omit the launcher.
+3. Capture available RAM, committed bytes and commit limit, free space on
+   the build and temporary volumes, and process count and working sets
+   for cc1, cc1plus, ccache and Ninja. Sample before and during a monitored
+   replay. Preserve relevant Application Error, Windows Error Reporting,
+   WHEA and resource exhaustion entries with timestamps.
+4. Replay just the saved command in the same directory after preserving
+   its outputs. On Windows, save the single trusted compiler invocation
+   as `command.txt` in the evidence directory. Run this snippet with the
+   workspace Python from the original working directory, adjusting the
+   path. It captures raw streams and the launched process exit status.
+
+   ```python
+   from pathlib import Path
+   import subprocess
+   evidence = Path("../xtensa-incident-01")
+   command = (evidence / "command.txt").read_text(encoding="utf-8-sig").strip()
+   with (evidence / "stdout.bin").open("xb") as out, (evidence / "stderr.bin").open("xb") as err:
+       result = subprocess.run(command, stdout=out, stderr=err, shell=False)
+   code = result.returncode
+   (evidence / "status.txt").write_text(f"{code} (0x{code & 0xffffffff:08X})")
+   ```
+
+5. Distinguish the IDF/Ninja exit from the launcher and direct compiler
+   exits. Repeat without the launcher and then with an isolated cache,
+   keeping separate records per attempt. Compare the failing unit and
+   diagnostics before changing concurrency. Keep the original cache,
+   toolchain and dependency pins intact.
+
 ## R11 hardware qualification and activation
 
 The tested Direct PSRAM R11 configuration has conditional development
