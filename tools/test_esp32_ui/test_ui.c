@@ -173,8 +173,26 @@ static void finish(HANDLE thread, esp_err_t expected, bool released) {
     assert(native_ui_run(&startup) == ESP_ERR_INVALID_STATE);
 }
 
+static bool supported_scenario(const char *name) {
+    const char *const scenarios[] = {
+        "deadline", "zero-deadline", "ordering", "concurrent", "race-stop",
+        "overflow", "panel-error", "display-error", "input-error", "stop-error",
+        "early-stop", "task-create-error", "touch-error",
+#ifdef MODULA_DIRECT_PSRAM
+        "writeback-error", "writeback-stop-error",
+#endif
+    };
+    for (size_t i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); ++i) {
+        if (strcmp(name, scenarios[i]) == 0) return true;
+    }
+    return false;
+}
+
 int main(int argc, char **argv) {
-    assert(argc == 2);
+    if (argc != 2 || !supported_scenario(argv[1])) {
+        fputs("Expected one supported ESP32 UI scenario for this build\n", stderr);
+        return 2;
+    }
     const char *test = argv[1];
     init_task(&startup);
     init_task(&ui);

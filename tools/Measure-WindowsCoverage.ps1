@@ -24,15 +24,25 @@ function Invoke-Checked($program, $arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$program failed with exit code $LASTEXITCODE." }
 }
 
-function Invoke-Test($label, $program, $arguments) {
+function Invoke-Test($label, $program, $arguments, [string[]]$expected) {
     $log = Join-Path $report "$label.log"
+    Set-Content -LiteralPath $log -Value '' -Encoding UTF8
     $ErrorActionPreference = 'Continue'
     & $program @arguments 2>&1 | ForEach-Object { $_.ToString() } | Set-Content -LiteralPath $log -Encoding UTF8
     $status = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
-    Get-Content -LiteralPath $log | Out-Host
+    $lines = @(Get-Content -LiteralPath $log)
+    $lines | Out-Host
     Add-Content $statusFile "$label`: exit $status (see $label.log)"
     if ($status -ne 0) { $failures.Add($label) }
+    else {
+        foreach ($pattern in $expected) {
+            if (@($lines -cmatch $pattern).Count -ne 1) {
+                Add-Content $statusFile "Missing or ambiguous evidence for ${label}: $pattern"
+                $failures.Add($label)
+            }
+        }
+    }
 }
 
 $saved = @{}
@@ -71,15 +81,16 @@ try {
     $flags = @('-O0', '-g', '--coverage', '-fprofile-update=atomic', '-Wall', '-Wextra', '-Werror')
     Invoke-Checked $gcc ($flags + @('-std=c11', 'tools/test_win_midi.c', '-o', $midi, '-lwinmm', '-luser32'))
     Invoke-Checked $gcc ($flags + @('-std=c11', 'tools/test_modula_module.c', 'tulip/shared/modula/module.c', '-o', $module))
-    Invoke-Test 'windows-smoke' $python @('tools/test_windows.py')
+    $smokeResult = if ($SkipAudioReason) { '^OK \(skipped=2\)$' } else { '^OK$' }
+    Invoke-Test 'windows-smoke' $python @('tools/test_windows.py') @('^Ran 7 tests in ', $smokeResult)
     $skips = @(Select-String -Path (Join-Path $report 'windows-smoke.log') -Pattern "\.\.\. skipped|^setUpClass.*skipped")
     if ($skips.Count) { $skips.Line | Add-Content $statusFile }
     else { Add-Content $statusFile 'No unittest skips reported.' }
-    Invoke-Test 'windows-midi' $midi @()
-    Invoke-Test 'module' $module @()
-    Invoke-Test 'module-underflow' $module @('underflow')
-    Invoke-Test 'module-overflow' $module @('overflow')
-    Invoke-Test 'amy-core' $python @('tools/test_amy_core.py')
+    Invoke-Test 'windows-midi' $midi @() @('^PASS: WinMM scenario ', '^PASS: WinMM scenario default$', '^PASS: MIDI messages, RX/TX notification/reset, backlog, contention, fairness, recovery, shutdown, failures and restart$')
+    Invoke-Test 'module' $module @() @('^Registry, descriptors and lifecycle passed$')
+    Invoke-Test 'module-underflow' $module @('underflow') @('^Leading canary detection passed$')
+    Invoke-Test 'module-overflow' $module @('overflow') @('^Trailing canary detection passed$')
+    Invoke-Test 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ')
 
     # Use current link inputs to keep old objects and notes out of the report after renames.
     $objectPrefix = "$buildRoot/$env:MODULA_WINDOWS_TEST_OBJECTS/"

@@ -4,11 +4,25 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = ROOT / "tulip/windows"
 OUTPUT = WINDOWS / "build-standard/native"
+
+
+def run_with_evidence(command, markers, **kwargs):
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            timeout=30, **kwargs)
+    sys.stdout.buffer.write(result.stdout)
+    sys.stdout.buffer.flush()
+    result.check_returncode()
+    lines = result.stdout.splitlines()
+    for marker in markers:
+        if lines.count(marker) != 1:
+            raise RuntimeError(f"Expected exactly one {marker.decode()!r} from {command}")
+    return lines
 
 
 def run(configuration):
@@ -33,7 +47,11 @@ def run(configuration):
     ]
     subprocess.run([*compile_command, str(ROOT / "tools/test_noju_controls.c"),
                     "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)
-    subprocess.run([str(executable)], cwd=WINDOWS, env=env, check=True, timeout=30)
+    run_with_evidence([str(executable)], (
+        b"PASS: MIDI popup, active and unavailable status, and pointer refresh",
+        b"PASS: MIDI channels 1-16, Omni, acknowledgement, rapid changes, held notes and sustain cleanup",
+        b"PASS: 24 widgets, preset readback/recall, six held voices, rejected edits and final convergence",
+    ), cwd=WINDOWS, env=env)
 
     win_midi = (obj.relative_to(WINDOWS) / "tulip/windows/win_midi.o").as_posix()
     if args.count(win_midi) != 1:
@@ -45,12 +63,16 @@ def run(configuration):
     midi_executable = obj / "test_win_midi_render.exe"
     subprocess.run([*compile_command, "-DWIN_MIDI_RENDER_TEST", str(ROOT / "tools/test_win_midi.c"),
                     "@" + str(midi_response), "-o", str(midi_executable)], cwd=WINDOWS, env=env, check=True)
-    subprocess.run([str(midi_executable), "--input-change-audio"], cwd=WINDOWS, env=env,
-                   check=True, timeout=30)
-    subprocess.run([str(midi_executable), "--combined-midi-load"], cwd=WINDOWS, env=env,
-                   check=True, timeout=30)
-    subprocess.run([str(midi_executable), "--loss-release-during-failed-cleanup"],
-                   cwd=WINDOWS, env=env, check=True, timeout=30)
+    for mode, marker in (
+        ("--input-change-audio", b"PASS: MIDI popup selection, pending and active readback, rejection and failure, and PCM release"),
+        ("--combined-midi-load", b"PASS: combined port and channel changes, repeated assignments, queue continuity, disconnect and restart"),
+        ("--loss-release-during-failed-cleanup", b"PASS: confirmed input loss releases PCM before blocked reset or unconfirmed close"),
+    ):
+        completion = f"PASS: WinMM scenario {mode}".encode()
+        lines = run_with_evidence([str(midi_executable), mode], (completion, marker),
+                                  cwd=WINDOWS, env=env)
+        if [line for line in lines if line.startswith(b"PASS: WinMM scenario ")] != [completion]:
+            raise RuntimeError(f"Unexpected WinMM completion records for {mode}")
 
 
 if __name__ == "__main__":

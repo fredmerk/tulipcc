@@ -28,7 +28,7 @@ class NativeStorageSmoke(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not EXE.is_file():
-            raise unittest.SkipTest("Build with Build-Desktop.ps1 first")
+            raise FileNotFoundError(f"Build with Build-Desktop.ps1 first: {EXE}")
 
     def setUp(self):
         copy = tempfile.TemporaryDirectory(prefix="storage-\N{LATIN SMALL LETTER A WITH DIAERESIS}-", dir=OUTPUT)
@@ -69,7 +69,7 @@ class NativeLvglSmoke(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not EXE.is_file():
-            raise unittest.SkipTest("build with Build-Desktop.ps1 first")
+            raise FileNotFoundError(f"Build with Build-Desktop.ps1 first: {EXE}")
 
     def test_identity(self):
         result = subprocess.run([str(EXE), "--build-info"], capture_output=True,

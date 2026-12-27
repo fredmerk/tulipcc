@@ -10,6 +10,11 @@
 #include <stdbool.h>
 #include <assert.h>
 #include <wchar.h>
+#include <stdlib.h>
+
+#ifdef NDEBUG
+#error "The WinMM test requires assertions"
+#endif
 
 static PCM_NOTIFY_CALLBACK mock_notify;
 static CONFIGRET register_result, unregister_result;
@@ -1731,7 +1736,17 @@ static void test_combined_midi_load(void) {
 }
 #endif
 
-int main(int argc, char **argv) {
+#ifdef WIN_MIDI_BASELINE
+static bool parse_device_index(const char *text, bool input, int *index) {
+    if (!text[0] || text[strspn(text, "0123456789")] != '\0') return false;
+    unsigned long value = strtoul(text, NULL, 10);
+    if (value > INT_MAX || value >= win_midi_device_count(input)) return false;
+    *index = (int)value;
+    return true;
+}
+#endif
+
+static int run_tests(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--input-disconnect") == 0) {
         test_removal_lifetime();
         test_disconnect_during_notes();
@@ -1771,9 +1786,12 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc == 4 && strcmp(argv[1], "--baseline-device") == 0) {
-        int input = atoi(argv[2]), output = atoi(argv[3]);
-        assert(input >= 0 && (unsigned)input < win_midi_device_count(true));
-        assert(output >= 0 && (unsigned)output < win_midi_device_count(false));
+        int input, output;
+        if (!parse_device_index(argv[2], true, &input) ||
+            !parse_device_index(argv[3], false, &output)) {
+            fputs("Invalid WinMM baseline device index\n", stderr);
+            return 2;
+        }
         use_real_driver = true;
         baseline_run("device idle", 0, 20, input, output);
         baseline_run("device normal TX", 1, 20, input, output);
@@ -1781,6 +1799,10 @@ int main(int argc, char **argv) {
         return 0;
     }
 #endif
+    if (argc != 1) {
+        fprintf(stderr, "Unsupported WinMM test mode or argument count for this build: %s\n", argv[1]);
+        return 2;
+    }
     test_partial_startup_cleanup();
     test_cancellation_and_release();
     test_input_discovery();
@@ -2019,4 +2041,11 @@ int main(int argc, char **argv) {
     test_shutdown_during_input_open();
     CloseHandle(shutdown);
     puts("PASS: MIDI messages, RX/TX notification/reset, backlog, contention, fairness, recovery, shutdown, failures and restart");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    int status = run_tests(argc, argv);
+    if (status == 0) printf("PASS: WinMM scenario %s\n", argc == 1 ? "default" : argv[1]);
+    return status;
 }
