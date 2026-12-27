@@ -1,6 +1,6 @@
 # NOJU-LIVE-EDIT-001 — playing while editing
 
-[Issue #17](https://github.com/fredmerk/tulipcc/issues/17), pending musical review. Modula 0.0.0-dev. Accepted base 210ff199fb2ab5d1be924b45c81345cb7867f22e. Code and tests b84844a76aca0bc3428d131846fd7b8b1b27febd. Windows x86-64 and ESP32-S3 TULIP4_R11 offline. The final Full checkout had no tracked modifications. The identity reports dirty because of an unrelated untracked editor setting. No generated audio in Git.
+[Issue #17](https://github.com/fredmerk/tulipcc/issues/17) received [owner acceptance for integration](https://github.com/fredmerk/tulipcc/issues/17#issuecomment-8127430555). Physical R11 qualification remains open. Modula 0.0.0-dev. Accepted base 210ff199fb2ab5d1be924b45c81345cb7867f22e. Code and tests b84844a76aca0bc3428d131846fd7b8b1b27febd. Windows x86-64 and ESP32-S3 TULIP4_R11 offline. The final Full checkout had no tracked modifications. The identity reports dirty because of an unrelated untracked editor setting. No generated audio in Git.
 
 ## Musician's contract
 
