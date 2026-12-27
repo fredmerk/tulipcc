@@ -1,6 +1,6 @@
 # NOJU-ARCH-001 | Instrument and AMY boundary
 
-[Issue 9 and owner criteria](https://github.com/fredmerk/tulipcc/issues/9) · 2026-12-27 · for review
+[Issue 9 and owner criteria](https://github.com/fredmerk/tulipcc/issues/9) · 2026-12-27 · [accepted by the owner](https://github.com/fredmerk/tulipcc/issues/9#issuecomment-8125266166) at 16564132. The review reused the recorded evidence. The bounded single layout, idle restrictions and open qualification gates remain.
 
 Modula 0.0.0-dev, Windows x86-64 and TULIP4_R11 offline, ESP-IDF 5.4.1. Base `2a2e60ffc54552a2e1d35d6ca28a3e06bec9494a`. Tests used that revision with the task changes present (dirty). AMY remains `a3bd14b6c6594ac01ee075e30e07c511bb89c471`. No dependency, factory exclusion, attribution, transport, activation or qualification policy changes.
 

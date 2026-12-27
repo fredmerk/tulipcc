@@ -94,7 +94,7 @@ Complete with human acceptance. Native Windows x86-64 and ESP32-S3 TULIP4_R11 bu
 - Reuse and re-triage existing audit findings for retained code. Fix relevant defects; avoid unrelated rewrites.
 - [Technical debt register](docs/TECHNICAL_DEBT.md) records deferred native activation prerequisites and links the detailed milestone and audit evidence.
 - Review the native MIDI CC double dispatch on channels with a mapping and no instrument. Both AMY and the connector fallback currently dispatch those mappings. [M1-009B mapping evidence](docs/M1_009B_RESULTS.md#validation)
-- [NOJU-ARCH-001](docs/NOJU_ARCH_001_RESULTS.md) is ready for human review. Keep instrument policy and the original sounds in NOJU, with bounded voice editing and render synchronization in shared AMY. Existing live-edit limits and R11 gates remain in force.
+- [NOJU-ARCH-001](docs/NOJU_ARCH_001_RESULTS.md) is accepted. Keep instrument policy and the original sounds in NOJU, with bounded voice editing and render synchronization in shared AMY. Existing live-edit limits and R11 gates remain in force.
 
 ### QA validation automation
 

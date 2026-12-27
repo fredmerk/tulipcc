@@ -264,7 +264,7 @@ The popup reports admitted assignment, pending operation and cleanup failure sep
 
 The accepted D3B4B switch gives the worker at most one owned input handle, including during retirement or failed-start cleanup. The popup consumes one authoritative assignment snapshot. The worker preserves the WinMM close and admission fences, the owner release acknowledgment and shutdown ordering. D3B4C gates RX on matching native PnP removal and wakes the existing control owner independently of driver cleanup. Only the worker registers and unregisters the listener. Successful unregistration fences callback storage reuse. ESP transports, PANIC, live preset transitions and audio recovery have separate scopes. [D3B4C validation](../NOJU_001D3B4_RESULTS.md#d3b4c-native-removal-handling)
 
-## NOJU-ARCH-001 instrument boundary (under review)
+## NOJU-ARCH-001 instrument boundary (accepted)
 
 The Modula control owner serializes MIDI, parameter edits and recall. The UI uses immutable NOJU metadata and acknowledged snapshots. Only the owner changes the selected sound and accepted targets. The [shared AMY voice interface](../../tulip/shared/amy_voice_control.h) binds one static layout for the lifetime of a pinned core. The engine alone owns oscillator mappings, scratch replay, queue admission, envelope storage and ramps.
 
