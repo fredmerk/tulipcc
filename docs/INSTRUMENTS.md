@@ -13,3 +13,9 @@ Keep slot numbers distinct from instrument IDs and labels. NOJU currently transl
 ## Live recall and record evolution
 
 See [NOJU-LIVE-001](NOJU_LIVE_001_RESULTS.md). Keep a complete validated target, including latent values, tuning and explicit topology. For a compatible two-lane voice layout, supply a startup wire patch and complete engine-unit targets to amy_voice_recall. The engine owns onset and release history. The control owner serializes slot selection and publishes acknowledged values. Keep file access outside rendering. The bank can recognize one older fixed schema and size with an upgrade callback on a checksummed local copy. Preserve the catalog header and write new-format records only on explicit Save.
+
+## Header identity
+
+Define one static mark in the instrument template header, following [NOJU_MARK](../tulip/shared/modula/noju_presets.h). Assign it to the registry descriptor's `mark` member. Its two fields are `suffix` (exactly two ASCII uppercase letters or digits plus NUL in three bytes) and `accent` (24-bit RGB). For example `.suffix = "JU", .accent = 0xa04000`. Use a dark accent that contrasts with the warm backing at low brightness after RGB332 conversion. Check glyph bounds on the linked display. The [common bar](../tulip/shared/modula_ui/header.c) owns the black NO, separator, typography, spacing and drawing. Supply no logo assets or rendering callback.
+
+NO-DX (DX7), NO-NA (string machine) and NO-55 (DR-55) illustrate naming only. The mark has no role in instrument IDs, versioning, bank paths, slot numbers or historical attribution. Keep the instrument independent of transport fences and emergency stop details.

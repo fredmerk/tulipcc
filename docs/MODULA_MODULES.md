@@ -3,8 +3,8 @@
 Define an immutable `modula_module_descriptor` for each instrument, add its
 source to the [Windows Makefile](../tulip/windows/Makefile) and [R11 native build](../tulip/esp32s3/native.cmake), and add the descriptor's address to the
 registry in `tulip/shared/modula/module_registry.c`. Descriptors
-carry a stable identifier, display name, version string, state requirements and
-four callbacks. The registry owns the table for the lifetime of the process.
+carry a stable identifier, display name, version string, state requirements,
+four callbacks and a [presentation mark](INSTRUMENTS.md#header-identity). The registry owns the table for the lifetime of the process.
 `modula_module_count()` and `modula_module_at(index)` enumerate the table in
 declaration order. An out-of-range index returns `NULL`.
 

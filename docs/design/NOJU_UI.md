@@ -22,6 +22,12 @@ at its 1024 × 600 viewport.
   supported routes. Show availability in the interface. R11 MIDI and USB
   activation remain subject to the existing qualification gates.
 
+## Shared header
+
+[MODULA-HEADER-001 preview](../MODULA_HEADER_001_RESULTS.md) supersedes the earlier header and footer mockups. Modula draws NO-JU with black family letters, a short muted separator and amber suffix on a cream tile. Preserve NOJU in the registry and sound files. Use the [descriptor fields](../INSTRUMENTS.md#header-identity) for other marks.
+
+Keep global actions in the top 64 pixels. The disk is dim until the acknowledged sound is edited or recovered. The input name shortens with an ellipsis and the lamp opens session totals with explicit review. The arrow beside master restores volume. Separate the red PANIC button from that arrow and keep it above modal surfaces without taking keyboard focus. PANIC is silent until played again and never saves or reverts a sound.
+
 ## Rendering and interaction
 
 - Use native LVGL widgets, styles and drawing primitives. Preserve the
@@ -37,7 +43,7 @@ at its 1024 × 600 viewport.
 
 ## Live preset workflow
 
-The [NOJU-LIVE-001 implementation](../NOJU_LIVE_001_RESULTS.md) uses one amber selector with a bold acknowledged number and name. Keep the trailing edit star and recovery indication independent of pending actions. Adjacent minus and plus move one numbered slot and wrap at 000 and 127. Keep all 128 rows, including EMPTY and INVALID. Show a non-playable position in the footer and keep the playing name in the header. The search panel belongs to the dropdown. Keep the list scrollable during lookup. Match numbers exactly and names by case-insensitive substring, with Next for multiple matches. Only a confirmed selection can recall a sound. Keep MIDI and master in the header and the disk action next to Reset in the footer. The Save overlay identifies the destination, its occupancy and name, and requires a separate overwrite action. Use the existing LVGL symbol and keyboard.
+The [NOJU-LIVE-001 implementation](../NOJU_LIVE_001_RESULTS.md) uses one amber selector with a bold acknowledged number and name. Keep the trailing edit star and recovery indication independent of pending actions. Adjacent minus and plus move one numbered slot and wrap at 000 and 127. Keep all 128 rows, including EMPTY and INVALID. Show a non-playable position in the footer and keep the playing name in the header. The search panel belongs to the dropdown. Keep the list scrollable during lookup. Match numbers exactly and names by case-insensitive substring, with Next for multiple matches. Only a confirmed selection can recall a sound. Place the disk beside plus. Revert to saved belongs to the search panel outside the 128 numbered positions. The footer only reports state. The Save overlay identifies the destination, its occupancy and name, and requires a separate overwrite action. Use the existing LVGL symbol and keyboard.
 
 Keep all 24 controls editable. Show LPF or Bypass explicitly for each tone. Width is latent on sine and triangle. Latent changes never enable a filter, select a wave or raise the level. The curves and values follow the owner snapshot while the instrument can still be converging.
 
