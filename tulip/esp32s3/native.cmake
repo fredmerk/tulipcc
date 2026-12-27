@@ -43,6 +43,7 @@ idf_component_register(
         ${TULIP_SHARED_DIR}/amy_connector.c
         ${TULIP_SHARED_DIR}/modula/module.c
         ${TULIP_SHARED_DIR}/modula/module_registry.c
+        ${TULIP_SHARED_DIR}/amy_voice_control.c
         ${TULIP_SHARED_DIR}/modula/noju_module.c
     INCLUDE_DIRS
         ${PORT_DIR}
@@ -143,6 +144,7 @@ list(REMOVE_ITEM AMY_R11_SOURCES ${AMY_SOURCE_DIR}/amy_midi.c ${AMY_SOURCE_DIR}/
 set_property(SOURCE ${AMY_SOURCE_DIR}/i2s.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_I2S_AUTO_CLEAR)
 set_property(SOURCE ${AMY_R11_SOURCES}
     ${TULIP_SHARED_DIR}/amy_connector.c
+    ${TULIP_SHARED_DIR}/amy_voice_control.c
     ${TULIP_SHARED_DIR}/modula/noju_module.c
     ${PORT_DIR}/native_audio.c
     ${PORT_DIR}/native_main.c

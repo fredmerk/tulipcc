@@ -2,30 +2,18 @@
 #include "modula/module.h"
 #include "modula/noju_parameters.h"
 #include "modula/noju_presets.h"
-#include "amy.h"
+#include "amy_voice_control.h"
 #include <stdio.h>
-#include <string.h>
 
-enum { NOJU_CHANNEL = 1 };
-enum { NOJU_OSCS_PER_VOICE = 6 };
-enum { NOJU_MAX_PATCH_DELTAS = 96 };
 #ifndef NOJU_SMOOTH_MS
-#define NOJU_SMOOTH_MS 100  /* Alternate durations for offline comparison. */
+#define NOJU_SMOOTH_MS 100
 #endif
-enum { NOJU_RAMP_BLOCKS = (NOJU_SMOOTH_MS * AMY_SAMPLE_RATE + 1000 * AMY_BLOCK_SIZE - 1) /
-                          (1000 * AMY_BLOCK_SIZE) };
-_Static_assert(NOJU_RAMP_BLOCKS > 0, "NOJU smoothing requires a render block");
-extern uint16_t *voice_to_base_osc;
-extern struct delta *free_deltas_pool;
-extern bool modula_amy_instrument_idle(int instrument_number);
-extern bool modula_amy_try_grab_queue_lock(void);
-extern void play_delta(struct delta *delta);
-extern void add_deltas_to_queue_with_baseosc(struct delta *delta, int base,
-                                             uint16_t oscs, struct delta **queue,
-                                             uint32_t time);
-/* Far above one render block on either target, but bounded for the control
- * owner when a render worker stalls while holding the render lock. */
-enum { NOJU_LOCK_TIMEOUT_MS = 100 };
+_Static_assert(NOJU_SMOOTH_MS > 0 && NOJU_SMOOTH_MS <= UINT16_MAX, "Invalid ramp duration");
+static const amy_voice_layout layout = {
+    .channel = 1, .voices = NOJU_VOICE_COUNT, .stride = 6,
+    .offsets = {0, 5}, .smooth_ms = NOJU_SMOOTH_MS
+};
+static const amy_wire_wave wire_wave[] = {AMY_WIRE_SINE, AMY_WIRE_TRIANGLE, AMY_WIRE_PULSE};
 
 typedef struct {
     unsigned wave, hz, gain, pan, cutoff;
@@ -36,25 +24,25 @@ enum {
     TONE_PITCH, TONE_WAVE, TONE_ATTACK, TONE_DECAY, TONE_SUSTAIN, TONE_RELEASE, TONE_CONTROL_COUNT
 };
 
+/* Stable public IDs are consecutive A/B pairs, starting at one. */
 static const struct {
-    unsigned min, max;
-    uint16_t delta;
-} noju_controls[TONE_CONTROL_COUNT] = {
-    [TONE_PAN] = {0, 100, PAN + COEF_CONST},
-    [TONE_LEVEL] = {0, 40, AMP + COEF_CONST},
-    [TONE_CUTOFF] = {100, 8000, FILTER_FREQ + COEF_CONST},
-    [TONE_RESONANCE] = {50, 120, RESONANCE},
-    [TONE_DETUNE] = {0, 100, FREQ + COEF_CONST},
-    [TONE_WIDTH] = {10, 90, DUTY + COEF_CONST},
-    [TONE_PITCH] = {0, 24, FREQ + COEF_CONST},
-    [TONE_WAVE] = {NOJU_WAVE_SINE, NOJU_WAVE_PULSE, WAVE},
-    [TONE_ATTACK] = {1, 5000, 0},
-    [TONE_DECAY] = {1, 5000, 0},
-    [TONE_SUSTAIN] = {0, 100, 0},
-    [TONE_RELEASE] = {1, 5000, 0},
+    noju_range range;
+    amy_voice_field field;
+} controls[TONE_CONTROL_COUNT] = {
+    [TONE_PAN]       = {{0, 100, 0, NOJU_PAN}, AMY_PAN},
+    [TONE_LEVEL]     = {{0, 40, 0, NOJU_PERCENT}, AMY_GAIN},
+    [TONE_CUTOFF]    = {{100, 8000, 0, NOJU_HZ}, AMY_LPF_HZ},
+    [TONE_RESONANCE] = {{50, 120, 0, NOJU_Q100}, AMY_LPF_Q},
+    [TONE_DETUNE]    = {{0, 100, NOJU_DETUNE_CENTER, NOJU_CENTS}, AMY_GLIDE_HZ},
+    [TONE_WIDTH]     = {{10, 90, 0, NOJU_PERCENT}, AMY_DUTY},
+    [TONE_PITCH]     = {{0, 24, NOJU_PITCH_CENTER, NOJU_SEMITONES}, AMY_TUNE_HZ},
+    [TONE_WAVE]      = {{NOJU_WAVE_SINE, NOJU_WAVE_PULSE, 0, NOJU_WAVE_ID}, AMY_WAVE},
+    [TONE_ATTACK]    = {{1, 5000, 0, NOJU_MS}, AMY_ATTACK_MS},
+    [TONE_DECAY]     = {{1, 5000, 0, NOJU_MS}, AMY_DECAY_MS},
+    [TONE_SUSTAIN]   = {{0, 100, 0, NOJU_PERCENT}, AMY_SUSTAIN},
+    [TONE_RELEASE]   = {{1, 5000, 0, NOJU_MS}, AMY_RELEASE_MS},
 };
 enum { NOJU_DEFAULT_RESONANCE = 70, NOJU_DEFAULT_WIDTH = 50 };
-static const uint16_t noju_waves[] = {SINE, TRIANGLE, PULSE};
 
 typedef struct {
     const char *name;
@@ -67,28 +55,21 @@ typedef struct {
  * to oscillator 0 or 5 within the existing six-oscillator voice. */
 static const noju_patch noju_bank[] = {
     [NOJU_PRESET_INIT] = {
-        "Init", 12, 90, 78, 110, {{SINE, 440, 30, 50, 0}, {SINE, 440, 0, 50, 0}},
+        "Init", 12, 90, 78, 110, {{NOJU_WAVE_SINE, 440, 30, 50, 0}, {NOJU_WAVE_SINE, 440, 0, 50, 0}},
     },
     [NOJU_PRESET_BASS] = {
-        "Bass", 7, 140, 66, 85, {{TRIANGLE, 440, 28, 50, 980}, {SINE, 220, 21, 50, 0}},
+        "Bass", 7, 140, 66, 85, {{NOJU_WAVE_TRIANGLE, 440, 28, 50, 980}, {NOJU_WAVE_SINE, 220, 21, 50, 0}},
     },
     [NOJU_PRESET_PLUCK] = {
-        "Pluck", 3, 155, 0, 75, {{PULSE, 440, 23, 42, 3400}, {TRIANGLE, 880, 10, 58, 0}},
+        "Pluck", 3, 155, 0, 75, {{NOJU_WAVE_PULSE, 440, 23, 42, 3400}, {NOJU_WAVE_TRIANGLE, 880, 10, 58, 0}},
     },
     [NOJU_PRESET_PAD] = {
-        "Pad", 480, 730, 73, 820, {{TRIANGLE, 439, 21, 19, 1900}, {TRIANGLE, 442, 19, 81, 2300}},
+        "Pad", 480, 730, 73, 820, {{NOJU_WAVE_TRIANGLE, 439, 21, 19, 1900}, {NOJU_WAVE_TRIANGLE, 442, 19, 81, 2300}},
     },
 };
 
 static noju_preset_id current_preset;
 static uint16_t current_targets[TONE_CONTROL_COUNT][2];
-/* Accessed only under AMY's render lock. Each slot represents a whole tone. */
-static struct {
-    float from, to;
-    unsigned remaining;
-} ramps[TONE_WIDTH][2];
-static uint16_t ramp_bases[NOJU_VOICE_COUNT];
-static uint16_t ramp_voices[NOJU_VOICE_COUNT];
 
 static const noju_patch *noju_find_patch(noju_preset_id id) {
     if ((unsigned)id >= sizeof(noju_bank) / sizeof(noju_bank[0]) || !noju_bank[id].name)
@@ -120,13 +101,10 @@ static unsigned noju_preset_default(const noju_patch *patch, unsigned control, u
     case TONE_LEVEL: return osc->gain;
     case TONE_CUTOFF: return osc->cutoff;
     case TONE_RESONANCE: return NOJU_DEFAULT_RESONANCE;
-    case TONE_DETUNE: return NOJU_DETUNE_CENTER;
+    case TONE_PITCH:
+    case TONE_DETUNE: return controls[control].range.center;
     case TONE_WIDTH: return NOJU_DEFAULT_WIDTH;
-    case TONE_PITCH: return NOJU_PITCH_CENTER;
-    case TONE_WAVE:
-        if (osc->wave == PULSE) return NOJU_WAVE_PULSE;
-        if (osc->wave == TRIANGLE) return NOJU_WAVE_TRIANGLE;
-        return NOJU_WAVE_SINE;
+    case TONE_WAVE: return osc->wave;
     case TONE_ATTACK: return patch->attack;
     case TONE_DECAY: return patch->decay;
     case TONE_SUSTAIN: return patch->sustain;
@@ -144,255 +122,73 @@ bool modula_noju_is_edited(void) {
     return false;
 }
 
-static bool noju_init(unsigned char *state) {
-    *state = NOJU_CHANNEL;
-    current_preset = NOJU_PRESET_NONE;
-    return true;
+const noju_range *modula_noju_range(noju_parameter_id id) {
+    unsigned control = ((unsigned)id - 1) / 2;
+    return control < TONE_CONTROL_COUNT ? &controls[control].range : NULL;
 }
 
-static bool noju_voice_bases(uint8_t channel, uint16_t bases[NOJU_VOICE_COUNT]) {
-    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
-    if (instrument_get_num_voices(channel, voices) != NOJU_VOICE_COUNT) return false;
-    // osc_to_voice is allocated by AMY's patch init and cleared on its deinit.
-    if (osc_to_voice == NULL || voice_to_base_osc == NULL ||
-        instrument_get_oscs_per_voice(channel) != NOJU_OSCS_PER_VOICE) return false;
-
-    // AMY can register a voice even when no oscillator block was available for it.
-    for (size_t voice = 0; voice < NOJU_VOICE_COUNT; ++voice) {
-        uint16_t id = voices[voice];
-        if (id >= amy_global.config.max_voices) return false;
-        for (size_t prior = 0; prior < voice; ++prior) {
-            if (voices[prior] == id) return false;
-        }
-        size_t base = voice_to_base_osc[id];
-        if (base + NOJU_OSCS_PER_VOICE > AMY_OSCS) return false;
-        for (size_t osc = 0; osc < AMY_OSCS; ++osc) {
-            bool in_block = osc >= base && osc < base + NOJU_OSCS_PER_VOICE;
-            if ((osc_to_voice[osc] == id) != in_block) return false;
-        }
-        bases[voice] = (uint16_t)base;
-    }
-    return true;
+unsigned modula_noju_initial(noju_parameter_id id) {
+    unsigned index = (unsigned)id - 1;
+    return modula_noju_range(id) ? noju_preset_default(&noju_bank[NOJU_PRESET_INIT],
+                                                      index / 2, index % 2) : 0;
 }
 
-static bool noju_control_targets(unsigned tone, unsigned control, uint16_t oscs[NOJU_VOICE_COUNT]) {
-    if (!noju_voice_bases(NOJU_CHANNEL, oscs)) return false;
-    for (unsigned voice = 0; voice < NOJU_VOICE_COUNT; ++voice) {
-        if (oscs[voice] != ramp_bases[voice] || osc_to_voice[oscs[voice]] != ramp_voices[voice])
-            return false;
-        oscs[voice] += tone * (NOJU_OSCS_PER_VOICE - 1);
-        const struct synthinfo *osc = synth[oscs[voice]];
-        if (!osc || osc->wave != noju_waves[current_targets[TONE_WAVE][tone]]) return false;
-        if ((control == TONE_CUTOFF || control == TONE_RESONANCE) && osc->filter_type != FILTER_LPF)
-            return false;
-        if (control >= TONE_ATTACK &&
-            (osc->max_num_breakpoints[0] < 4 || !osc->breakpoint_times[0] || !osc->breakpoint_values[0] ||
-             !AMY_IS_SET(osc->breakpoint_times[0][2]) || AMY_IS_SET(osc->breakpoint_times[0][3]) ||
-             osc->breakpoint_values[0][2] != 0.0f)) return false;
-    }
-    return true;
-}
-
-static float noju_tuning(unsigned tone, unsigned control, unsigned value) {
-    int pitch = control == TONE_PITCH ? (int)value : current_targets[TONE_PITCH][tone];
-    int detune = control == TONE_DETUNE ? (int)value : current_targets[TONE_DETUNE][tone];
-    int cents = 100 * (pitch - NOJU_PITCH_CENTER) + detune - NOJU_DETUNE_CENTER;
-    return logfreq_of_freq((float)noju_find_patch(current_preset)->tones[tone].hz) + cents / 1200.0f;
-}
-
-static float noju_delta_value(unsigned control, unsigned tone, unsigned value) {
-    if (control == TONE_CUTOFF) return logfreq_of_freq((float)value);
-    if (control == TONE_DETUNE) return noju_tuning(tone, control, value);
-    return (float)value / 100.0f;
-}
-
-static float noju_applied(unsigned control, const struct synthinfo *osc) {
-    if (control == TONE_LEVEL) return osc->amp_coefs[COEF_CONST];
-    if (control == TONE_CUTOFF) return osc->filter_logfreq_coefs[COEF_CONST];
-    if (control == TONE_DETUNE) return osc->logfreq_coefs[COEF_CONST];
-    if (control == TONE_WIDTH) return osc->duty_coefs[COEF_CONST];
-    return osc->resonance;
-}
-
-/* Runs once per block before either render core reads the oscillators. The
- * preflight prevents play_delta from allocating or altering a recycled voice. */
-static void noju_advance_ramps(void) {
-    for (unsigned tone = 0; tone < 2; ++tone) {
-        bool active = false;
-        for (unsigned slot = 0; slot < TONE_WIDTH; ++slot)
-            active |= ramps[slot][tone].remaining != 0;
-        if (!active) continue;
-        if (!osc_to_voice || !voice_to_base_osc) return;
-        unsigned offset = tone * (NOJU_OSCS_PER_VOICE - 1);
-        bool valid = true;
-        for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-            unsigned osc = ramp_bases[v] + offset;
-            if (voice_to_base_osc[ramp_voices[v]] != ramp_bases[v] ||
-                osc_to_voice[osc] != ramp_voices[v] || !synth[osc]) {
-                valid = false;
-                break;
-            }
-        }
-        if (!valid) continue;
-
-        for (unsigned control = TONE_LEVEL; control <= TONE_WIDTH; ++control) {
-            unsigned slot = control - 1;
-            if (!ramps[slot][tone].remaining) continue;
-            unsigned remaining = --ramps[slot][tone].remaining;
-            float from = ramps[slot][tone].from;
-            float to = ramps[slot][tone].to;
-            float fraction = (float)(NOJU_RAMP_BLOCKS - remaining) / NOJU_RAMP_BLOCKS;
-            // Ease through hard mute, where AMY skips the tone's renderer.
-            if (control == TONE_LEVEL && from == 0) fraction *= fraction;
-            else if (control == TONE_LEVEL && to == 0)
-                fraction = 1.0f - (1.0f - fraction) * (1.0f - fraction);
-            struct delta delta = {.param = noju_controls[control].delta};
-            delta.data.f = remaining ? from + (to - from) * fraction : to;
-            for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-                delta.osc = ramp_bases[v] + offset;
-                play_delta(&delta);
-            }
-        }
-    }
-}
-
-/* The caller holds render and queue locks, in that order. Preflight every
- * node and publish the entire edit while the consumer is excluded. */
-static noju_parameter_result noju_queue_pan(const uint16_t oscs[NOJU_VOICE_COUNT], unsigned value) {
-    struct delta *first = free_deltas_pool;
-    struct delta **after = &free_deltas_pool;
-    for (unsigned node = 0; node < NOJU_VOICE_COUNT; ++node) {
-        if (!*after) return NOJU_PARAM_QUEUE_FULL;
-        after = &(*after)->next;
-    }
-
-    struct delta *entry = first;
-    struct delta **tail = &first;
-    uint32_t time = amy_sysclock();
-    free_deltas_pool = *after;
-    for (unsigned voice = 0; voice < NOJU_VOICE_COUNT; ++voice) {
-        entry->time = time;
-        entry->osc = oscs[voice];
-        entry->param = PAN + COEF_CONST;
-        entry->data.f = (float)value / 100.0f;
-        tail = &entry->next;
-        entry = entry->next;
-    }
-    struct delta **insert = &amy_global.delta_queue;
-    while (*insert && AMY_TIME_GEQ(time, (*insert)->time)) insert = &(*insert)->next;
-    *tail = *insert;
-    *insert = first;
-    amy_global.delta_qsize += NOJU_VOICE_COUNT;
-    return NOJU_PARAM_OK;
-}
-
-static noju_parameter_result noju_retarget(const uint16_t oscs[NOJU_VOICE_COUNT],
-                                           unsigned control, unsigned tone, unsigned value) {
-    float from = noju_applied(control, synth[oscs[0]]);
-    for (unsigned v = 1; v < NOJU_VOICE_COUNT; ++v)
-        if (noju_applied(control, synth[oscs[v]]) != from) return NOJU_PARAM_FAILED;
-    float to = noju_delta_value(control, tone, value);
-    if (ramps[control - 1][tone].remaining && ramps[control - 1][tone].to == to)
-        return NOJU_PARAM_OK;
-    ramps[control - 1][tone].from = from;
-    ramps[control - 1][tone].to = to;
-    ramps[control - 1][tone].remaining = from == to ? 0 : NOJU_RAMP_BLOCKS;
-    return NOJU_PARAM_OK;
-}
-
-/* The caller holds the render and queue locks. The owner has already
- * validated all six tone oscillators and their existing envelope storage. */
-static bool noju_idle(const uint16_t bases[NOJU_VOICE_COUNT]) {
-    if (amy_global.delta_queue || !modula_amy_instrument_idle(NOJU_CHANNEL)) return false;
-    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v)
-        for (unsigned i = 0; i < NOJU_OSCS_PER_VOICE; ++i) {
-            const struct synthinfo *osc = synth[bases[v] + i];
-            if (osc && osc->status == SYNTH_AUDIBLE) return false;
-        }
-    return true;
-}
-
-static noju_parameter_result noju_set_idle(const uint16_t oscs[NOJU_VOICE_COUNT],
-                                           unsigned control, unsigned tone, unsigned value) {
-    if (!noju_idle(ramp_bases)) return NOJU_PARAM_BUSY;
-    bool tuning = control == TONE_PITCH || control == TONE_DETUNE;
-    struct delta delta = {.param = noju_controls[control].delta};
-    if (tuning) {
-        delta.data.f = noju_tuning(tone, control, value);
-        ramps[TONE_DETUNE - 1][tone].remaining = 0;
-    } else if (control == TONE_WAVE) {
-        // A subsequent note starts with the accepted tuning/duty. Wait for
-        // related live edits to settle before switching the cached waveform.
-        if (ramps[TONE_DETUNE - 1][tone].remaining || ramps[TONE_WIDTH - 1][tone].remaining)
-            return NOJU_PARAM_BUSY;
-        delta.data.i = noju_waves[value];
-    }
-    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-        delta.osc = oscs[v];
-        struct synthinfo *osc = synth[delta.osc];
-        if (control == TONE_SUSTAIN) {
-            osc->breakpoint_values[0][1] = (float)value / 100.0f;
-        } else if (control >= TONE_ATTACK) {
-            unsigned segment = control == TONE_ATTACK ? 0 : control == TONE_DECAY ? 1 : 2;
-            osc->breakpoint_times[0][segment] = ms_to_samples(value);
-        } else {
-            play_delta(&delta);
-        }
-    }
-    return NOJU_PARAM_OK;
+noju_edit_mode modula_noju_mode(noju_parameter_id id, unsigned wave, unsigned cutoff) {
+    unsigned control = ((unsigned)id - 1) / 2;
+    if (control >= TONE_CONTROL_COUNT) return NOJU_UNAVAILABLE;
+    if ((control == TONE_CUTOFF || control == TONE_RESONANCE) && !cutoff) return NOJU_BYPASS;
+    if (control == TONE_WIDTH && wave != NOJU_WAVE_PULSE) return NOJU_UNAVAILABLE;
+    if (control == TONE_DETUNE && wave != NOJU_WAVE_SINE) return NOJU_IDLE_ONLY;
+    return control <= TONE_WIDTH ? NOJU_LIVE : NOJU_IDLE_ONLY;
 }
 
 noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int value) {
-    unsigned field = (unsigned)id - NOJU_PARAM_TONE_A_PAN;
-    unsigned tone = field % 2, control = field / 2;
-    if (control >= TONE_CONTROL_COUNT || (unsigned)value < noju_controls[control].min ||
-        (unsigned)value > noju_controls[control].max) return NOJU_PARAM_INVALID;
+    const noju_range *range = modula_noju_range(id);
+    if (!range || value < range->min || value > range->max) return NOJU_PARAM_INVALID;
     if (current_preset == NOJU_PRESET_NONE) return NOJU_PARAM_INACTIVE;
-    if ((control == TONE_CUTOFF || control == TONE_RESONANCE) && current_targets[TONE_CUTOFF][tone] == 0)
-        return NOJU_PARAM_BYPASSED;
+    unsigned index = (unsigned)id - 1, tone = index % 2, control = index / 2;
     unsigned wave = current_targets[TONE_WAVE][tone];
-    if (control == TONE_WIDTH && wave != NOJU_WAVE_PULSE) return NOJU_PARAM_INAPPLICABLE;
-    if (!amy_try_grab_render_lock(0)) return NOJU_PARAM_BUSY;
+    noju_edit_mode mode = modula_noju_mode(id, wave, current_targets[TONE_CUTOFF][tone]);
+    if (mode == NOJU_BYPASS) return NOJU_PARAM_BYPASSED;
+    if (mode == NOJU_UNAVAILABLE) return NOJU_PARAM_INAPPLICABLE;
 
-    uint16_t oscs[NOJU_VOICE_COUNT];
-    noju_parameter_result result = NOJU_PARAM_FAILED;
-    if (noju_control_targets(tone, control, oscs)) {
-        bool live = control != TONE_PAN && control <= TONE_WIDTH &&
-                    (control != TONE_DETUNE || wave == NOJU_WAVE_SINE);
-        if (live) {
-            result = noju_retarget(oscs, control, tone, (unsigned)value);
-        } else if (modula_amy_try_grab_queue_lock()) {
-            result = control == TONE_PAN ? noju_queue_pan(oscs, (unsigned)value) :
-                                          noju_set_idle(oscs, control, tone, (unsigned)value);
-            amy_release_lock();
-        } else {
-            result = NOJU_PARAM_BUSY;
-        }
-        if (result == NOJU_PARAM_OK) current_targets[control][tone] = (uint16_t)value;
+    amy_voice_edit edit = {.field = controls[control].field, .slot = tone,
+                           .expected_wave = wire_wave[wave], .value = (float)value};
+    if (control == TONE_PITCH || control == TONE_DETUNE) {
+        int pitch = control == TONE_PITCH ? value : current_targets[TONE_PITCH][tone];
+        int detune = control == TONE_DETUNE ? value : current_targets[TONE_DETUNE][tone];
+        edit.value = (float)noju_bank[current_preset].tones[tone].hz;
+        edit.cents = 100 * (pitch - NOJU_PITCH_CENTER) + detune - NOJU_DETUNE_CENTER;
+        if (mode == NOJU_IDLE_ONLY) edit.field = AMY_TUNE_HZ;
+    } else if (control == TONE_WAVE) {
+        edit.wave = wire_wave[value];
+    } else if (range->unit == NOJU_PERCENT || range->unit == NOJU_PAN || range->unit == NOJU_Q100) {
+        edit.value /= 100.0f;
     }
-    amy_release_render_lock();
-    return result;
-}
-
-static void noju_release(uint8_t channel) {
-    amy_event event = amy_default_event();
-    event.synth = channel;
-    event.num_voices = 0;
-    amy_add_event(&event);
+    switch (amy_voice_apply(&edit)) {
+    case AMY_EDIT_OK:
+        current_targets[control][tone] = (uint16_t)value;
+        return NOJU_PARAM_OK;
+    case AMY_EDIT_BUSY: return NOJU_PARAM_BUSY;
+    case AMY_EDIT_FULL: return NOJU_PARAM_QUEUE_FULL;
+    default: return NOJU_PARAM_FAILED;
+    }
 }
 
 static bool noju_format_patch(const noju_patch *patch, char *wire, size_t capacity) {
-    if (patch->attack > 5000 || patch->decay > 5000 || patch->release > 5000 ||
-        patch->sustain > 99) return false;
+    // Factory wire uses two fractional digits for sustain and gain.
+    if (patch->sustain > 99) return false;
     for (unsigned i = 0; i < 2; ++i) {
         const noju_tone *tone = &patch->tones[i];
-        if (tone->wave > TRIANGLE || tone->hz < 20 || tone->hz > 20000 ||
-            tone->gain > noju_controls[TONE_LEVEL].max || tone->pan > 100 ||
-            (tone->cutoff && (tone->cutoff < noju_controls[TONE_CUTOFF].min ||
-                             tone->cutoff > noju_controls[TONE_CUTOFF].max))) return false;
+        if (tone->hz < 20 || tone->hz > 20000) return false;
+        for (unsigned c = 0; c < TONE_CONTROL_COUNT; ++c) {
+            unsigned value = noju_preset_default(patch, c, i);
+            if (c == TONE_CUTOFF && !value) continue;
+            if (value < controls[c].range.min || value > controls[c].range.max) return false;
+        }
         int length = snprintf(wire, capacity,
             "v%uw%uf%u,1,0,0,0,0,1a0.%02u,0,1,1Q%u.%02uG%uF%uR0.%02uA%u,1,%u,0.%02u,%u,0Z",
-            i * (NOJU_OSCS_PER_VOICE - 1u), tone->wave, tone->hz,
+            (unsigned)layout.offsets[i], (unsigned)wire_wave[tone->wave], tone->hz,
             tone->gain,
             tone->pan / 100, tone->pan % 100,
             tone->cutoff ? 1u : 0u, tone->cutoff ? tone->cutoff : 1000u,
@@ -408,140 +204,46 @@ static bool noju_format_patch(const noju_patch *patch, char *wire, size_t capaci
     return length >= 0 && (size_t)length < capacity;
 }
 
-static bool noju_delta_capacity(void) {
-    /* Reserve enough existing pool entries for the temporary patch, six
-     * replays and voice resets or frees. Never grow AMY's delta pool here. */
-    unsigned needed = NOJU_MAX_PATCH_DELTAS * (1 + NOJU_VOICE_COUNT) +
-                      2 * NOJU_OSCS_PER_VOICE * NOJU_VOICE_COUNT;
-    amy_grab_lock();
-    const struct delta *free_delta = free_deltas_pool;
-    while (free_delta && needed) {
-        free_delta = free_delta->next;
-        --needed;
-    }
-    amy_release_lock();
-    return needed == 0;
-}
-
-/* Always called with the serialized owner and render lock. Store a trusted
- * wire template in AMY's scratch space, then replay it into the owned blocks. */
-static noju_recall_result noju_apply(noju_preset_id id, const noju_patch *patch, bool startup) {
-    uint16_t bases[NOJU_VOICE_COUNT];
-    if (!startup) {
-        if (!noju_voice_bases(NOJU_CHANNEL, bases)) return NOJU_RECALL_FAILED;
-        amy_grab_lock();
-        bool idle = noju_idle(bases);
-        amy_release_lock();
-        if (!idle) return NOJU_RECALL_BUSY;
-        for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-            for (unsigned i = 0; i < NOJU_OSCS_PER_VOICE; ++i) {
-                if (!synth[bases[v] + i]) return NOJU_RECALL_FAILED;
-            }
-        }
-    } else {
-        amy_settle_deltas();
-    }
-
+static noju_recall_result load_sound(noju_preset_id id, bool startup) {
+    const noju_patch *patch = noju_find_patch(id);
+    if (!patch) return NOJU_RECALL_INVALID;
+    if (!startup && current_preset == NOJU_PRESET_NONE) return NOJU_RECALL_INACTIVE;
     char wire[256];
-    if (!noju_format_patch(patch, wire, sizeof(wire)) || !noju_delta_capacity())
-        return NOJU_RECALL_FAILED;
-    uint32_t oom = amy_get_oom_count();
-    uint32_t now = amy_sysclock();
-    amy_event saved = amy_default_event();
-    saved.synth = NOJU_CHANNEL;
-    saved.time = now;
-    patches_store_patch(&saved, wire);
-    if (!AMY_IS_SET(saved.patch_number)) return NOJU_RECALL_FAILED;
-    struct delta **stored = queue_for_patch_number(saved.patch_number);
-    int32_t count = stored ? delta_list_len(*stored) : 0;
-    if (count <= 0 || count > NOJU_MAX_PATCH_DELTAS || amy_get_oom_count() != oom) {
-        patches_reset_patch(saved.patch_number);
-        return NOJU_RECALL_FAILED;
-    }
-
+    if (!noju_format_patch(patch, wire, sizeof(wire))) return NOJU_RECALL_FAILED;
     if (startup) {
-        amy_event allocate = amy_default_event();
-        allocate.synth = NOJU_CHANNEL;
-        allocate.num_voices = NOJU_VOICE_COUNT;
-        allocate.oscs_per_voice = NOJU_OSCS_PER_VOICE;
-        allocate.time = now;
-        patches_load_patch(&allocate);
-        if (!noju_voice_bases(NOJU_CHANNEL, bases)) goto failed;
-        amy_settle_deltas();
-    }
-    const uint16_t bus = (uint16_t)instrument_get_bus(NOJU_CHANNEL);
-    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-        for (unsigned i = 0; i < NOJU_OSCS_PER_VOICE; ++i)
-            reset_osc(bases[v] + i);
-        add_deltas_to_queue_with_baseosc(*stored, bases[v], NOJU_OSCS_PER_VOICE,
-                                        &amy_global.delta_queue, now);
-    }
-    amy_settle_deltas();
-    if (amy_get_oom_count() != oom || !noju_voice_bases(NOJU_CHANNEL, bases)) goto failed;
-    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-        for (unsigned i = 0; i < NOJU_OSCS_PER_VOICE; ++i) {
-            if (!synth[bases[v] + i]) goto failed;
-            synth[bases[v] + i]->bus = bus;
-        }
-    }
-    patches_reset_patch(saved.patch_number);
-    memset(ramps, 0, sizeof(ramps));
-    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
-        ramp_bases[v] = bases[v];
-        ramp_voices[v] = osc_to_voice[bases[v]];
+        if (!amy_voice_open(&layout, wire)) return NOJU_RECALL_FAILED;
+    } else {
+        amy_edit_result result = amy_voice_recall(wire);
+        if (result == AMY_EDIT_BUSY) return NOJU_RECALL_BUSY;
+        if (result == AMY_EDIT_LOST) current_preset = NOJU_PRESET_NONE;
+        if (result != AMY_EDIT_OK) return NOJU_RECALL_FAILED;
     }
     for (unsigned control = 0; control < TONE_CONTROL_COUNT; ++control)
         for (unsigned tone = 0; tone < 2; ++tone)
             current_targets[control][tone] = (uint16_t)noju_preset_default(patch, control, tone);
     current_preset = id;
     return NOJU_RECALL_OK;
-
-failed:
-    memset(ramps, 0, sizeof(ramps));
-    patches_reset_patch(saved.patch_number);
-    if (instrument_number_exists(NOJU_CHANNEL, NULL)) noju_release(NOJU_CHANNEL);
-    amy_settle_deltas();
-    current_preset = NOJU_PRESET_NONE;
-    return NOJU_RECALL_FAILED;
 }
 
 noju_recall_result modula_noju_recall(noju_preset_id id) {
-    const noju_patch *patch = noju_find_patch(id);
-    if (!patch) return NOJU_RECALL_INVALID;
-    if (current_preset == NOJU_PRESET_NONE) return NOJU_RECALL_INACTIVE;
-    if (!amy_try_grab_render_lock(NOJU_LOCK_TIMEOUT_MS)) return NOJU_RECALL_BUSY;
-    noju_recall_result result = noju_apply(id, patch, false);
-    amy_release_render_lock();
-    return result;
+    return load_sound(id, false);
+}
+
+static bool noju_init(unsigned char *state) {
+    (void)state;
+    current_preset = NOJU_PRESET_NONE;
+    return true;
 }
 
 static bool noju_activate(unsigned char *state) {
-    uint8_t channel = *state;
-    // The render lock exists only while the core is initialized. The pin
-    // keeps ESP core teardown away until this instrument is released.
-    if (amy_core_pin() != AMY_OK) return false;
-    if (!amy_try_grab_render_lock(NOJU_LOCK_TIMEOUT_MS)) {
-        amy_core_unpin();
-        return false;
-    }
-    bool activated = amy_global.config.amy_external_pre_render_hook == NULL &&
-        !instrument_number_exists(channel, NULL) &&
-        noju_apply(NOJU_PRESET_INIT, noju_find_patch(NOJU_PRESET_INIT), true) == NOJU_RECALL_OK;
-    if (activated) amy_global.config.amy_external_pre_render_hook = noju_advance_ramps;
-    amy_release_render_lock();
-    if (!activated) amy_core_unpin();
-    return activated;
+    (void)state;
+    return load_sound(NOJU_PRESET_INIT, true) == NOJU_RECALL_OK;
 }
 
 static bool noju_deactivate(unsigned char *state) {
-    // The active pin keeps the core and its render lock valid here.
-    if (!amy_try_grab_render_lock(NOJU_LOCK_TIMEOUT_MS)) return false;
-    amy_global.config.amy_external_pre_render_hook = NULL;
-    memset(ramps, 0, sizeof(ramps));
-    if (instrument_number_exists(*state, NULL)) noju_release(*state);
+    (void)state;
+    if (!amy_voice_close()) return false;
     current_preset = NOJU_PRESET_NONE;
-    amy_release_render_lock();
-    amy_core_unpin();
     return true;
 }
 

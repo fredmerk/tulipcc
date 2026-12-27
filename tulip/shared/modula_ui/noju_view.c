@@ -21,14 +21,8 @@ enum {
     ENVELOPE_HEIGHT = 31,
 };
 
-typedef enum { PERCENT, PAN, HERTZ, Q100, CENTS, SEMITONES, MILLIS } value_unit;
-
 typedef struct {
     const char *name;
-    value_unit unit;
-    int32_t min;
-    int32_t max;
-    int32_t initial;
     noju_parameter_id first_id;
 } slider_spec;
 
@@ -57,16 +51,16 @@ static struct {
 } view;
 
 static const slider_spec oscillator[] = {
-    {"Pitch", SEMITONES, -12, 12, 0, NOJU_PARAM_TONE_A_PITCH},
-    {"Detune", CENTS, -50, 50, 0, NOJU_PARAM_TONE_A_DETUNE},
-    {"Pulse width", PERCENT, 10, 90, 50, NOJU_PARAM_TONE_A_PULSE_WIDTH},
+    {"Pitch", NOJU_PARAM_TONE_A_PITCH},
+    {"Detune", NOJU_PARAM_TONE_A_DETUNE},
+    {"Pulse width", NOJU_PARAM_TONE_A_PULSE_WIDTH},
 };
 
 static const slider_spec envelope[] = {
-    {"Attack", MILLIS, 1, 5000, 12, NOJU_PARAM_TONE_A_ATTACK_MS},
-    {"Decay", MILLIS, 1, 5000, 90, NOJU_PARAM_TONE_A_DECAY_MS},
-    {"Sustain", PERCENT, 0, 100, 78, NOJU_PARAM_TONE_A_SUSTAIN},
-    {"Release", MILLIS, 1, 5000, 110, NOJU_PARAM_TONE_A_RELEASE_MS},
+    {"Attack", NOJU_PARAM_TONE_A_ATTACK_MS},
+    {"Decay", NOJU_PARAM_TONE_A_DECAY_MS},
+    {"Sustain", NOJU_PARAM_TONE_A_SUSTAIN},
+    {"Release", NOJU_PARAM_TONE_A_RELEASE_MS},
 };
 
 #define PALETTE_COLOR(rgb) LV_COLOR_MAKE(((rgb) >> 16) & 0xff, ((rgb) >> 8) & 0xff, (rgb) & 0xff)
@@ -143,7 +137,7 @@ static lv_obj_t *panel(lv_obj_t *screen, const char *title, const char *tone, in
 }
 
 static lv_obj_t *slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width,
-                        const slider_spec *spec) {
+                        noju_parameter_id id) {
     lv_obj_t *obj = lv_slider_create(parent);
     if (!obj) return NULL;
     lv_obj_remove_style_all(obj);
@@ -156,28 +150,34 @@ static lv_obj_t *slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width,
     lv_obj_add_style(obj, &pressed_knob_style, LV_PART_KNOB | LV_STATE_PRESSED);
     lv_obj_set_style_bg_color(obj, lv_color_hex(BORDER), LV_PART_INDICATOR | LV_STATE_DISABLED);
     lv_obj_set_style_bg_color(obj, lv_color_hex(BORDER), LV_PART_KNOB | LV_STATE_DISABLED);
-    lv_slider_set_range(obj, spec->min, spec->max);
-    lv_slider_set_value(obj, spec->initial, LV_ANIM_OFF);
-    lv_obj_set_user_data(obj, (void *)spec);
+    if (id) {
+        const noju_range *range = modula_noju_range(id);
+        lv_slider_set_range(obj, range->min - range->center, range->max - range->center);
+        lv_slider_set_value(obj, (int)modula_noju_initial(id) - range->center, LV_ANIM_OFF);
+    } else {
+        lv_slider_set_range(obj, 0, 100);
+        lv_slider_set_value(obj, 100, LV_ANIM_OFF);
+    }
     return obj;
 }
 
-static void readout(lv_obj_t *value, const slider_spec *spec, int number) {
-    switch (spec->unit) {
-    case PERCENT:   lv_label_set_text_fmt(value, "%d%%", number); break;
-    case PAN:
+static void readout(lv_obj_t *value, noju_parameter_id id, int number) {
+    switch (modula_noju_range(id)->unit) {
+    case NOJU_PERCENT:   lv_label_set_text_fmt(value, "%d%%", number); break;
+    case NOJU_PAN:
         if (number == 50) lv_label_set_text_static(value, "C");
         else lv_label_set_text_fmt(value, "%d%c", number < 50 ? 50 - number : number - 50,
                                    number < 50 ? 'L' : 'R');
         break;
-    case HERTZ:
+    case NOJU_HZ:
         if (number == 0) lv_label_set_text_static(value, "Bypass");
         else lv_label_set_text_fmt(value, "%d Hz", number);
         break;
-    case Q100:      lv_label_set_text_fmt(value, "%d.%02d", number / 100, number % 100); break;
-    case CENTS:     lv_label_set_text_fmt(value, "%+d ct", number); break;
-    case SEMITONES: lv_label_set_text_fmt(value, "%+d st", number); break;
-    case MILLIS:    lv_label_set_text_fmt(value, "%d ms", number); break;
+    case NOJU_Q100:      lv_label_set_text_fmt(value, "%d.%02d", number / 100, number % 100); break;
+    case NOJU_CENTS:     lv_label_set_text_fmt(value, "%+d ct", number); break;
+    case NOJU_SEMITONES: lv_label_set_text_fmt(value, "%+d st", number); break;
+    case NOJU_WAVE_ID: break; // dropdown
+    case NOJU_MS:    lv_label_set_text_fmt(value, "%d ms", number); break;
     }
 }
 
@@ -186,13 +186,7 @@ static bool is_wave(unsigned slot) {
 }
 
 static int control_offset(unsigned slot) {
-    switch (slot + 1) {
-    case NOJU_PARAM_TONE_A_DETUNE:
-    case NOJU_PARAM_TONE_B_DETUNE: return NOJU_DETUNE_CENTER;
-    case NOJU_PARAM_TONE_A_PITCH:
-    case NOJU_PARAM_TONE_B_PITCH: return NOJU_PITCH_CENTER;
-    default: return 0;
-    }
+    return modula_noju_range(slot + 1)->center;
 }
 
 static void restore_control(unsigned slot) {
@@ -200,8 +194,8 @@ static void restore_control(unsigned slot) {
     if (is_wave(slot)) {
         lv_dropdown_set_selected(obj, view.state.values[slot]);
     } else {
-        const slider_spec *spec = lv_obj_get_user_data(obj);
-        int value = view.state.revision ? (int)view.state.values[slot] - control_offset(slot) : spec->initial;
+        int value = (int)(view.state.revision ? view.state.values[slot] : modula_noju_initial(slot + 1))
+                    - control_offset(slot);
         lv_slider_set_value(obj, value, LV_ANIM_OFF);
     }
 }
@@ -244,13 +238,13 @@ static void parameter_input(lv_event_t *event) {
 static bool slider_row(lv_obj_t *parent, const slider_spec *spec, unsigned tone, int32_t center_y) {
     lv_obj_t *caption = label(parent, spec->name, 14, center_y - 11, &lv_font_montserrat_18, CREAM);
     lv_obj_t *value = label(parent, "", VALUE_X, center_y - 11, &lv_font_montserrat_18, CREAM);
-    lv_obj_t *obj = slider(parent, SLIDER_X, center_y - SLIDER_HEIGHT / 2, SLIDER_WIDTH, spec);
+    lv_obj_t *obj = slider(parent, SLIDER_X, center_y - SLIDER_HEIGHT / 2, SLIDER_WIDTH, spec->first_id + tone);
     if (!caption || !value || !obj) return false;
     lv_obj_set_width(value, VALUE_WIDTH);
     lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_text_color(value, lv_color_hex(MUTED_CREAM), LV_STATE_DISABLED);
-    readout(value, spec, spec->initial);
     unsigned slot = spec->first_id + tone - 1;
+    readout(value, slot + 1, (int)modula_noju_initial(slot + 1) - control_offset(slot));
     view.slots[slot].control = obj;
     view.slots[slot].readout = value;
     lv_obj_add_event_cb(obj, parameter_input, LV_EVENT_VALUE_CHANGED, (void *)(uintptr_t)slot);
@@ -332,23 +326,19 @@ static bool envelope_controls(lv_obj_t *parent, unsigned tone) {
 }
 
 static bool tone_row(lv_obj_t *screen, bool tone_b, int32_t y) {
-    static const slider_spec mixer[2][4] = {
-        {{"Level", PERCENT, 0, 40, 30, NOJU_PARAM_TONE_A_LEVEL},
-         {"Pan", PAN, 0, 100, 50, NOJU_PARAM_TONE_A_PAN},
-         {"Cutoff", HERTZ, 100, 8000, 0, NOJU_PARAM_TONE_A_CUTOFF_HZ},
-         {"Resonance", Q100, 50, 120, 70, NOJU_PARAM_TONE_A_RESONANCE_Q100}},
-        {{"Level", PERCENT, 0, 40, 0, NOJU_PARAM_TONE_A_LEVEL},
-         {"Pan", PAN, 0, 100, 50, NOJU_PARAM_TONE_A_PAN},
-         {"Cutoff", HERTZ, 100, 8000, 0, NOJU_PARAM_TONE_A_CUTOFF_HZ},
-         {"Resonance", Q100, 50, 120, 70, NOJU_PARAM_TONE_A_RESONANCE_Q100}},
+    static const slider_spec mixer[] = {
+        {"Level", NOJU_PARAM_TONE_A_LEVEL},
+        {"Pan", NOJU_PARAM_TONE_A_PAN},
+        {"Cutoff", NOJU_PARAM_TONE_A_CUTOFF_HZ},
+        {"Resonance", NOJU_PARAM_TONE_A_RESONANCE_Q100},
     };
     const char *tone = tone_b ? "TONE B" : "TONE A";
     lv_obj_t *osc = panel(screen, "Oscillator", tone, 16, y);
     lv_obj_t *mix = panel(screen, "Mix / Filter", tone, 351, y);
     lv_obj_t *env = panel(screen, "Envelope", tone, 686, y);
     if (!osc || !mix || !env || !oscillator_controls(osc, tone_b) || !envelope_controls(env, tone_b)) return false;
-    for (unsigned i = 0; i < sizeof(mixer[0]) / sizeof(mixer[0][0]); ++i)
-        if (!slider_row(mix, &mixer[tone_b][i], tone_b, FIRST_ROW_Y + i * ROW_STEP)) return false;
+    for (unsigned i = 0; i < sizeof(mixer) / sizeof(mixer[0]); ++i)
+        if (!slider_row(mix, &mixer[i], tone_b, FIRST_ROW_Y + i * ROW_STEP)) return false;
     return true;
 }
 
@@ -416,7 +406,6 @@ static void master_reset(lv_event_t *event) {
 }
 
 static bool header(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t **midi_channel) {
-    static const slider_spec volume = {"Master", PERCENT, 0, 100, 100, 0};
     if (!label(screen, "NOJU", 16, 11, &lv_font_montserrat_36, CREAM) ||
         !label(screen, "MODULA", 132, 23, &lv_font_montserrat_18, MUTED_CREAM) ||
         !label(screen, "Preset", 231, 23, &lv_font_montserrat_18, CREAM) ||
@@ -436,7 +425,7 @@ static bool header(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t **midi_chan
     lv_dropdown_set_symbol(channel, NULL);
     style_dropdown_list(channel);
 
-    view.master.slider = slider(screen, 841, 30, 76, &volume);
+    view.master.slider = slider(screen, 841, 30, 76, 0);
     view.master.value = label(screen, "100%", 924, 23, &lv_font_montserrat_18, CREAM);
     lv_obj_t *reset = header_field(screen, LV_SYMBOL_REFRESH, 973, 35, true);
     if (!view.master.slider || !view.master.value || !reset) return false;
@@ -481,21 +470,16 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     return true;
 }
 
+static noju_edit_mode edit_mode(unsigned slot, const noju_control_snapshot *state) {
+    unsigned tone = slot % 2;
+    return modula_noju_mode(slot + 1, state->values[NOJU_PARAM_TONE_A_WAVEFORM - 1 + tone],
+                            state->values[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1 + tone]);
+}
+
 static bool parameter_available(unsigned slot, const noju_control_snapshot *state) {
     if (state->preset == NOJU_PRESET_NONE) return false;
-    unsigned tone = slot % 2;
-    switch (slot + 1) {
-    case NOJU_PARAM_TONE_A_CUTOFF_HZ:
-    case NOJU_PARAM_TONE_B_CUTOFF_HZ:
-    case NOJU_PARAM_TONE_A_RESONANCE_Q100:
-    case NOJU_PARAM_TONE_B_RESONANCE_Q100:
-        return state->values[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1 + tone] != 0;
-    case NOJU_PARAM_TONE_A_PULSE_WIDTH:
-    case NOJU_PARAM_TONE_B_PULSE_WIDTH:
-        return state->values[NOJU_PARAM_TONE_A_WAVEFORM - 1 + tone] == NOJU_WAVE_PULSE;
-    default:
-        return true;
-    }
+    noju_edit_mode mode = edit_mode(slot, state);
+    return mode == NOJU_LIVE || mode == NOJU_IDLE_ONLY;
 }
 
 static void invalidate_recall_panels(const noju_control_snapshot *prior,
@@ -511,13 +495,6 @@ static void invalidate_recall_panels(const noju_control_snapshot *prior,
     for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
         if (prior->values[i] != state->values[i])
             lv_obj_invalidate(lv_obj_get_parent(view.slots[i].control));
-}
-
-static bool live_control(unsigned slot, const noju_control_snapshot *state) {
-    if (slot < NOJU_PARAM_TONE_A_DETUNE - 1) return true;
-    if (slot == NOJU_PARAM_TONE_A_DETUNE - 1 || slot == NOJU_PARAM_TONE_B_DETUNE - 1)
-        return state->values[NOJU_PARAM_TONE_A_WAVEFORM - 1 + slot % 2] == NOJU_WAVE_SINE;
-    return slot == NOJU_PARAM_TONE_A_PULSE_WIDTH - 1 || slot == NOJU_PARAM_TONE_B_PULSE_WIDTH - 1;
 }
 
 static const char *parameter_status(noju_parameter_result result, bool live) {
@@ -566,7 +543,7 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
             restore_control(i);
             if (view.slots[i].readout) {
                 lv_obj_t *obj = view.slots[i].control;
-                readout(view.slots[i].readout, lv_obj_get_user_data(obj),
+                readout(view.slots[i].readout, i + 1,
                         (int)state->values[i] - control_offset(i));
             }
             if (i >= NOJU_PARAM_TONE_A_ATTACK_MS - 1) refresh_envelope[i % 2] = true;
@@ -581,7 +558,7 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
             uint32_t bit = UINT32_C(1) << i;
             if (!(view.sent.edits & bit) || state->results[i] == NOJU_PARAM_OK) continue;
-            bool live = live_control(i, state);
+            bool live = edit_mode(i, state) == NOJU_LIVE;
             bool transient = state->results[i] == NOJU_PARAM_BUSY || state->results[i] == NOJU_PARAM_QUEUE_FULL;
             if ((view.pending.edits & bit) || view.pending.recall) continue;
             // Retry short render/queue contention on the GUI cadence. An

@@ -1145,6 +1145,9 @@ static void assert_noju_defaults(noju_preset_id preset) {
     for (unsigned row = 0; row < sizeof(contract) / sizeof(contract[0]); ++row) {
         for (unsigned tone = 0; tone < 2; ++tone) {
             noju_parameter_id id = contract[row].first_id + tone;
+            const noju_range *range = modula_noju_range(id);
+            assert(range && range->min == contract[row].min && range->max == contract[row].max);
+            assert(modula_noju_initial(id) == contract[row].values[0][tone]);
             assert(set_parameter(id, contract[row].min - 1) == NOJU_PARAM_INVALID);
             assert(set_parameter(id, contract[row].max + 1) == NOJU_PARAM_INVALID);
             assert_parameter_target(id, contract[row].values[preset - NOJU_PRESET_INIT][tone]);
@@ -1181,6 +1184,11 @@ static void test_noju_combined(void) {
     const size_t core_bytes = live_bytes;
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(!modula_noju_range(0) && !modula_noju_range(NOJU_PARAM_TONE_B_RELEASE_MS + 1));
+    assert(modula_noju_mode(NOJU_PARAM_TONE_A_DETUNE, NOJU_WAVE_SINE, 0) == NOJU_LIVE);
+    assert(modula_noju_mode(NOJU_PARAM_TONE_B_DETUNE, NOJU_WAVE_TRIANGLE, 0) == NOJU_IDLE_ONLY);
+    assert(modula_noju_mode(NOJU_PARAM_TONE_A_RESONANCE_Q100, NOJU_WAVE_PULSE, 0) == NOJU_BYPASS);
+    assert(modula_noju_mode(NOJU_PARAM_TONE_B_PULSE_WIDTH, NOJU_WAVE_SINE, 0) == NOJU_UNAVAILABLE);
     assert_noju_defaults(NOJU_PRESET_INIT);
     for (noju_preset_id preset = NOJU_PRESET_BASS; preset <= NOJU_PRESET_PAD; ++preset) {
         assert(recall(preset) == NOJU_RECALL_OK);

@@ -50,21 +50,29 @@ typedef enum {
     NOJU_PARAM_INAPPLICABLE,
 } noju_parameter_result;
 
-/* Serialized instrument owner only, with the AMY control lock on Windows.
- * Call outside the engine's render and queue locks. Pan is 0–100 percent,
- * with 50 at center. Level is 0–40 percent. Enabled cutoff is 100–8000 Hz
- * and resonance is Q times 100, from 50 to 120, default 70. A bypassed
- * filter reads cutoff zero and rejects cutoff and resonance edits.
- * Readback reports the last accepted target. Pan uses AMY's timed queue.
- * Level, cutoff, resonance, pulse width and live detune use a render-boundary
- * ramp. A new accepted target starts at the applied coefficient.
- * Pitch is 0–24 semitones centered at 12. Detune is 0–100 cents centered at
- * 50. Both are offsets from the preset tone's tuning. Only sine detune can
- * change during playback. Pulse width is 10–90 percent and applies to pulse.
- * Waveform, pitch and envelope changes require silence, release of keys and
- * sustain, and an empty event queue. They apply to subsequent notes. Attack,
- * decay and release are 1–5000 ms. Sustain is 0–100 percent. Active notes or
- * lock contention can return BUSY before acceptance. */
+/* Immutable musical schema. UI reads this with its own acknowledged
+ * waveform and cutoff snapshot. Zero cutoff denotes factory bypass. */
+typedef enum {
+    NOJU_PERCENT, NOJU_PAN, NOJU_HZ, NOJU_Q100, NOJU_CENTS, NOJU_SEMITONES,
+    NOJU_WAVE_ID, NOJU_MS
+} noju_unit;
+
+typedef struct {
+    unsigned short min, max, center;
+    noju_unit unit;
+} noju_range;
+
+typedef enum {
+    NOJU_LIVE, NOJU_IDLE_ONLY, NOJU_BYPASS, NOJU_UNAVAILABLE
+} noju_edit_mode;
+
+const noju_range *modula_noju_range(noju_parameter_id id);
+unsigned modula_noju_initial(noju_parameter_id id);
+noju_edit_mode modula_noju_mode(noju_parameter_id id, unsigned wave, unsigned cutoff);
+
+/* Serialized owner only. Readback is the last accepted target. Pitch and
+ * detune are offsets from factory tuning. Idle requires released keys and
+ * pedal, silent voices and an empty queue. Contention can return BUSY. */
 bool modula_noju_get_parameter(noju_parameter_id id, unsigned *value);
 bool modula_noju_is_edited(void);
 noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int value);

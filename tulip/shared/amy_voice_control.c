@@ -1,0 +1,383 @@
+/* SPDX-License-Identifier: MIT */
+/* Shared extension of the prepared AMY core. All mutable binding and
+ * coefficient state below is protected by the engine render lock. */
+#include "amy_voice_control.h"
+#include "amy.h"
+#include <string.h>
+
+_Static_assert(AMY_WIRE_SINE == SINE && AMY_WIRE_PULSE == PULSE &&
+               AMY_WIRE_TRIANGLE == TRIANGLE, "AMY wire format changed");
+enum { MAX_PATCH_DELTAS = 96 };
+extern uint16_t *voice_to_base_osc;
+extern struct delta *free_deltas_pool;
+extern bool modula_amy_instrument_idle(int instrument_number);
+extern bool modula_amy_try_grab_queue_lock(void);
+extern void play_delta(struct delta *delta);
+extern void add_deltas_to_queue_with_baseosc(struct delta *delta, int base,
+                                             uint16_t oscs, struct delta **queue,
+                                             uint32_t time);
+/* Far above one render block on either target, but bounded for the control
+ * owner when a render worker stalls while holding the render lock. */
+enum { LOCK_TIMEOUT_MS = 100 };
+
+static const amy_voice_layout *layout;
+static unsigned ramp_blocks;
+static const uint16_t coefficients[] = {
+    [AMY_GAIN] = AMP + COEF_CONST, [AMY_LPF_HZ] = FILTER_FREQ + COEF_CONST,
+    [AMY_LPF_Q] = RESONANCE, [AMY_GLIDE_HZ] = FREQ + COEF_CONST,
+    [AMY_DUTY] = DUTY + COEF_CONST
+};
+static struct {
+    float from, to;
+    unsigned remaining;
+} ramps[AMY_DUTY + 1][AMY_EDIT_SLOTS];
+static uint16_t ramp_bases[AMY_EDIT_VOICES];
+static uint16_t ramp_voices[AMY_EDIT_VOICES];
+
+static bool voice_bases(uint16_t bases[AMY_EDIT_VOICES]) {
+    uint8_t channel = layout->channel;
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+    if (instrument_get_num_voices(channel, voices) != layout->voices) return false;
+    // osc_to_voice is allocated by AMY's patch init and cleared on its deinit.
+    if (osc_to_voice == NULL || voice_to_base_osc == NULL ||
+        instrument_get_oscs_per_voice(channel) != layout->stride) return false;
+
+    // AMY can register a voice even when no oscillator block was available for it.
+    for (size_t voice = 0; voice < layout->voices; ++voice) {
+        uint16_t id = voices[voice];
+        if (id >= amy_global.config.max_voices) return false;
+        for (size_t prior = 0; prior < voice; ++prior) {
+            if (voices[prior] == id) return false;
+        }
+        size_t base = voice_to_base_osc[id];
+        if (base + layout->stride > AMY_OSCS) return false;
+        for (size_t osc = 0; osc < AMY_OSCS; ++osc) {
+            bool in_block = osc >= base && osc < base + layout->stride;
+            if ((osc_to_voice[osc] == id) != in_block) return false;
+        }
+        bases[voice] = (uint16_t)base;
+    }
+    return true;
+}
+
+static bool control_targets(const amy_voice_edit *edit, uint16_t oscs[AMY_EDIT_VOICES]) {
+    if (!voice_bases(oscs)) return false;
+    for (unsigned voice = 0; voice < layout->voices; ++voice) {
+        if (oscs[voice] != ramp_bases[voice] || osc_to_voice[oscs[voice]] != ramp_voices[voice])
+            return false;
+        oscs[voice] += layout->offsets[edit->slot];
+        const struct synthinfo *osc = synth[oscs[voice]];
+        if (!osc || osc->wave != edit->expected_wave) return false;
+        if ((edit->field == AMY_LPF_HZ || edit->field == AMY_LPF_Q) && osc->filter_type != FILTER_LPF)
+            return false;
+        if (edit->field >= AMY_ATTACK_MS &&
+            (osc->max_num_breakpoints[0] < 4 || !osc->breakpoint_times[0] || !osc->breakpoint_values[0] ||
+             !AMY_IS_SET(osc->breakpoint_times[0][2]) || AMY_IS_SET(osc->breakpoint_times[0][3]) ||
+             osc->breakpoint_values[0][2] != 0.0f)) return false;
+    }
+    return true;
+}
+
+static float applied(unsigned control, const struct synthinfo *osc) {
+    if (control == AMY_GAIN) return osc->amp_coefs[COEF_CONST];
+    if (control == AMY_LPF_HZ) return osc->filter_logfreq_coefs[COEF_CONST];
+    if (control == AMY_GLIDE_HZ) return osc->logfreq_coefs[COEF_CONST];
+    if (control == AMY_DUTY) return osc->duty_coefs[COEF_CONST];
+    return osc->resonance;
+}
+
+/* Runs once per block before either render core reads the oscillators. The
+ * preflight prevents play_delta from allocating or altering a recycled voice. */
+static void advance_ramps(void) {
+    for (unsigned lane = 0; lane < AMY_EDIT_SLOTS; ++lane) {
+        bool active = false;
+        for (unsigned slot = 0; slot <= AMY_DUTY; ++slot)
+            active |= ramps[slot][lane].remaining != 0;
+        if (!active) continue;
+        if (!osc_to_voice || !voice_to_base_osc) return;
+        unsigned offset = layout->offsets[lane];
+        bool valid = true;
+        for (unsigned v = 0; v < layout->voices; ++v) {
+            unsigned osc = ramp_bases[v] + offset;
+            if (voice_to_base_osc[ramp_voices[v]] != ramp_bases[v] ||
+                osc_to_voice[osc] != ramp_voices[v] || !synth[osc]) {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid) continue;
+
+        for (unsigned slot = AMY_GAIN; slot <= AMY_DUTY; ++slot) {
+            if (!ramps[slot][lane].remaining) continue;
+            unsigned remaining = --ramps[slot][lane].remaining;
+            float from = ramps[slot][lane].from;
+            float to = ramps[slot][lane].to;
+            float fraction = (float)(ramp_blocks - remaining) / ramp_blocks;
+            // Ease through hard mute, where AMY skips the lane's renderer.
+            if (slot == AMY_GAIN && from == 0) fraction *= fraction;
+            else if (slot == AMY_GAIN && to == 0)
+                fraction = 1.0f - (1.0f - fraction) * (1.0f - fraction);
+            struct delta delta = {.param = coefficients[slot]};
+            delta.data.f = remaining ? from + (to - from) * fraction : to;
+            for (unsigned v = 0; v < layout->voices; ++v) {
+                delta.osc = ramp_bases[v] + offset;
+                play_delta(&delta);
+            }
+        }
+    }
+}
+
+/* The caller holds render and queue locks, in that order. Preflight every
+ * node and publish the entire edit while the consumer is excluded. */
+static amy_edit_result queue_pan(const uint16_t oscs[AMY_EDIT_VOICES], float value) {
+    struct delta *first = free_deltas_pool;
+    struct delta **after = &free_deltas_pool;
+    for (unsigned node = 0; node < layout->voices; ++node) {
+        if (!*after) return AMY_EDIT_FULL;
+        after = &(*after)->next;
+    }
+
+    struct delta *entry = first;
+    struct delta **tail = &first;
+    uint32_t time = amy_sysclock();
+    free_deltas_pool = *after;
+    for (unsigned voice = 0; voice < layout->voices; ++voice) {
+        entry->time = time;
+        entry->osc = oscs[voice];
+        entry->param = PAN + COEF_CONST;
+        entry->data.f = value;
+        tail = &entry->next;
+        entry = entry->next;
+    }
+    struct delta **insert = &amy_global.delta_queue;
+    while (*insert && AMY_TIME_GEQ(time, (*insert)->time)) insert = &(*insert)->next;
+    *tail = *insert;
+    *insert = first;
+    amy_global.delta_qsize += layout->voices;
+    return AMY_EDIT_OK;
+}
+
+static float tuning(const amy_voice_edit *edit) {
+    return logfreq_of_freq(edit->value) + edit->cents / 1200.0f;
+}
+
+static amy_edit_result retarget(const uint16_t *oscs, const amy_voice_edit *edit) {
+    unsigned control = edit->field, lane = edit->slot;
+    float from = applied(control, synth[oscs[0]]);
+    for (unsigned v = 1; v < layout->voices; ++v)
+        if (applied(control, synth[oscs[v]]) != from) return AMY_EDIT_FAILED;
+    float to = edit->value;
+    if (control == AMY_LPF_HZ) to = logfreq_of_freq(to);
+    if (control == AMY_GLIDE_HZ) to = tuning(edit);
+    if (ramps[control][lane].remaining && ramps[control][lane].to == to)
+        return AMY_EDIT_OK;
+    ramps[control][lane].from = from;
+    ramps[control][lane].to = to;
+    ramps[control][lane].remaining = from == to ? 0 : ramp_blocks;
+    return AMY_EDIT_OK;
+}
+
+/* The caller holds the render and queue locks. The owner has already
+ * validated all lane oscillators and their existing envelope storage. */
+static bool is_idle(const uint16_t bases[AMY_EDIT_VOICES]) {
+    if (amy_global.delta_queue || !modula_amy_instrument_idle(layout->channel)) return false;
+    for (unsigned v = 0; v < layout->voices; ++v)
+        for (unsigned i = 0; i < layout->stride; ++i) {
+            const struct synthinfo *osc = synth[bases[v] + i];
+            if (osc && osc->status == SYNTH_AUDIBLE) return false;
+        }
+    return true;
+}
+
+static amy_edit_result set_idle(const uint16_t *oscs, const amy_voice_edit *edit) {
+    unsigned control = edit->field, lane = edit->slot;
+    if (!is_idle(ramp_bases)) return AMY_EDIT_BUSY;
+    struct delta delta = {0};
+    if (control == AMY_TUNE_HZ) {
+        delta.param = FREQ + COEF_CONST;
+        delta.data.f = tuning(edit);
+        ramps[AMY_GLIDE_HZ][lane].remaining = 0;
+    } else if (control == AMY_WAVE) {
+        if (ramps[AMY_GLIDE_HZ][lane].remaining || ramps[AMY_DUTY][lane].remaining)
+            return AMY_EDIT_BUSY;
+        delta.param = WAVE;
+        delta.data.i = edit->wave;
+    }
+    for (unsigned v = 0; v < layout->voices; ++v) {
+        delta.osc = oscs[v];
+        struct synthinfo *osc = synth[delta.osc];
+        if (control == AMY_SUSTAIN) {
+            osc->breakpoint_values[0][1] = edit->value;
+        } else if (control >= AMY_ATTACK_MS) {
+            unsigned segment = control == AMY_ATTACK_MS ? 0 : control == AMY_DECAY_MS ? 1 : 2;
+            osc->breakpoint_times[0][segment] = ms_to_samples((unsigned)edit->value);
+        } else {
+            play_delta(&delta);
+        }
+    }
+    return AMY_EDIT_OK;
+}
+
+amy_edit_result amy_voice_apply(const amy_voice_edit *edit) {
+    if (!layout || !edit || edit->slot >= AMY_EDIT_SLOTS || (unsigned)edit->field > AMY_RELEASE_MS)
+        return AMY_EDIT_FAILED;
+    if (!amy_try_grab_render_lock(0)) return AMY_EDIT_BUSY;
+    uint16_t oscs[AMY_EDIT_VOICES];
+    amy_edit_result result = AMY_EDIT_FAILED;
+    if (control_targets(edit, oscs)) {
+        if (edit->field <= AMY_DUTY) {
+            result = retarget(oscs, edit);
+        } else if (modula_amy_try_grab_queue_lock()) {
+            result = edit->field == AMY_PAN ? queue_pan(oscs, edit->value) : set_idle(oscs, edit);
+            amy_release_lock();
+        } else {
+            result = AMY_EDIT_BUSY;
+        }
+    }
+    amy_release_render_lock();
+    return result;
+}
+
+static void release_instrument(uint8_t channel) {
+    amy_event event = amy_default_event();
+    event.synth = channel;
+    event.num_voices = 0;
+    amy_add_event(&event);
+}
+
+static bool delta_capacity(void) {
+    /* Reserve enough existing pool entries for the temporary patch, voice
+     * replays and voice resets or frees. Never grow AMY's delta pool here. */
+    unsigned needed = MAX_PATCH_DELTAS * (1 + layout->voices) +
+                      2 * layout->stride * layout->voices;
+    amy_grab_lock();
+    const struct delta *free_delta = free_deltas_pool;
+    while (free_delta && needed) {
+        free_delta = free_delta->next;
+        --needed;
+    }
+    amy_release_lock();
+    return needed == 0;
+}
+
+/* Always called with the serialized owner and render lock. Store a trusted
+ * wire template in AMY's scratch space, then replay it into the owned blocks. */
+static amy_edit_result replay(char *wire, bool startup) {
+    uint16_t bases[AMY_EDIT_VOICES];
+    if (!startup) {
+        if (!voice_bases(bases)) return AMY_EDIT_FAILED;
+        amy_grab_lock();
+        bool idle = is_idle(bases);
+        amy_release_lock();
+        if (!idle) return AMY_EDIT_BUSY;
+        for (unsigned v = 0; v < layout->voices; ++v) {
+            for (unsigned i = 0; i < layout->stride; ++i) {
+                if (!synth[bases[v] + i]) return AMY_EDIT_FAILED;
+            }
+        }
+    } else {
+        amy_settle_deltas();
+    }
+
+    if (!delta_capacity()) return AMY_EDIT_FAILED;
+    uint32_t oom = amy_get_oom_count();
+    uint32_t now = amy_sysclock();
+    amy_event saved = amy_default_event();
+    saved.synth = layout->channel;
+    saved.time = now;
+    patches_store_patch(&saved, wire);
+    if (!AMY_IS_SET(saved.patch_number)) return AMY_EDIT_FAILED;
+    struct delta **stored = queue_for_patch_number(saved.patch_number);
+    int32_t count = stored ? delta_list_len(*stored) : 0;
+    if (count <= 0 || count > MAX_PATCH_DELTAS || amy_get_oom_count() != oom) {
+        patches_reset_patch(saved.patch_number);
+        return AMY_EDIT_FAILED;
+    }
+
+    if (startup) {
+        amy_event allocate = amy_default_event();
+        allocate.synth = layout->channel;
+        allocate.num_voices = layout->voices;
+        allocate.oscs_per_voice = layout->stride;
+        allocate.time = now;
+        patches_load_patch(&allocate);
+        if (!voice_bases(bases)) goto failed;
+        amy_settle_deltas();
+    }
+    const uint16_t bus = (uint16_t)instrument_get_bus(layout->channel);
+    for (unsigned v = 0; v < layout->voices; ++v) {
+        for (unsigned i = 0; i < layout->stride; ++i)
+            reset_osc(bases[v] + i);
+        add_deltas_to_queue_with_baseosc(*stored, bases[v], layout->stride,
+                                        &amy_global.delta_queue, now);
+    }
+    amy_settle_deltas();
+    if (amy_get_oom_count() != oom || !voice_bases(bases)) goto failed;
+    for (unsigned v = 0; v < layout->voices; ++v) {
+        for (unsigned i = 0; i < layout->stride; ++i) {
+            if (!synth[bases[v] + i]) goto failed;
+            synth[bases[v] + i]->bus = bus;
+        }
+    }
+    patches_reset_patch(saved.patch_number);
+    memset(ramps, 0, sizeof(ramps));
+    for (unsigned v = 0; v < layout->voices; ++v) {
+        ramp_bases[v] = bases[v];
+        ramp_voices[v] = osc_to_voice[bases[v]];
+    }
+    return AMY_EDIT_OK;
+
+failed:
+    memset(ramps, 0, sizeof(ramps));
+    patches_reset_patch(saved.patch_number);
+    if (instrument_number_exists(layout->channel, NULL)) release_instrument(layout->channel);
+    amy_settle_deltas();
+    return AMY_EDIT_LOST;
+}
+
+amy_edit_result amy_voice_recall(char *wire) {
+    if (!layout || !wire) return AMY_EDIT_FAILED;
+    if (!amy_try_grab_render_lock(LOCK_TIMEOUT_MS)) return AMY_EDIT_BUSY;
+    amy_edit_result result = replay(wire, false);
+    amy_release_render_lock();
+    return result;
+}
+
+bool amy_voice_open(const amy_voice_layout *request, char *wire) {
+    if (!request || !wire || !request->voices || request->voices > AMY_EDIT_VOICES ||
+        !request->smooth_ms || request->offsets[0] >= request->stride ||
+        request->offsets[1] >= request->stride || request->offsets[0] == request->offsets[1])
+        return false;
+    // The render lock exists only while the core is initialized. The pin
+    // keeps ESP core teardown away until this instrument is released.
+    if (amy_core_pin() != AMY_OK) return false;
+    if (!amy_try_grab_render_lock(LOCK_TIMEOUT_MS)) {
+        amy_core_unpin();
+        return false;
+    }
+    bool activated = false;
+    if (!layout && request->channel < instruments_max_instruments() &&
+        !amy_global.config.amy_external_pre_render_hook &&
+        !instrument_number_exists(request->channel, NULL)) {
+        layout = request;
+        ramp_blocks = (layout->smooth_ms * (unsigned)AMY_SAMPLE_RATE + 1000 * AMY_BLOCK_SIZE - 1) /
+                      (1000 * AMY_BLOCK_SIZE);
+        activated = replay(wire, true) == AMY_EDIT_OK;
+        if (activated) amy_global.config.amy_external_pre_render_hook = advance_ramps;
+        else layout = NULL;
+    }
+    amy_release_render_lock();
+    if (!activated) amy_core_unpin();
+    return activated;
+}
+
+bool amy_voice_close(void) {
+    if (!layout || !amy_try_grab_render_lock(LOCK_TIMEOUT_MS)) return false;
+    amy_global.config.amy_external_pre_render_hook = NULL;
+    memset(ramps, 0, sizeof(ramps));
+    if (instrument_number_exists(layout->channel, NULL)) release_instrument(layout->channel);
+    layout = NULL;
+    amy_release_render_lock();
+    amy_core_unpin();
+    return true;
+}

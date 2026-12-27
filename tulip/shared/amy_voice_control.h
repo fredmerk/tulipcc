@@ -1,0 +1,51 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef MODULA_AMY_VOICE_CONTROL_H
+#define MODULA_AMY_VOICE_CONTROL_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+/* One prepared AMY core, one serialized control owner. Static layout for
+ * the lifetime of the binding. Offsets select editable oscillators within
+ * each allocated voice. Trusted wire templates only, at most 96 deltas. */
+enum { AMY_EDIT_VOICES = 6, AMY_EDIT_SLOTS = 2 };
+typedef struct {
+    uint8_t channel, voices, stride, offsets[AMY_EDIT_SLOTS];
+    uint16_t smooth_ms;
+} amy_voice_layout;
+
+// Public AMY wire waveform numbers supported by this patch editor.
+typedef enum { AMY_WIRE_SINE = 0, AMY_WIRE_PULSE = 1, AMY_WIRE_TRIANGLE = 4 } amy_wire_wave;
+
+typedef enum {
+    // Smoothed once per render block
+    AMY_GAIN, AMY_LPF_HZ, AMY_LPF_Q, AMY_GLIDE_HZ, AMY_DUTY,
+    // Timed queue
+    AMY_PAN,
+    // Idle only, three-segment amplitude envelope
+    AMY_TUNE_HZ, AMY_WAVE, AMY_ATTACK_MS, AMY_DECAY_MS, AMY_SUSTAIN, AMY_RELEASE_MS
+} amy_voice_field;
+
+typedef struct {
+    amy_voice_field field;
+    unsigned slot;
+    amy_wire_wave expected_wave;
+    float value; // Hz, Q, milliseconds or normalized coefficient
+    int cents;   // relative to value for tune/glide
+    amy_wire_wave wave; // replacement for AMY_WAVE
+} amy_voice_edit;
+
+typedef enum {
+    AMY_EDIT_OK, AMY_EDIT_BUSY, AMY_EDIT_FULL, AMY_EDIT_FAILED,
+    AMY_EDIT_LOST // destructive replay failure, still close to release the core pin
+} amy_edit_result;
+
+/* Call outside engine locks. Open/recall consume writable scratch wire.
+ * Apply is zero-wait and allocation-free for validated instrument values.
+ * Failed close retains ownership for retry. */
+bool amy_voice_open(const amy_voice_layout *layout, char *wire);
+amy_edit_result amy_voice_recall(char *wire);
+amy_edit_result amy_voice_apply(const amy_voice_edit *edit);
+bool amy_voice_close(void);
+
+#endif
