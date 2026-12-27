@@ -206,6 +206,7 @@ path,git_blob,status,license,source,evidence
 "docs/pics/voices.png","38f6254fb48eb22265339790642ab21f2710e7cd","PENDING","","",""
 "docs/pics/waves.png","98d9ea2017b82726997da3f065b52bb1c044e46f","PENDING","","",""
 "docs/pics/worldui.png","e93dd5c58de1571b6f88b871884664b4f983622e","PENDING","","",""
+"docs/design/noju-ui-v2.png","57ca55617db80568280c11c70f9dc46d9497eaa7","VERIFIED","MIT","Original Modula design reference created with ChatGPT (17be3d93)","https://github.com/fredmerk/tulipcc/issues/15 (owner review and MIT approval); docs/design/NOJU_UI.md"
 "lv_binding_micropython_tulip/lvgl/scripts/built_in_font/DejaVuSans.ttf","5267218852f631928716a8005d7bf4b492aaf83d","PENDING","","",""
 "lv_binding_micropython_tulip/lvgl/scripts/built_in_font/FontAwesome5-Solid+Brands+Regular.woff","791b4101398bdd5b8ff606d2628c38a0876727eb","PENDING","","",""
 "lv_binding_micropython_tulip/lvgl/scripts/built_in_font/Montserrat-Medium.ttf","6e079f6984098cc53f68a24390936a73a6dcd944","PENDING","","",""
