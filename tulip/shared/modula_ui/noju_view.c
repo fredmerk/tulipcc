@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "noju_view.h"
 #include <string.h>
+#include <ctype.h>
 
 enum {
     BACKGROUND = 0x12100e,
@@ -43,10 +44,10 @@ static struct {
     } master;
     lv_obj_t *preset, *user, *save, *reset, *minus, *plus, *bold[2], *filter[2];
     lv_obj_t *dialog, *commit, *occupied, *name;
-    bool confirm;
+    bool confirm, save_failed;
     char title[24], options[PRESET_COUNT * 19];
-    uint8_t ids[PRESET_COUNT];
-    unsigned count, index;
+    lv_obj_t *search, *query, *next, *go, *cancel, *hint, *browse;
+    unsigned index, match;
     uint32_t token;
     lv_obj_t *status;
     lv_obj_t *edited;
@@ -381,10 +382,31 @@ static void filter_input(lv_event_t *event) {
     view.pending.filters = (view.pending.filters & ~bit) | (~view.state.filters & bit);
 }
 
+static const char *slot_name(unsigned slot) {
+    if (slot < PRESET_USER) return modula_noju_preset_name(slot + NOJU_PRESET_INIT);
+    const noju_entry *entry = &view.state.users[slot - PRESET_USER];
+    return entry->status == PRESET_OK ? entry->name : NULL;
+}
+
+static const char *unavailable(unsigned slot) {
+    return slot < PRESET_USER || view.state.users[slot - PRESET_USER].status == PRESET_EMPTY ?
+           "EMPTY" : "INVALID";
+}
+
+// Browsing a gap never enters the owner mailbox or replaces an accepted sound.
 static void select_index(unsigned index) {
-    if (index >= view.count || !view.state.preset || view.dialog ||
-        (view.sent.recall && view.sent.operation != NOJU_LOAD)) return;
-    view.pending = (noju_control_request){.operation = NOJU_LOAD, .recall = view.ids[index],
+    if (index >= PRESET_COUNT || !view.state.preset || view.dialog ||
+        (view.sent.recall && view.sent.operation != NOJU_LOAD) ||
+        (view.pending.recall && view.pending.operation != NOJU_LOAD)) return;
+    view.index = index;
+    lv_dropdown_set_selected(view.preset, index);
+    if (!slot_name(index)) {
+        lv_label_set_text_fmt(view.browse, "%03u  %s", index, unavailable(index));
+        return;
+    }
+    lv_label_set_text_static(view.browse, "MODULA");
+    view.pending = (noju_control_request){.operation = NOJU_LOAD,
+        .recall = index < PRESET_USER ? index + NOJU_PRESET_INIT : index,
         .edits = view.pending.edits & NOJU_MASTER_EDIT, .master = view.pending.master};
     lv_label_set_text_static(view.status, "Loading...");
 }
@@ -392,42 +414,21 @@ static void select_index(unsigned index) {
 static void preset_input(lv_event_t *event) {
     if (view.syncing) return;
     lv_obj_t *button = lv_event_get_target(event);
-    unsigned index = lv_dropdown_get_selected(view.preset);
-    if (button != view.preset) {
-        unsigned id = view.pending.recall ? view.pending.recall :
-                      view.sent.recall ? view.sent.recall : view.state.preset;
-        index = 0;
-        while (index < view.count && view.ids[index] < id) ++index;
-        if (button == view.minus) {
-            if (!index) return;
-            --index;
-        } else if (index < view.count && view.ids[index] == id) ++index;
-    }
-    lv_dropdown_set_selected(view.preset, view.index);
-    select_index(index);
+    if (button == view.preset) select_index(lv_dropdown_get_selected(button));
+    else select_index((view.index + (button == view.minus ? PRESET_COUNT - 1 : 1)) % PRESET_COUNT);
 }
 
-static void update_selector(void) {
-    size_t used = 0;
-    view.index = view.count = 0;
-    for (unsigned slot = 0; slot < PRESET_COUNT; ++slot) {
-        unsigned id = slot < PRESET_USER ? slot + 1 : slot;
-        const char *name;
-        if (slot < PRESET_USER) {
-            name = modula_noju_preset_name(id);
-            if (!name) continue;
-        } else {
-            noju_entry *entry = &view.state.users[slot - PRESET_USER];
-            if (entry->status != PRESET_OK) continue;
-            name = entry->name;
+static void update_selector(bool directory_changed) {
+    if (directory_changed) {
+        size_t used = 0;
+        for (unsigned i = 0; i < PRESET_COUNT; ++i) {
+            const char *name = slot_name(i);
+            used += lv_snprintf(view.options + used, sizeof(view.options) - used,
+                                "%s%03u  %s", i ? "\n" : "", i, name ? name : unavailable(i));
         }
-        if (id == (unsigned)view.state.preset) view.index = view.count;
-        view.ids[view.count++] = id;
-        used += lv_snprintf(view.options + used, sizeof(view.options) - used,
-                            "%s%03u  %s", used ? "\n" : "", slot, name);
+        lv_dropdown_set_options_static(view.preset, view.options);
     }
-    lv_dropdown_set_options(view.preset, view.options);
-    lv_dropdown_set_selected(view.preset, view.index);
+    if (!view.search) lv_dropdown_set_selected(view.preset, view.index);
     unsigned id = view.state.preset;
     unsigned slot = id < PRESET_USER ? id - 1 : id;
     lv_snprintf(view.title, sizeof(view.title), "%03u  %s%s", slot, view.state.name,
@@ -440,8 +441,6 @@ static void update_selector(void) {
         lv_label_set_text(view.bold[i], view.title);
         lv_obj_align(view.bold[i], LV_ALIGN_CENTER, i, 0);
     }
-    lv_obj_set_state(view.minus, LV_STATE_DISABLED, id <= view.ids[0]);
-    lv_obj_set_state(view.plus, LV_STATE_DISABLED, id >= view.ids[view.count - 1]);
     lv_obj_set_state(view.save, LV_STATE_DISABLED, !view.state.edited);
 }
 
@@ -487,7 +486,128 @@ static void dialog_action(lv_event_t *event) {
     lv_label_set_text_static(view.status, "Saving...");
 }
 
+static lv_obj_t *keyboard(lv_obj_t *parent, lv_obj_t *field) {
+    lv_obj_t *kb = lv_keyboard_create(parent);
+    lv_keyboard_set_textarea(kb, field);
+    lv_obj_set_style_text_font(kb, &lv_font_montserrat_18, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(kb, lv_color_hex(PANEL), 0);
+    lv_obj_set_style_bg_color(kb, lv_color_hex(BACKGROUND), LV_PART_ITEMS);
+    lv_obj_set_style_text_color(kb, lv_color_hex(CREAM), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(kb, lv_color_hex(BORDER), LV_PART_ITEMS | LV_STATE_PRESSED);
+    return kb;
+}
+
+static bool contains_name(const char *name, const char *query) {
+    for (; *name; ++name) {
+        unsigned i = 0;
+        while (query[i] && name[i] &&
+               tolower((unsigned char)name[i]) == tolower((unsigned char)query[i])) ++i;
+        if (!query[i]) return true;
+    }
+    return false;
+}
+
+static void lookup(lv_event_t *event) {
+    const char *query = lv_textarea_get_text(view.query);
+    bool next = event && lv_event_get_target(event) == view.next;
+    unsigned first = next ? (view.match + 1) % PRESET_COUNT : 0;
+    view.match = PRESET_NONE;
+    unsigned count = 0;
+    if (!*query) {
+        lv_label_set_text_static(view.hint, "Type a number or part of a name");
+        lv_dropdown_set_selected(view.preset, view.index);
+    } else if (strspn(query, "0123456789") == strlen(query)) {
+        unsigned n = 0;
+        for (; *query && n < PRESET_COUNT; ++query) n = 10 * n + (*query - '0');
+        if (n < PRESET_COUNT) {
+            view.match = n;
+            count = 1;
+        } else lv_label_set_text_static(view.hint, "Number outside 000-127");
+    } else {
+        for (unsigned i = 0; i < PRESET_COUNT; ++i) {
+            unsigned slot = (first + i) % PRESET_COUNT;
+            const char *name = slot_name(slot);
+            if (name && contains_name(name, query)) {
+                if (!count++) view.match = slot;
+            }
+        }
+        if (!count) lv_label_set_text_static(view.hint, "No match");
+    }
+    if (count) {
+        const char *name = slot_name(view.match);
+        lv_dropdown_set_selected(view.preset, view.match);
+        lv_label_set_text_fmt(view.hint, "%03u  %s", view.match, name ? name : unavailable(view.match));
+    }
+    lv_obj_set_state(view.next, LV_STATE_DISABLED, count < 2);
+    lv_obj_set_state(view.go, LV_STATE_DISABLED, !count);
+}
+
+static void finish_search(lv_event_t *event) {
+    if (!view.search) return;
+    bool cancel = lv_event_get_code(event) == LV_EVENT_CANCEL || lv_event_get_target(event) == view.cancel;
+    unsigned slot = view.match;
+    if (!cancel && slot >= PRESET_COUNT) return;
+    lv_dropdown_close(view.preset);
+    if (!cancel) select_index(slot);
+    else lv_dropdown_set_selected(view.preset, view.index);
+}
+
+static void search_panel(lv_event_t *event) {
+    if (lv_event_get_code(event) == LV_EVENT_CANCEL) {
+        if (view.search) {
+            lv_obj_add_flag(view.search, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_delete_async(view.search);
+            view.search = NULL;
+        }
+        return;
+    }
+    if (view.search) return;
+    lv_dropdown_set_selected(view.preset, view.index);
+    lv_obj_t *panel = view.search = lv_obj_create(lv_screen_active());
+    box_style(panel, BACKGROUND, BORDER);
+    lv_obj_set_pos(panel, 458, 54);
+    lv_obj_set_size(panel, 552, 508);
+    label(panel, "FIND PRESET", 20, 16, &lv_font_montserrat_24, AMBER);
+    view.query = lv_textarea_create(panel);
+    lv_textarea_set_one_line(view.query, true);
+    lv_textarea_set_max_length(view.query, NOJU_NAME);
+    lv_textarea_set_placeholder_text(view.query, "000-127 or name");
+    lv_obj_set_pos(view.query, 18, 60);
+    lv_obj_set_size(view.query, 286, 52);
+    lv_obj_add_state(view.query, LV_STATE_FOCUSED);
+    view.hint = label(panel, "", 20, 134, &lv_font_montserrat_18, CREAM);
+    view.next = header_field(panel, "Next", 314, 96, true);
+    view.go = header_field(panel, "Select", 420, 112, true);
+    view.cancel = header_field(panel, "Cancel", 420, 112, true);
+    lv_obj_set_y(view.next, 64);
+    lv_obj_set_y(view.go, 64);
+    lv_obj_set_height(view.next, 44);
+    lv_obj_set_height(view.go, 44);
+    lv_obj_t *kb = keyboard(panel, view.query);
+    lv_obj_set_size(kb, 546, 328);
+    lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, -2);
+    // Touch entry must not defocus (and thus close) the dropdown.
+    lv_obj_remove_flag(panel, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    for (unsigned i = 0; i < lv_obj_get_child_count(panel); ++i)
+        lv_obj_remove_flag(lv_obj_get_child(panel, i), LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_add_event_cb(view.query, lookup, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(view.next, lookup, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(view.cancel, finish_search, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(view.go, finish_search, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(kb, finish_search, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(kb, finish_search, LV_EVENT_CANCEL, NULL);
+    lv_obj_add_event_cb(view.query, finish_search, LV_EVENT_READY, NULL);
+    lookup(NULL);
+}
+
 bool modula_noju_view_key(const char *text, int key) {
+    if (view.search) {
+        if (text) lv_textarea_add_text(view.query, text);
+        else if (key == LV_KEY_BACKSPACE) lv_textarea_delete_char(view.query);
+        else if (key == LV_KEY_ESC) lv_obj_send_event(view.cancel, LV_EVENT_CLICKED, NULL);
+        else if (key == LV_KEY_ENTER) lv_obj_send_event(view.go, LV_EVENT_CLICKED, NULL);
+        return true;
+    }
     if (!view.dialog) return false;
     if (text) lv_textarea_add_text(view.name, text);
     else if (key == LV_KEY_BACKSPACE) lv_textarea_delete_char(view.name);
@@ -533,15 +653,9 @@ static void user_action(lv_event_t *event) {
     lv_obj_set_size(view.name, 316, 54);
     lv_obj_add_state(view.name, LV_STATE_FOCUSED);
     lv_obj_add_event_cb(view.name, destination, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_t *kb = lv_keyboard_create(view.dialog);
-    lv_keyboard_set_textarea(kb, view.name);
+    lv_obj_t *kb = keyboard(view.dialog, view.name);
     lv_obj_set_size(kb, 986, 294);
     lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, -18);
-    lv_obj_set_style_text_font(kb, &lv_font_montserrat_18, LV_PART_ITEMS);
-    lv_obj_set_style_bg_color(kb, lv_color_hex(PANEL), 0);
-    lv_obj_set_style_bg_color(kb, lv_color_hex(BACKGROUND), LV_PART_ITEMS);
-    lv_obj_set_style_text_color(kb, lv_color_hex(CREAM), LV_PART_ITEMS);
-    lv_obj_set_style_bg_color(kb, lv_color_hex(BORDER), LV_PART_ITEMS | LV_STATE_PRESSED);
     lv_obj_add_event_cb(kb, dialog_action, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(kb, dialog_action, LV_EVENT_CANCEL, NULL);
     lv_obj_t *cancel = header_field(view.dialog, "Cancel", 578, 120, true);
@@ -593,6 +707,12 @@ static bool preset_control(lv_obj_t *screen) {
     lv_obj_add_event_cb(view.plus, preset_input, LV_EVENT_CLICKED, NULL);
     lv_dropdown_set_text(view.preset, "Unavailable");
     style_dropdown_list(view.preset);
+    lv_obj_t *list = lv_dropdown_get_list(view.preset);
+    lv_obj_set_style_max_height(list, 508, 0);
+    lv_obj_set_style_min_width(list, 280, 0);
+    lv_obj_set_style_text_line_space(list, 19, 0);
+    lv_obj_add_event_cb(view.preset, search_panel, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(view.preset, search_panel, LV_EVENT_CANCEL, NULL);
     lv_obj_add_event_cb(view.preset, preset_input, LV_EVENT_VALUE_CHANGED, NULL);
     return true;
 }
@@ -668,7 +788,9 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     lv_obj_set_style_text_color(screen, lv_color_hex(CREAM), 0);
     if (!header(screen, midi_input, midi_channel) ||
         !tone_row(screen, false, 76) || !tone_row(screen, true, 324)) return false;
-    label(screen, "MODULA", 530, 570, &lv_font_montserrat_18, MUTED_CREAM);
+    view.browse = label(screen, "MODULA", 470, 570, &lv_font_montserrat_18, AMBER);
+    lv_obj_set_width(view.browse, 192);
+    lv_obj_set_style_text_align(view.browse, LV_TEXT_ALIGN_CENTER, 0);
     view.status = label(screen, "Waiting for instrument", 16, 572, &lv_font_montserrat_18, MUTED_CREAM);
     view.edited = label(screen, "", 848, 572, &lv_font_montserrat_18, MUTED_CREAM);
     if (!view.status || !view.edited || !user_controls(screen)) return false;
@@ -727,6 +849,7 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     noju_control_snapshot prior = view.state;
     bool ack = view.sent.token && state->acknowledged == view.sent.token;
     bool changed = prior.generation != state->generation;
+    if (ack) view.save_failed = view.sent.operation == NOJU_SAVE && state->storage_result != PRESET_OK;
     if (changed) {
         if (view.dialog) close_dialog();
         if (!view.pending.recall || view.pending.operation != NOJU_LOAD)
@@ -779,12 +902,20 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         }
         for (unsigned tone = 0; tone < 2; ++tone)
             if (refresh_envelope[tone]) update_envelope(tone);
-        if (changed || prior.edited != state->edited) update_selector();
+        if (changed && (state->midi || !prior.preset || view.sent.operation != NOJU_LOAD)) {
+            view.index = (unsigned)state->preset < PRESET_USER ? state->preset - 1 : state->preset;
+            lv_label_set_text_static(view.browse, "MODULA");
+        }
+        if (changed || prior.edited != state->edited)
+            update_selector(!prior.preset || memcmp(prior.users, state->users, sizeof(state->users)));
         for (unsigned i = 0; i < 2; ++i)
             if (!prior.preset || ((prior.filters ^ state->filters) & (1u << i)))
                 caption(view.filter[i], state->filters & (1u << i) ? "LPF" : "Bypass");
-        if (ack && !state->midi && view.sent.operation == NOJU_SAVE) {
+        if (ack && view.sent.operation == NOJU_SAVE) {
             status = state->storage_result == PRESET_OK ? "Preset saved." : "Save failed. Check storage.";
+            if (state->midi && state->recall_result == NOJU_RECALL_NOT_REMEMBERED)
+                status = state->storage_result == PRESET_OK ? "Saved. MIDI selection not remembered." :
+                                                              "Save failed. MIDI selection not remembered.";
         } else if (state->midi || (ack && view.sent.recall)) {
             switch (state->recall_result) {
             case NOJU_RECALL_OK: break;
@@ -811,6 +942,8 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
             }
         }
     }
+    // A MIDI-only refresh must not erase an unaddressed storage failure.
+    if (!*status && view.save_failed) status = "Save failed. Check storage.";
     if (state->filter_failed) status = "Filter busy. Try again.";
     if (state->invalid_request) status = "Invalid control request. No changes applied.";
     if (prior.master != state->master) {

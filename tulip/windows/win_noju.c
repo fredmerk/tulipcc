@@ -123,7 +123,9 @@ static void selected(noju_control_snapshot *snapshot) {
 
 // Called in RX order under the same serialized owner lock as Note On/Off.
 void win_noju_program(unsigned slot) {
-    noju_control_snapshot snapshot = {.midi = true};
+    // MIDI advances playing state without completing a UI request. Keep
+    // the outstanding token and its storage result together until replaced.
+    noju_control_snapshot snapshot = {.midi = true, .storage_result = published.storage_result};
     snapshot.recall_result = modula_noju_program(slot);
     selected(&snapshot);
     publish(&snapshot);
