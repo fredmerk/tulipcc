@@ -43,7 +43,7 @@ def main():
     env["PATH"] = str(compiler.parent) + os.pathsep + env["PATH"]
 
     sources = [PORT / "native_storage.c", LITTLEFS / "lfs2.c", LITTLEFS / "lfs2_util.c"]
-    allowed_files = {*sources, PORT / "native_storage.h", LITTLEFS / "lfs2.h", LITTLEFS / "lfs2_util.h"}
+    allowed_files = {*sources, ROOT / "tulip/shared/modula/preset.h", PORT / "native_storage.h", LITTLEFS / "lfs2.h", LITTLEFS / "lfs2_util.h"}
     allowed_roots = [sdk, BUILD / "config", compiler.parent.parent]
     adapter_flags = []
     if options.amy_hooks:

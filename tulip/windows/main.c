@@ -33,6 +33,7 @@
 #include "win_noju.h"
 #include "modula/module.h"
 #include "native_storage.h"
+#include "modula/noju_presets.h"
 
 // Command line options, with their defaults
 static int win_exit_code = 0;
@@ -456,6 +457,7 @@ int main(int argc, char **argv) {
         puts("Native storage check passed");
         return 0;
     }
+    if (run_mode == RUN_NATIVE_MIDI) modula_noju_storage(native_preset_store(storage_directory));
     if (!SetConsoleCtrlHandler(stop_native_on_console_event, TRUE)) {
         fprintf(stderr, "Unable to register native console shutdown\n");
         return 1;

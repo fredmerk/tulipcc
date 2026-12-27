@@ -5,6 +5,9 @@
 #include "native_platform.h"
 #include "native_storage.h"
 #include "native_ui.h"
+#include "modula/noju_presets.h"
+const preset_store native_preset_store = {0};
+void modula_noju_storage(const preset_store *store) { assert(store == &native_preset_store); }
 
 #define MAIN_FAULT_BIT (1u << 31)
 

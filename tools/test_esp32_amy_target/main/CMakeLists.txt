@@ -7,6 +7,7 @@ include(${PORT_DIR}/amy_sources.cmake)
 idf_component_register(SRCS test_audio.c ${AMY_SOURCES}
     ${PORT_DIR}/native_audio.c
     ${TULIP_SHARED_DIR}/amy_connector.c
+    ${TULIP_SHARED_DIR}/modula/preset.c
     ${TULIP_SHARED_DIR}/modula/module.c
     ${TULIP_SHARED_DIR}/modula/module_registry.c
     ${TULIP_SHARED_DIR}/amy_voice_control.c

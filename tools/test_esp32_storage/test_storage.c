@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "esp_partition.h"
 #include "native_storage.h"
+#include "../../tulip/shared/modula/preset.h"
+extern const preset_store native_preset_store;
 #include "lfs2.h"
 #include <assert.h>
 #include <stdio.h>
@@ -470,6 +472,27 @@ static void test_amy_storage(void) {
 }
 #endif
 
+static void test_preset_storage(void) {
+    const char *name = "p4e4f4a55-128";
+    uint8_t record[80] = {1}, bytes[81];
+    size_t n;
+    assert(modula_storage_mount(MODULA_STORAGE_USER) == 0);
+    assert(native_preset_store.read(name, bytes, sizeof(bytes), &n) == PRESET_EMPTY);
+    assert(native_preset_store.replace(name, record, sizeof(record)));
+    record[0] = 2;
+    assert(native_preset_store.replace(name, record, sizeof(record)));
+    images[MODULA_STORAGE_USER].fail_write = true;
+    record[0] = 3;
+    assert(!native_preset_store.replace(name, record, sizeof(record)));
+    images[MODULA_STORAGE_USER].fail_write = false;
+    assert(modula_storage_unmount(MODULA_STORAGE_USER) == 0);
+    assert(modula_storage_mount(MODULA_STORAGE_USER) == 0);
+    assert(native_preset_store.read(name, bytes, sizeof(bytes), &n) == PRESET_OK);
+    assert(n == sizeof(record) && bytes[0] == 2);
+    assert(modula_storage_unmount(MODULA_STORAGE_USER) == 0);
+    puts("PASS: LittleFS preset replacement and failed write across remount");
+}
+
 int main(void) {
     for (unsigned i = 0; i < VOLUME_COUNT; ++i) {
         images[i].bytes = malloc(images[i].partition.size);
@@ -480,6 +503,7 @@ int main(void) {
     test_files(MODULA_STORAGE_SYSTEM, 0x00020000);
     test_files(MODULA_STORAGE_USER, 0x00020000);
     test_files(MODULA_STORAGE_USER, 0x00020001);
+    test_preset_storage();
     // Both volumes may be mounted by the same native owner at once.
     assert(modula_storage_mount(MODULA_STORAGE_SYSTEM) == 0);
     assert(modula_storage_mount(MODULA_STORAGE_USER) == 0);

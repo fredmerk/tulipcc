@@ -262,7 +262,7 @@ static bool delta_capacity(void) {
 
 /* Always called with the serialized owner and render lock. Store a trusted
  * wire template in AMY's scratch space, then replay it into the owned blocks. */
-static amy_edit_result replay(char *wire, bool startup) {
+static amy_edit_result replay(amy_voice_patch *patch, bool startup) {
     uint16_t bases[AMY_EDIT_VOICES];
     if (!startup) {
         if (!voice_bases(bases)) return AMY_EDIT_FAILED;
@@ -285,7 +285,7 @@ static amy_edit_result replay(char *wire, bool startup) {
     amy_event saved = amy_default_event();
     saved.synth = layout->channel;
     saved.time = now;
-    patches_store_patch(&saved, wire);
+    patches_store_patch(&saved, patch->wire);
     if (!AMY_IS_SET(saved.patch_number)) return AMY_EDIT_FAILED;
     struct delta **stored = queue_for_patch_number(saved.patch_number);
     int32_t count = stored ? delta_list_len(*stored) : 0;
@@ -318,6 +318,12 @@ static amy_edit_result replay(char *wire, bool startup) {
             if (!synth[bases[v] + i]) goto failed;
             synth[bases[v] + i]->bus = bus;
         }
+        for (unsigned slot = 0; slot < AMY_EDIT_SLOTS; ++slot) {
+            if (!patch->cents[slot]) continue;
+            struct delta tune = {.osc = bases[v] + layout->offsets[slot], .param = FREQ + COEF_CONST};
+            tune.data.f = applied(AMY_GLIDE_HZ, synth[tune.osc]) + patch->cents[slot] / 1200.0f;
+            play_delta(&tune);
+        }
     }
     patches_reset_patch(saved.patch_number);
     memset(ramps, 0, sizeof(ramps));
@@ -335,16 +341,16 @@ failed:
     return AMY_EDIT_LOST;
 }
 
-amy_edit_result amy_voice_recall(char *wire) {
-    if (!layout || !wire) return AMY_EDIT_FAILED;
+amy_edit_result amy_voice_recall(amy_voice_patch *patch) {
+    if (!layout || !patch) return AMY_EDIT_FAILED;
     if (!amy_try_grab_render_lock(LOCK_TIMEOUT_MS)) return AMY_EDIT_BUSY;
-    amy_edit_result result = replay(wire, false);
+    amy_edit_result result = replay(patch, false);
     amy_release_render_lock();
     return result;
 }
 
-bool amy_voice_open(const amy_voice_layout *request, char *wire) {
-    if (!request || !wire || !request->voices || request->voices > AMY_EDIT_VOICES ||
+bool amy_voice_open(const amy_voice_layout *request, amy_voice_patch *patch) {
+    if (!request || !patch || !request->voices || request->voices > AMY_EDIT_VOICES ||
         !request->smooth_ms || request->offsets[0] >= request->stride ||
         request->offsets[1] >= request->stride || request->offsets[0] == request->offsets[1])
         return false;
@@ -362,7 +368,7 @@ bool amy_voice_open(const amy_voice_layout *request, char *wire) {
         layout = request;
         ramp_blocks = (layout->smooth_ms * (unsigned)AMY_SAMPLE_RATE + 1000 * AMY_BLOCK_SIZE - 1) /
                       (1000 * AMY_BLOCK_SIZE);
-        activated = replay(wire, true) == AMY_EDIT_OK;
+        activated = replay(patch, true) == AMY_EDIT_OK;
         if (activated) amy_global.config.amy_external_pre_render_hook = advance_ramps;
         else layout = NULL;
     }

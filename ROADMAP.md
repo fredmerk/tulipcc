@@ -96,6 +96,8 @@ Complete with human acceptance. Native Windows x86-64 and ESP32-S3 TULIP4_R11 bu
 - Review the native MIDI CC double dispatch on channels with a mapping and no instrument. Both AMY and the connector fallback currently dispatch those mappings. [M1-009B mapping evidence](docs/M1_009B_RESULTS.md#validation)
 - [NOJU-ARCH-001](docs/NOJU_ARCH_001_RESULTS.md) is accepted. Keep instrument policy and the original sounds in NOJU, with bounded voice editing and render synchronization in shared AMY. Existing live-edit limits and R11 gates remain in force.
 
+- [PRESET-001](docs/PRESET_001_RESULTS.md) is under human review. Shared per-instrument storage and NOJU user slots preserve the current idle recall contract. Live sound changes, MIDI Program Change, interchange and MIDI preferences remain separate.
+
 ### QA validation automation
 
 - **QA-001A accepted.** [Audit and timings](docs/QA_001A_RESULTS.md).

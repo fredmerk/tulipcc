@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "native_storage.h"
+#include "../shared/modula/preset.h"
 #include "esp_partition.h"
 #include "lfs2.h"
 
@@ -245,3 +246,24 @@ int modula_storage_remove(modula_storage_volume id, const char *path) {
     if (!volume->mounted) return MODULA_STORAGE_NO_DEVICE;
     return lfs2_remove(&volume->fs, path);
 }
+
+
+static preset_result read_preset(const char *name, uint8_t *data, size_t capacity, size_t *length) {
+    int fd = modula_storage_open(MODULA_STORAGE_USER, name, MODULA_STORAGE_READ);
+    if (fd < 0) return fd == LFS2_ERR_NOENT ? PRESET_EMPTY : PRESET_IO;
+    int n = modula_storage_read(fd, data, capacity);
+    if (modula_storage_close(fd) || n < 0) return PRESET_IO;
+    *length = (size_t)n;
+    return PRESET_OK;
+}
+
+static bool replace_preset(const char *name, const uint8_t *data, size_t length) {
+    const char *temp = "modula-preset.tmp";
+    int fd = modula_storage_open(MODULA_STORAGE_USER, temp, MODULA_STORAGE_WRITE);
+    if (fd < 0) return false;
+    bool ok = modula_storage_write(fd, data, length) == (int32_t)length && !modula_storage_sync(fd);
+    return !modula_storage_close(fd) && ok &&
+           !lfs2_rename(&get_volume(MODULA_STORAGE_USER)->fs, temp, name);
+}
+
+const preset_store native_preset_store = {read_preset, replace_preset};

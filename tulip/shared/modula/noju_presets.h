@@ -2,6 +2,8 @@
 #ifndef MODULA_NOJU_PRESETS_H
 #define MODULA_NOJU_PRESETS_H
 
+#include "preset.h"
+
 enum { NOJU_VOICE_COUNT = 6 };
 
 /* Public catalog IDs are independent of AMY's temporary patch slots. */
@@ -19,13 +21,22 @@ typedef enum {
     NOJU_RECALL_INACTIVE,
     NOJU_RECALL_BUSY,
     NOJU_RECALL_FAILED,
+    NOJU_RECALL_EMPTY,
+    NOJU_RECALL_STORAGE,
+    NOJU_RECALL_NOT_REMEMBERED,
 } noju_recall_result;
 
+/* Bind before activation. Original IDs 1..4 map to slots 0..3.
+ * User IDs equal user slots 64..127. */
+void modula_noju_storage(const preset_store *store);
+preset_result modula_noju_restore_status(void);
 const char *modula_noju_preset_name(noju_preset_id id);
 
 /* Call from the serialized instrument control owner. On Windows hold its
  * AMY control lock, just as when routing MIDI. Never call from render or UI. */
 noju_preset_id modula_noju_current_preset(void);
+preset_result modula_noju_save(unsigned slot);
+noju_recall_result modula_noju_reset(void);
 noju_recall_result modula_noju_recall(noju_preset_id id);
 
 #endif

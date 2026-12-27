@@ -10,6 +10,7 @@
 #include "modula_ui/midi_input_view.h"
 #include "win_midi.h"
 #include "win_noju.h"
+#include "native_storage.h"
 
 extern bool native_lvgl_init(bool report_volume);
 extern uint16_t *voice_to_base_osc;
@@ -660,6 +661,38 @@ static void test_active_sliders(void) {
     assert(pick_preset(NOJU_PRESET_INIT).preset == NOJU_PRESET_INIT);
 }
 
+static noju_control_snapshot press_action(int x) {
+    lv_obj_t *button = find_widget(lv_screen_active(), &lv_button_class, x, 580);
+    assert(button);
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+    return accept_batch();
+}
+
+static void test_user_presets(void) {
+    lv_obj_t *user = find_widget(lv_screen_active(), &lv_dropdown_class, 500, 580);
+    assert(user && lv_dropdown_get_option_count(user) == 64);
+    lv_dropdown_set_selected(user, 63);
+    noju_control_snapshot state = press_action(620);
+    assert(state.preset == NOJU_PRESET_INIT && state.recall_result == NOJU_RECALL_EMPTY);
+    assert(has_label("Empty user slot."));
+    edit(NOJU_PARAM_TONE_A_SUSTAIN, 100);
+    assert(accept_batch().edited);
+    state = press_action(710);
+    assert(state.storage_result == PRESET_OK && state.preset == 127 && !state.edited);
+    assert(has_label("Preset saved."));
+    edit(NOJU_PARAM_TONE_A_SUSTAIN, 20);
+    assert(accept_batch().edited);
+    state = press_action(790);
+    assert(state.preset == 127 && !state.edited && state.values[NOJU_PARAM_TONE_A_SUSTAIN - 1] == 100);
+    check_readback(&state);
+    assert(pick_preset(NOJU_PRESET_BASS).preset == NOJU_PRESET_BASS);
+    state = press_action(620);
+    assert(state.preset == 127 && !state.edited && state.values[NOJU_PARAM_TONE_A_SUSTAIN - 1] == 100);
+    check_readback(&state);
+    assert(pick_preset(NOJU_PRESET_INIT).preset == NOJU_PRESET_INIT);
+    puts("PASS: user preset save, reset, selection and Windows storage");
+}
+
 int main(void) {
     assert(QueryPerformanceFrequency(&frequency));
     SDL_SetMainReady();
@@ -680,6 +713,12 @@ int main(void) {
     config.features.default_synths = 0;
     config.features.startup_bleep = 0;
     assert(amy_core_init(config) == AMY_OK);
+    wchar_t temp[MAX_PATH], directory[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, temp);
+    assert(n && n < MAX_PATH - 40);
+    swprintf(directory, MAX_PATH, L"%lsmodula-presets-%lu-%llu", temp, GetCurrentProcessId(), GetTickCount64());
+    assert(CreateDirectoryW(directory, NULL));
+    modula_noju_storage(native_preset_store(directory));
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     assert(modula_module_activate() == MODULA_MODULE_OK);
     owner_wake = CreateEvent(NULL, FALSE, FALSE, NULL);
@@ -701,6 +740,7 @@ int main(void) {
     lv_indev_t *device = lv_indev_get_next(NULL);
     lv_indev_set_read_cb(device, pointer_read);
     const unsigned attacks[] = {12, 7, 3, 480};
+    test_user_presets();
     for (noju_preset_id id = NOJU_PRESET_INIT; id <= NOJU_PRESET_PAD; ++id) {
         noju_control_snapshot factory = pick_preset(id);
         assert(factory.preset == id && factory.recall_result == NOJU_RECALL_OK && !factory.edited);
@@ -794,6 +834,12 @@ int main(void) {
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
     assert(modula_module_unload() == MODULA_MODULE_OK);
     assert(amy_core_deinit() == AMY_OK);
+    for (unsigned key = 127; key <= 128; ++key) {
+        wchar_t path[MAX_PATH];
+        swprintf(path, MAX_PATH, L"%ls\\p4e4f4a55-%03u", directory, key);
+        assert(DeleteFileW(path));
+    }
+    assert(RemoveDirectoryW(directory));
     lv_deinit();
     display_teardown();
     SDL_Quit();

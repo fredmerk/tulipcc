@@ -14,7 +14,8 @@ enum { NOJU_CONTROL_COUNT = NOJU_PARAM_TONE_B_RELEASE_MS };
 typedef struct {
     uint32_t edits;
     uint16_t values[NOJU_CONTROL_COUNT];
-    noju_preset_id recall;
+    noju_preset_id recall; // target ID, NONE means no preset operation
+    enum { NOJU_LOAD, NOJU_SAVE, NOJU_RESET } operation;
     uint8_t master;
 } noju_control_request;
 
@@ -24,6 +25,7 @@ typedef struct {
     uint8_t results[NOJU_CONTROL_COUNT];
     noju_preset_id preset;
     noju_recall_result recall_result;
+    preset_result storage_result;
     uint8_t master;
     bool edited;
 } noju_control_snapshot;

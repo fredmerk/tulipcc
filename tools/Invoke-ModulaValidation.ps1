@@ -140,6 +140,12 @@ try {
     $env:Path = "$toolchain;$env:Path"
     $ps = Join-Path $PSHOME 'powershell.exe'
     $psFlags = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
+    $presetExe = Join-Path $run.directory 'preset.exe'
+    Invoke-ValidationStep $run 'preset-build' (Join-Path $toolchain 'gcc.exe') @(
+        '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Itulip/shared',
+        'tools/test_preset.c', 'tulip/shared/modula/preset.c', '-o', $presetExe)
+    Invoke-ValidationStep $run 'preset' $presetExe @() @(
+        '^PASS: independent preset banks, boundaries, recovery and faults$') -Requires 'preset-build'
     $debugBuild = 'windows-debug'
     $standardIdentity = 'tulip/windows/build-standard/native/build_identity.json'
     Invoke-ValidationStep $run $debugBuild $ps ($psFlags + '.vscode/Build-Desktop.ps1' + @('-Configuration', 'Debug')) @('^Simulateur : ') -IdentityPath $standardIdentity -Configuration Debug
@@ -148,7 +154,7 @@ try {
         'WinMmCliTests.test_rejects_invalid_invocations', 'WinMmCliTests.test_standalone_opt_in')
     if ($Profile -eq 'Quick') {
         Invoke-ValidationStep $run 'midi-cli' $python ($cli + 'WinMmCliTests.test_default') @('^Ran 6 tests in ', '^OK$')
-        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ') -Requires $debugBuild
+        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$') -Requires $debugBuild
     } else {
         Invoke-ValidationStep $run 'result-contract' $ps ($psFlags + 'tools/Test-ModulaValidation.ps1') @(
             '^Validation result contract passed\.$')

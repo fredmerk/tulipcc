@@ -40,11 +40,18 @@ typedef enum {
     AMY_EDIT_LOST // destructive replay failure, still close to release the core pin
 } amy_edit_result;
 
+/* Keep relative tuning exact. Converting through decimal Hz would
+ * round through AMY's frequency table a second time. */
+typedef struct {
+    char wire[288];
+    int16_t cents[AMY_EDIT_SLOTS];
+} amy_voice_patch;
+
 /* Call outside engine locks. Open/recall consume writable scratch wire.
  * Apply is zero-wait and allocation-free for validated instrument values.
  * Failed close retains ownership for retry. */
-bool amy_voice_open(const amy_voice_layout *layout, char *wire);
-amy_edit_result amy_voice_recall(char *wire);
+bool amy_voice_open(const amy_voice_layout *layout, amy_voice_patch *patch);
+amy_edit_result amy_voice_recall(amy_voice_patch *patch);
 amy_edit_result amy_voice_apply(const amy_voice_edit *edit);
 bool amy_voice_close(void);
 

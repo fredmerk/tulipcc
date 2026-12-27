@@ -1358,6 +1358,97 @@ static void test_noju_combined(void) {
            core_bytes, steady_bytes, midi_peak, mixed_peak, PAN_DELTAS);
 }
 
+static uint8_t user_record[80], catalog_record[80];
+static size_t user_length, catalog_length;
+static unsigned storage_calls;
+static bool reject_commit;
+
+static preset_result bank_read(const char *name, uint8_t *data, size_t cap, size_t *n) {
+    ++storage_calls;
+    bool catalog = !strcmp(name, "p4e4f4a55-128");
+    assert(catalog || !strcmp(name, "p4e4f4a55-127"));
+    *n = catalog ? catalog_length : user_length;
+    if (!*n) return PRESET_EMPTY;
+    assert(cap >= *n);
+    memcpy(data, catalog ? catalog_record : user_record, *n);
+    return PRESET_OK;
+}
+
+static bool bank_replace(const char *name, const uint8_t *data, size_t n) {
+    ++storage_calls;
+    if (reject_commit) return false;
+    bool catalog = !strcmp(name, "p4e4f4a55-128");
+    assert(catalog || !strcmp(name, "p4e4f4a55-127"));
+    assert(n <= sizeof(user_record));
+    memcpy(catalog ? catalog_record : user_record, data, n);
+    if (catalog) catalog_length = n;
+    else user_length = n;
+    return true;
+}
+
+static void test_saved_sound(void) {
+    static const preset_store store = {bank_read, bank_replace};
+    static const unsigned targets[] = {
+        0,100, 40,20, 100,8000, 120,50, 0,100, 10,90, 0,24,
+        NOJU_WAVE_PULSE,NOJU_WAVE_PULSE, 1,25, 2,80, 100,35, 40,180
+    };
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    modula_noju_storage(&store);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+    for (int i = 23; i >= 0; --i)
+        assert(set_parameter(i + 1, targets[i]) == NOJU_PARAM_OK);
+    render_blocks(40);
+    reject_commit = true;
+    tulip_win_amy_control_lock();
+    assert(modula_noju_save(127) == PRESET_IO && modula_noju_is_edited());
+    assert(modula_noju_current_preset() == NOJU_PRESET_PAD);
+    reject_commit = false;
+    assert(modula_noju_save(127) == PRESET_OK && !modula_noju_is_edited());
+    tulip_win_amy_control_unlock();
+    assert(user_length == 68 && (user_record[12] | user_record[13] << 8) == 439);
+    assert((user_record[14] | user_record[15] << 8) == 442);
+    unsigned calls = storage_calls;
+    uint64_t signature = noju_signature();
+    assert(calls == storage_calls);
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+    noju_note(true);
+    render_blocks(4);
+    assert(recall(127) == NOJU_RECALL_BUSY && modula_noju_current_preset() == NOJU_PRESET_INIT);
+    noju_note(false);
+    render_blocks(100);
+    assert(recall(127) == NOJU_RECALL_OK);
+    assert(noju_signature() == signature);
+    assert(set_parameter(NOJU_PARAM_TONE_A_ATTACK_MS, 5000) == NOJU_PARAM_OK);
+    assert(modula_noju_is_edited());
+    tulip_win_amy_control_lock();
+    assert(modula_noju_reset() == NOJU_RECALL_OK && !modula_noju_is_edited());
+    tulip_win_amy_control_unlock();
+    assert(set_parameter(NOJU_PARAM_TONE_B_RELEASE_MS, 5000) == NOJU_PARAM_OK);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    render_blocks(1);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(modula_noju_current_preset() == 127 && !modula_noju_is_edited());
+    for (unsigned i = 0; i < 24; ++i) assert_parameter_target(i + 1, targets[i]);
+    assert(noju_signature() == signature);
+    user_record[16] ^= 1;
+    assert(recall(127) == NOJU_RECALL_STORAGE && modula_noju_current_preset() == 127);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    render_blocks(1);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(modula_noju_restore_status() == PRESET_CORRUPT);
+    assert_noju_defaults(NOJU_PRESET_INIT);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    render_blocks(1);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    modula_noju_storage(NULL);
+    assert_released();
+    puts("PASS: NOJU complete saved sound, PCM, rejection, reset and restart");
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     // Distinguish the production malloc_caps call site from MinGW TLS/CRT
@@ -1380,5 +1471,6 @@ int main(void) {
     test_noju_live_tone_controls();
     test_noju_oscillators_and_envelopes();
     test_noju_combined();
+    test_saved_sound();
     return 0;
 }

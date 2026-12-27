@@ -41,7 +41,8 @@ static struct {
         lv_obj_t *slider;
         lv_obj_t *value;
     } master;
-    lv_obj_t *preset;
+    lv_obj_t *preset, *user, *load, *save, *reset;
+    char user_name[16];
     lv_obj_t *status;
     lv_obj_t *edited;
     noju_control_snapshot state;
@@ -358,11 +359,57 @@ static lv_obj_t *header_field(lv_obj_t *screen, const char *text, int32_t x, int
 static void preset_input(lv_event_t *event) {
     (void)event;
     if (view.syncing || view.state.preset == NOJU_PRESET_NONE) return;
-    view.pending.recall = lv_dropdown_get_selected(view.preset) + NOJU_PRESET_INIT;
+    unsigned selected = lv_dropdown_get_selected(view.preset);
+    lv_dropdown_set_selected(view.preset, (unsigned)view.state.preset < PRESET_USER ?
+                             view.state.preset - NOJU_PRESET_INIT : 0);
+    if (view.sent.recall || view.pending.recall) return;
+    view.pending.operation = NOJU_LOAD;
+    view.pending.recall = selected + NOJU_PRESET_INIT;
     // A recall replaces the sound. Edits staged against the old sound
     // must not be replayed over it.
     view.pending.edits &= NOJU_MASTER_EDIT;
-    lv_dropdown_set_selected(view.preset, view.state.preset - NOJU_PRESET_INIT);
+}
+
+static void user_action(lv_event_t *event) {
+    if (!view.state.preset || view.sent.recall || view.pending.recall) return;
+    lv_obj_t *button = lv_event_get_target(event);
+    if (button == view.save && (view.sent.edits || view.pending.edits)) {
+        lv_label_set_text_static(view.status, "Wait for edits, then save again.");
+        return;
+    }
+    view.pending.edits &= NOJU_MASTER_EDIT;
+    view.pending.operation = button == view.save ? NOJU_SAVE : button == view.reset ? NOJU_RESET : NOJU_LOAD;
+    view.pending.recall = button == view.reset ? view.state.preset :
+                          PRESET_USER + lv_dropdown_get_selected(view.user);
+}
+
+static bool user_controls(lv_obj_t *screen) {
+    view.user = lv_dropdown_create(screen);
+    view.load = header_field(screen, "Load", 594, 74, true);
+    view.save = header_field(screen, "Save", 674, 74, true);
+    view.reset = header_field(screen, "Reset", 754, 82, true);
+    if (!view.user || !view.load || !view.save || !view.reset) return false;
+    lv_obj_t *buttons[] = {view.load, view.save, view.reset};
+    for (unsigned i = 0; i < 3; ++i) {
+        lv_obj_set_y(buttons[i], 562);
+        lv_obj_add_event_cb(buttons[i], user_action, LV_EVENT_CLICKED, NULL);
+    }
+    box_style(view.user, PANEL, BORDER);
+    lv_obj_set_pos(view.user, 466, 562);
+    lv_obj_set_size(view.user, 122, 36);
+    lv_obj_set_style_pad_ver(view.user, 6, 0);
+    lv_dropdown_set_dir(view.user, LV_DIR_TOP);
+    lv_dropdown_set_options_static(view.user,
+        "User 064\nUser 065\nUser 066\nUser 067\nUser 068\nUser 069\nUser 070\nUser 071\n"
+        "User 072\nUser 073\nUser 074\nUser 075\nUser 076\nUser 077\nUser 078\nUser 079\n"
+        "User 080\nUser 081\nUser 082\nUser 083\nUser 084\nUser 085\nUser 086\nUser 087\n"
+        "User 088\nUser 089\nUser 090\nUser 091\nUser 092\nUser 093\nUser 094\nUser 095\n"
+        "User 096\nUser 097\nUser 098\nUser 099\nUser 100\nUser 101\nUser 102\nUser 103\n"
+        "User 104\nUser 105\nUser 106\nUser 107\nUser 108\nUser 109\nUser 110\nUser 111\n"
+        "User 112\nUser 113\nUser 114\nUser 115\nUser 116\nUser 117\nUser 118\nUser 119\n"
+        "User 120\nUser 121\nUser 122\nUser 123\nUser 124\nUser 125\nUser 126\nUser 127");
+    style_dropdown_list(view.user);
+    return true;
 }
 
 static bool preset_control(lv_obj_t *screen) {
@@ -459,7 +506,9 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
         !tone_row(screen, false, 76) || !tone_row(screen, true, 324)) return false;
     view.status = label(screen, "Waiting for instrument", 16, 572, &lv_font_montserrat_18, MUTED_CREAM);
     view.edited = label(screen, "", 848, 572, &lv_font_montserrat_18, MUTED_CREAM);
-    if (!view.status || !view.edited) return false;
+    if (!view.status || !view.edited || !user_controls(screen)) return false;
+    lv_obj_set_width(view.status, 448);
+    lv_label_set_long_mode(view.status, LV_LABEL_LONG_CLIP);
     lv_obj_set_width(view.edited, 160);
     lv_obj_set_style_text_align(view.edited, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_add_state(view.preset, LV_STATE_DISABLED);
@@ -513,8 +562,10 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     noju_control_snapshot prior = view.state;
     view.state = *state;
     view.syncing = true;
-    const char *status = "";
-    if (prior.preset && state->preset && view.sent.recall && state->recall_result == NOJU_RECALL_OK)
+    const char *status = !prior.revision && state->storage_result != PRESET_OK ?
+                         "Preset restore failed. Using Init." : "";
+    if (prior.preset && state->preset && view.sent.recall &&
+        (state->recall_result == NOJU_RECALL_OK || state->recall_result == NOJU_RECALL_NOT_REMEMBERED))
         invalidate_recall_panels(&prior, state);
     if (prior.edited != state->edited)
         lv_label_set_text_static(view.edited, state->edited ? "Preset edited" : "");
@@ -550,10 +601,28 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         }
         for (unsigned tone = 0; tone < 2; ++tone)
             if (refresh_envelope[tone]) update_envelope(tone);
-        if (prior.preset != state->preset) lv_dropdown_set_selected(view.preset, state->preset - NOJU_PRESET_INIT);
-        if (view.sent.recall && state->recall_result != NOJU_RECALL_OK) {
-            status = state->recall_result == NOJU_RECALL_BUSY ?
-                     "Release notes and sustain before recalling a preset." : "Preset recall failed.";
+        if (prior.preset != state->preset) {
+            if ((unsigned)state->preset >= PRESET_USER) {
+                lv_snprintf(view.user_name, sizeof(view.user_name), "User %03u", (unsigned)state->preset);
+                lv_dropdown_set_selected(view.preset, 0);
+                lv_dropdown_set_text(view.preset, view.user_name);
+                lv_dropdown_set_selected(view.user, state->preset - PRESET_USER);
+            } else {
+                lv_dropdown_set_text(view.preset, NULL);
+                lv_dropdown_set_selected(view.preset, state->preset - NOJU_PRESET_INIT);
+            }
+        }
+        if (view.sent.recall && view.sent.operation == NOJU_SAVE) {
+            status = state->storage_result == PRESET_OK ? "Preset saved." : "Save failed. Check storage.";
+        } else if (view.sent.recall) {
+            switch (state->recall_result) {
+            case NOJU_RECALL_OK: break;
+            case NOJU_RECALL_BUSY: status = "Release notes and sustain before recalling a preset."; break;
+            case NOJU_RECALL_EMPTY: status = "Empty user slot."; break;
+            case NOJU_RECALL_STORAGE: status = "Unreadable or incompatible preset."; break;
+            case NOJU_RECALL_NOT_REMEMBERED: status = "Loaded. Startup selection could not be saved."; break;
+            default: status = "Preset recall failed."; break;
+            }
         }
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
             uint32_t bit = UINT32_C(1) << i;

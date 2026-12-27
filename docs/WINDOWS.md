@@ -68,6 +68,12 @@ input device. The slider controls AMY's master bus volume, and the button
 restores it to 100%. Close the SDL window or press Ctrl-C in an attached
 console to exit.
 
+### NOJU user sounds (PRESET-001, under review)
+
+Use the top selector for the four original sounds. The footer chooses a destination or source from User 064 through User 127. **Save** writes the accepted controls to that slot, replacing its previous contents. **Load** recalls it. **Reset** discards edits to the currently acknowledged sound regardless of the footer choice. Release keys and sustain and wait for tails before loading or resetting.
+
+Normal startup recalls the last successfully remembered selection. Unsaved edits are lost on exit. First boot uses Init. If recovery fails, check the status and preserve the data directory for diagnosis. Close Modula before copying the entire directory and use only one running writer per directory. See [format and failure semantics](PRESET_001_RESULTS.md).
+
 ## Identification and validation
 
 ```powershell
@@ -142,6 +148,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValid
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Full
 ```
 
+All three profiles build and run the standalone C preset contract.
 Quick runs the Debug build, WinMM selection and evidence checks, Miniaudio
 stubs and offline AMY. Integration adds Release, linked Debug and Release
 controls, shutdown, result-contract tests, Windows coverage, ESP32-S3 host

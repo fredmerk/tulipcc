@@ -8,6 +8,8 @@
 #include "native_ui.h"
 #ifdef MODULA_NATIVE_AUDIO
 #include "native_audio.h"
+#include "../shared/modula/noju_presets.h"
+extern const preset_store native_preset_store;
 #endif
 #ifdef MODULA_NATIVE_VALIDATION
 #include "esp_ota_ops.h"
@@ -133,6 +135,7 @@ static esp_err_t start_native(void) {
 #ifdef MODULA_NATIVE_VALIDATION
         native_validation_heap("platform-storage-display-touch-ready");
 #endif
+        modula_noju_storage(&native_preset_store);
         // AMY_OK means a submitted first block and an active instrument.
         amy_err_t audio_result = native_audio_start(xTaskGetCurrentTaskHandle(), AUDIO_FAULT_BIT);
         if (audio_result != AMY_OK) printf("Native audio startup failed (%d)\n", audio_result);

@@ -58,6 +58,7 @@ void win_noju_started(void) {
     master_volume = 100;
     noju_control_snapshot snapshot = {0};
     tulip_win_amy_control_lock();
+    snapshot.storage_result = modula_noju_restore_status();
     publish(&snapshot);
     tulip_win_amy_control_unlock();
 }
@@ -73,7 +74,12 @@ void win_noju_service(void) {
     noju_control_snapshot snapshot = {0};
     tulip_win_amy_control_lock();
     if (request.recall != NOJU_PRESET_NONE) {
-        snapshot.recall_result = modula_noju_recall(request.recall);
+        if (request.operation == NOJU_SAVE)
+            snapshot.storage_result = modula_noju_save(request.recall);
+        else if (request.operation == NOJU_RESET)
+            snapshot.recall_result = modula_noju_reset();
+        else
+            snapshot.recall_result = modula_noju_recall(request.recall);
     } else {
         // Apply waveform dependencies first. Pan enqueues AMY deltas and
         // must follow the edits that require an empty event queue.

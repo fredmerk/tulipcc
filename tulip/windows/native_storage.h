@@ -4,6 +4,8 @@
 
 #include <stdbool.h>
 #include <windows.h>
+#include "modula/preset.h"
+const preset_store *native_preset_store(const wchar_t *directory);
 
 /* Create or reuse the data directory beside the native executable. */
 bool native_storage_init(wchar_t directory[MAX_PATH]);

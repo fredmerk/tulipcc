@@ -269,3 +269,9 @@ The accepted D3B4B switch gives the worker at most one owned input handle, inclu
 The Modula control owner serializes MIDI, parameter edits and recall. The UI uses immutable NOJU metadata and acknowledged snapshots. Only the owner changes the selected sound and accepted targets. The [shared AMY voice interface](../../tulip/shared/amy_voice_control.h) binds one static layout for the lifetime of a pinned core. The engine alone owns oscillator mappings, scratch replay, queue admission, envelope storage and ramps.
 
 Edits try the render lock with zero wait, then try the queue lock only for pan or idle changes. The pre-render callback completes all active ramp steps under the render lock before either core starts oscillator work. Keep the binding and pin if close times out. See [NOJU-ARCH-001 evidence and extension rules](../NOJU_ARCH_001_RESULTS.md).
+
+## PRESET-001 storage and selection (under review)
+
+The serialized control owner owns the [bank](../../tulip/shared/modula/preset.h) and calls the instrument validator and apply callback. The UI only submits commands and consumes snapshots. Save copies accepted targets, including targets still smoothing. Load and reset still require idle AMY. Storage never runs under the engine render or queue lock. Synchronous I/O can delay owner work, including MIDI handling. Measure that delay and flash interference on R11 before qualification.
+
+One versioned catalog per instrument selects the active file copy for each user slot and the remembered startup selection. Save stages a complete inactive copy before replacing the catalog. Recall updates the startup reference after successful instrument application. Failed reference writes require an explicit warning because the running sound has changed. See [PRESET-001](../PRESET_001_RESULTS.md).

@@ -30,7 +30,7 @@ SRC_C = $(addprefix ../../tulip/windows/, \
     native_lvgl.c native_storage.c)
 SRC_C += $(addprefix ../../tulip/shared/, \
     desktop/unix_display.c polyfills.c smallfont.c bigfont.c display.c \
-    keyscan.c amy_connector.c amy_voice_control.c modula/module.c modula/module_registry.c modula/noju_module.c \
+    keyscan.c amy_connector.c amy_voice_control.c modula/module.c modula/module_registry.c modula/preset.c modula/noju_module.c \
     modula_ui/noju_view.c modula_ui/midi_input_view.c)
 SRC_C += $(addprefix ../../amy/src/, \
     amy.c algorithms.c custom.c patches.c delay.c envelope.c filters.c \
