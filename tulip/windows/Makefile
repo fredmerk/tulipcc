@@ -61,7 +61,7 @@ endif
 CFLAGS += -g -fdata-sections -ffunction-sections
 
 LIB += $(SDL_LIB)
-LIB += -lole32 -loleaut32 -limm32 -lversion -lsetupapi -lwinmm -lksuser -luuid
+LIB += -lole32 -loleaut32 -limm32 -lversion -lsetupapi -lwinmm -lcfgmgr32 -lksuser -luuid
 LIB += -lgdi32 -luser32 -lshell32 -lws2_32 -lbcrypt -lm
 LIB += -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic -static-libgcc
 LDFLAGS += -Wl,--gc-sections -mwindows

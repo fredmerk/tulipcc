@@ -2,7 +2,7 @@
 
 Review target is native Windows x86-64, Modula `0.0.0-dev`, GCC 15.2.0,
 with a dirty task tree based on `7a849c1205d7eaa2734d1014a8af82012d22e4da`.
-The original physical disconnect test failed. D3B4A then qualified native removal notifications on the KeyStep host. The operator accepted D3B4B physical transitions with one Arturia KeyStep. Physical two-device switching remains open. [Diagnostic results](#d3b4a-final-physical-results) ? [Sequential switching](#d3b4b-sequential-switching)
+The original physical disconnect test failed. D3B4A then qualified native removal notifications on the KeyStep host. The operator accepted D3B4B physical transitions with one Arturia KeyStep. Physical two-device switching remains open. [Diagnostic results](#d3b4a-final-physical-results) · [Sequential switching](#d3b4b-sequential-switching) · [Native removal handling](#d3b4c-native-removal-handling)
 
 The prior evidence covers [catalog and active port discovery](NOJU_001D3B1_RESULTS.md),
 [channel filtering and sustain cleanup](NOJU_001D3B2_RESULTS.md),
@@ -294,3 +294,31 @@ Windows Debug and Release builds and their linked NOJU/popup, channel and PCM re
 | Handles before / after | 129 / 129 in both | 129 / 129 in both |
 
 Both D3B4B runs completed without render execution exceeding the 5.805 ms block period. The memory and timing figures are samples from offline runs. The blocked-open interval now starts after release, so it exercises the same workload with different musical ordering. These results do not establish hardware audio deadlines. PANIC, preset transitions, audio recovery and ESP32 changes remain separate. All R11 gates remain in force.
+
+## D3B4C native removal handling
+
+Modula 0.0.0-dev, Windows x86-64, dirty branch `modula/noju-001d3b4c` based on `fb395889f25134f212c708d1477b31866695aa1f`. The operator accepted the integrated physical behavior as a whole. No itemized physical results were supplied. The worker registers a Windows Configuration Manager interface listener before opening the selected input. The callback compares the complete interface path case-insensitively, latches removal, revokes RX, clears old queued events and wakes the existing control owner for release. Arrival cannot undo loss. Refresh only updates the catalog. The worker retains the single WinMM handle and waits for the existing release acknowledgment before retirement. It unregisters outside shared locks before reusing callback storage. Failed unregistration blocks reuse and shutdown retries cleanup. The listener adds no polling, application thread or queue.
+
+Popup assignment needs a usable unique ID and successful registration. The legacy explicit startup index can still open an input lacking a queryable ID, with a diagnostic warning that removal monitoring is unavailable. The Windows build links the system Cfgmgr32 library. Physical latency and two-device qualification remain open.
+
+### Host validation
+
+Debug and Release builds passed. The standalone WinMM harness passed its default suite and `--input-disconnect`, `--input-change-unconfirmed`, `--retained-close` and `--late-rx-retained-input`. The mocks cover unrelated removal, case-insensitive identity, duplicate removal, arrival before retirement, loss during open, catalog-only Refresh, registration failure, unconfirmed unregister and shutdown retry. A first regression exposed an unintended catalog revision change on open failure. The corrected version preserves that revision and passed the immediate retry case.
+
+Both linked control suites passed. With a mock count call already blocked, the callback gated a held note and a pedal-sustained note. The owner acknowledged release and rendered PCM decayed to silence before the count call resumed. Silence persisted through blocked reset and failed close. The 16-cycle runs each processed 336 RX and 16 TX messages with zero drops, 129 handles before and after, and zero render executions over the block period. Debug / Release maximum render times were 529.8 / 430.5 µs. All 15 display/lifecycle cases and three Release native smoke tests passed. The normal Release app opened the detected Arturia KeyStep 32 via `--midi-in 0`, reported readiness, and exited normally with zero driver errors. Scripted playback ran separately because test mode excludes physical input.
+
+### Operator validation
+
+From the repository root, run `tulip\windows\build-standard\native\tulip.exe -d -1 -C -1`. Release SHA-256 is `9d11c2b567d72e137473ab1baf283fd4e3775a84de07f317380f0ff81ddb78a3`. Keep the audio interface connected.
+
+1. Select the KeyStep in the popup. Play two keys, depress sustain, and release one key. Unplug the KeyStep with the other key held. Listen for release of both notes without touching Refresh. Check for Unassigned and disconnected feedback.
+2. Reconnect before Refresh. Confirm that fresh notes stay silent until explicit selection. Refresh, select the KeyStep, and verify fresh Note On/Off with the pedal up.
+3. With a KeyStep note held, unplug a spare unrelated USB peripheral. Confirm normal playback and Note Off, then close normally. Record any stuck sound, selection error or shutdown delay.
+
+The earlier diagnostic qualification covered notification delivery. The steps above are a procedure only. All R11 qualification and activation gates remain in force.
+
+### Final review and rerun
+
+No merge blocker found. Matching removal gates the session before musical release. Driver retirement cannot delay that release. Reattachment needs a new explicit selection. Shutdown retains resources if either callback lifetime or handle closure remains uncertain.
+
+The focused WinMM and retention cases, Debug and Release builds and linked controls, 15 display and shutdown cases and seven Release native smoke tests passed. The linked Release workload delivered 336 RX and 16 TX with zero drops and no render overruns. These automated checks do not establish physical timing.

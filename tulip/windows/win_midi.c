@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: MIT */
+#ifndef WINVER
+#define WINVER 0x0602
+#endif
 #include "win_midi.h"
+#include <cfgmgr32.h>
 
 #include <windows.h>
 #include <mmsystem.h>
@@ -280,56 +284,42 @@ static void midi_worker_failed(void) {
 typedef struct {
     modula_midi_inputs catalog;
     WCHAR interfaces[MODULA_MIDI_INPUT_LIMIT][INPUT_INTERFACE_CHARS];
-    WCHAR active_interface[INPUT_INTERFACE_CHARS];
     unsigned next;
     bool counting_done;
 } input_scan;
 
-/* A partial catalog or an unidentified entry cannot prove disappearance. */
-static bool input_missing(const input_scan *scan) {
-    if (!scan->active_interface[0] || scan->catalog.total > MODULA_MIDI_INPUT_LIMIT) return false;
-    for (unsigned i = 0; i < scan->catalog.total; ++i)
-        if (!scan->interfaces[i][0] ||
-            CompareStringOrdinal(scan->interfaces[i], -1, scan->active_interface, -1, TRUE) == CSTR_EQUAL)
-            return false;
-    return true;
-}
-
 static void publish_inputs(input_scan *scan) {
     if (++inputs_revision == 0) ++inputs_revision;
     scan->catalog.revision = inputs_revision;
+    if (!(read_counter(&running) & INPUT_ACTIVE) && input_change.active_port < 0)
+        scan->catalog.active_name[0] = 0;
     published_inputs = scan->catalog;
 }
 
 /* At most one potentially blocking driver call per turn. RX and TX are
  * serviced before advancing the scan. Driver calls run outside all locks. */
-static bool scan_inputs_step(input_scan *scan, HMIDIIN opened_input) {
+static void scan_inputs_step(input_scan *scan, HMIDIIN opened_input) {
     if (!scan->counting_done) {
         scan->catalog.total = win_midi_device_count(true);
         scan->next = 0;
         scan->counting_done = true;
-        return false;
+        return;
     }
     if (scan->next < scan->catalog.total && scan->next < MODULA_MIDI_INPUT_LIMIT) {
         unsigned index = scan->next++;
         char *name = scan->catalog.names[index];
         if (!input_name(index, name)) name[0] = 0;
         input_interface(index, scan->interfaces[index]);
-        return false;
+        return;
     }
-    bool missing = opened_input && input_missing(scan);
-    if (missing) {
-        missing = win_midi_device_count(true) == scan->catalog.total;
-    } else if (opened_input && !scan->catalog.active_name[0]) {
-        if (!input_name((UINT_PTR)opened_input, scan->catalog.active_name))
-            scan->catalog.active_name[0] = 0;
-    }
+    if (opened_input && !scan->catalog.active_name[0] &&
+        !input_name((UINT_PTR)opened_input, scan->catalog.active_name))
+        scan->catalog.active_name[0] = 0;
     AcquireSRWLockExclusive(&inputs_lock);
     publish_inputs(scan);
     InterlockedExchange(&refresh_requested, 0);
     ReleaseSRWLockExclusive(&inputs_lock);
     scan->counting_done = false;
-    return missing;
 }
 
 typedef enum {
@@ -388,45 +378,95 @@ static void gate_input(void) {
 }
 
 /* Caller holds inputs_lock. Revocation and readback describe the same cutover. */
-static void revoke_input(input_scan *scan) {
+static void revoke_input(void) {
     gate_input();
     input_change.active_port = -1;
     input_change.active_revision = 0;
-    scan->active_interface[0] = 0;
-    scan->catalog.active_name[0] = 0;
     published_inputs.active_name[0] = 0;
 }
 
-static void begin_retirement(input_switch *change, input_scan *scan) {
+static void begin_retirement(input_switch *change) {
     AcquireSRWLockExclusive(&inputs_lock);
-    if (read_counter(&running) & INPUT_ACTIVE) revoke_input(scan);
+    if (read_counter(&running) & INPUT_ACTIVE) revoke_input();
     change->phase = CHANGE_RELEASE;
     ReleaseSRWLockExclusive(&inputs_lock);
 }
 
-/* Preserve manual loss recovery until native removal handling is qualified. */
-static void retire_missing_input(input_switch *change, input_scan *scan) {
+/* One immutable interface per registration. Only the worker registers and
+ * unregisters. Successful unregister joins callbacks before storage reuse. */
+static HCMNOTIFICATION removal_watch;
+static WCHAR watched_interface[INPUT_INTERFACE_CHARS];
+static volatile LONG removed;
+
+static DWORD CALLBACK input_notification(HCMNOTIFICATION watch, void *context,
+                                         CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA data,
+                                         DWORD size) {
+    (void)watch;
+    (void)context;
+    size_t offset = offsetof(CM_NOTIFY_EVENT_DATA, u.DeviceInterface.SymbolicLink);
+    if (action != CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL || !data || size <= offset ||
+        data->FilterType != CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE) return ERROR_SUCCESS;
+    const WCHAR *path = data->u.DeviceInterface.SymbolicLink;
+    size_t length = wcslen(watched_interface);
+    if ((size - offset) / sizeof(WCHAR) <= length || path[length] ||
+        CompareStringOrdinal(path, (int)length, watched_interface, (int)length, TRUE) != CSTR_EQUAL)
+        return ERROR_SUCCESS;
+
+    /* No worker-owned scan, driver call or AMY access here. Gate before
+     * waking the owner even when the worker is blocked in another call. */
     AcquireSRWLockExclusive(&inputs_lock);
-    if (change->phase == CHANGE_IDLE && !read_counter(&change_pending) &&
-        (read_counter(&running) & INPUT_ACTIVE)) {
-        input_change.requested_port = -1;
-        input_change.result = MODULA_MIDI_CHANGE_PENDING;
-        InterlockedExchange(&change_pending, 1);
-        change->port = -1;
-        change->result = MODULA_MIDI_CHANGE_DISCONNECTED;
-        revoke_input(scan);
-        change->phase = CHANGE_RELEASE;
+    InterlockedExchange(&removed, 1);
+    if (read_counter(&running) & INPUT_ACTIVE) {
+        revoke_input();
+        if (!read_counter(&change_pending)) {
+            input_change.requested_port = -1;
+            input_change.result = MODULA_MIDI_CHANGE_PENDING;
+            InterlockedExchange(&change_pending, 1);
+        }
     }
     ReleaseSRWLockExclusive(&inputs_lock);
+    PostThreadMessage(worker_id, WM_NULL, 0, 0);
+    return ERROR_SUCCESS;
+}
+
+static bool watch_input(const WCHAR *path) {
+    CM_NOTIFY_FILTER filter = {0};
+    filter.cbSize = sizeof(filter);
+    filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+    filter.Flags = CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES;
+    wcscpy(watched_interface, path);
+    InterlockedExchange(&removed, 0);
+    HCMNOTIFICATION watch = NULL;
+    CONFIGRET result = CM_Register_Notification(&filter, NULL, input_notification, &watch);
+    if (result != CR_SUCCESS) {
+        report_midi_error("MIDI removal registration", result);
+        return false;
+    }
+    removal_watch = watch;
+    return true;
+}
+
+static bool unwatch_input(void) {
+    if (!removal_watch) return true;
+    CONFIGRET result = CM_Unregister_Notification(removal_watch);
+    if (result != CR_SUCCESS) {
+        report_midi_error("MIDI removal unregister", result);
+        return false;
+    }
+    removal_watch = NULL;
+    InterlockedExchange(&removed, 0);
+    return true;
 }
 
 static void after_retirement(input_switch *change, input_scan *scan) {
+    if (!unwatch_input()) change->result = MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED;
+    scan->catalog.active_name[0] = 0;
     if (change->result == MODULA_MIDI_CHANGE_APPLIED && change->port >= 0) {
         change->phase = CHANGE_OPEN;
         return;
     }
     AcquireSRWLockExclusive(&inputs_lock);
-    publish_inputs(scan);
+    if (!scan->counting_done && change->phase != CHANGE_OPEN) publish_inputs(scan);
     finish_change_locked(change, change->result);
     ReleaseSRWLockExclusive(&inputs_lock);
 }
@@ -444,18 +484,22 @@ static void observe_input_close(input_switch *change, input_scan *scan, HMIDIIN 
         case CHANGE_VERIFY:
         case CHANGE_START:
         case CHANGE_ADMIT:
-            finish_input_change(change, MODULA_MIDI_CHANGE_DRIVER_FAILED);
+            change->result = MODULA_MIDI_CHANGE_DRIVER_FAILED;
+            after_retirement(change, scan);
             return;
         default:
             break;
     }
+    /* An unsolicited close can race a removal or a pending selection.
+     * Fence the old session before unregistering, even if the join stalls. */
     AcquireSRWLockExclusive(&inputs_lock);
-    if (read_counter(&running) & INPUT_ACTIVE) {
-        revoke_input(scan);
-        if (!read_counter(&change_pending) &&
-            input_change.result != MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED)
-            input_change.result = MODULA_MIDI_CHANGE_DISCONNECTED;
-        publish_inputs(scan);
+    if (read_counter(&running) & INPUT_ACTIVE) revoke_input();
+    if (win_midi_is_ready() && input_change.result != MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED) {
+        input_change.requested_port = -1;
+        input_change.result = MODULA_MIDI_CHANGE_PENDING;
+        InterlockedExchange(&change_pending, 1);
+        change->result = MODULA_MIDI_CHANGE_DISCONNECTED;
+        change->phase = CHANGE_RELEASE;
     }
     ReleaseSRWLockExclusive(&inputs_lock);
 }
@@ -464,10 +508,12 @@ static void observe_input_close(input_switch *change, input_scan *scan, HMIDIIN 
 static void admit_input(input_switch *change, input_scan *scan) {
     AcquireSRWLockExclusive(&inputs_lock);
     AcquireSRWLockExclusive(&rx.lock);
-    if ((read_counter(&running) & SESSION_READY) && !read_counter(&rx_notification_error)) {
+    if (read_counter(&removed)) {
+        change->result = MODULA_MIDI_CHANGE_DISCONNECTED;
+        change->phase = CHANGE_STOP;
+    } else if ((read_counter(&running) & SESSION_READY) && !read_counter(&rx_notification_error)) {
         input_change.active_port = change->port;
         strcpy(scan->catalog.active_name, scan->catalog.names[change->port]);
-        wcscpy(scan->active_interface, scan->interfaces[change->port]);
         publish_inputs(scan);
         input_change.active_revision = scan->catalog.revision;
         InterlockedOr(&running, INPUT_ACTIVE);
@@ -477,20 +523,42 @@ static void admit_input(input_switch *change, input_scan *scan) {
     ReleaseSRWLockExclusive(&inputs_lock);
 }
 
+/* A removal can race a blocked count or identity query. Keep the pending
+ * retirement even when validation of the requested selection fails. */
+static void reject_stale_selection(input_switch *change) {
+    AcquireSRWLockExclusive(&inputs_lock);
+    if (read_counter(&removed)) {
+        change->result = MODULA_MIDI_CHANGE_DISCONNECTED;
+        change->phase = CHANGE_RELEASE;
+    } else {
+        finish_change_locked(change, MODULA_MIDI_CHANGE_STALE);
+    }
+    ReleaseSRWLockExclusive(&inputs_lock);
+}
+
 static void switch_input_step(input_switch *change, input_scan *scan, HMIDIIN *input) {
+    if (!read_counter(&change_pending)) return;
+    if (read_counter(&removed)) {
+        if (change->phase == CHANGE_IDLE || change->phase == CHANGE_IDENTIFY) {
+            change->result = MODULA_MIDI_CHANGE_DISCONNECTED;
+            change->phase = CHANGE_RELEASE;
+        } else if (change->phase == CHANGE_VERIFY || change->phase == CHANGE_START) {
+            change->result = MODULA_MIDI_CHANGE_DISCONNECTED;
+            change->phase = CHANGE_STOP;
+        }
+    }
     switch (change->phase) {
         case CHANGE_IDLE: {
-            if (!read_counter(&change_pending)) return;
             AcquireSRWLockShared(&inputs_lock);
             change->port = input_change.requested_port;
             uint32_t revision = requested_revision;
             ReleaseSRWLockShared(&inputs_lock);
             change->result = MODULA_MIDI_CHANGE_APPLIED;
             if (change->port < 0) {
-                begin_retirement(change, scan);
+                begin_retirement(change);
             } else if (scan->counting_done || !valid_identity(scan, change->port, revision) ||
                        win_midi_device_count(true) != scan->catalog.total) {
-                finish_input_change(change, MODULA_MIDI_CHANGE_STALE);
+                reject_stale_selection(change);
             } else {
                 change->identity_index = 0;
                 change->phase = CHANGE_IDENTIFY;
@@ -501,10 +569,10 @@ static void switch_input_step(input_switch *change, input_scan *scan, HMIDIIN *i
             WCHAR current[INPUT_INTERFACE_CHARS];
             unsigned index = change->identity_index++;
             input_interface(index, current);
-            if (wcscmp(current, scan->interfaces[index]))
-                finish_input_change(change, MODULA_MIDI_CHANGE_STALE);
+            if (read_counter(&removed) || wcscmp(current, scan->interfaces[index]))
+                reject_stale_selection(change);
             else if (change->identity_index == scan->catalog.total)
-                begin_retirement(change, scan);
+                begin_retirement(change);
             break;
         }
         case CHANGE_RELEASE:
@@ -539,8 +607,11 @@ static void switch_input_step(input_switch *change, input_scan *scan, HMIDIIN *i
             }
             break;
         case CHANGE_OPEN:
-            if (!revalidate_input(scan, change->port)) {
-                finish_input_change(change, MODULA_MIDI_CHANGE_STALE);
+            if (!watch_input(scan->interfaces[change->port])) {
+                finish_input_change(change, MODULA_MIDI_CHANGE_DRIVER_FAILED);
+            } else if (!revalidate_input(scan, change->port) || read_counter(&removed)) {
+                change->result = MODULA_MIDI_CHANGE_STALE;
+                after_retirement(change, scan);
             } else if (win_midi_is_ready()) {
                 HMIDIIN opened = NULL;
                 if (checked("midiInOpen (input change)", midiInOpen(&opened, change->port,
@@ -548,7 +619,8 @@ static void switch_input_step(input_switch *change, input_scan *scan, HMIDIIN *i
                     *input = opened;
                     change->phase = CHANGE_VERIFY;
                 } else {
-                    finish_input_change(change, MODULA_MIDI_CHANGE_DRIVER_FAILED);
+                    change->result = MODULA_MIDI_CHANGE_DRIVER_FAILED;
+                    after_retirement(change, scan);
                 }
             }
             break;
@@ -602,21 +674,27 @@ static DWORD WINAPI run_midi_worker(void *unused) {
     if (ok && output_id >= 0)
         ok = checked("midiOutOpen", midiOutOpen(&output, output_id, 0, 0, CALLBACK_NULL));
     if (ok && input_id >= 0 && read_counter(&running) == SESSION_STARTING) {
-        if (discovery_enabled) input_interface(input_id, scan.active_interface);
-        ok = read_counter(&running) == SESSION_STARTING &&
+        WCHAR identity[INPUT_INTERFACE_CHARS];
+        if (input_interface(input_id, identity))
+            ok = watch_input(identity);
+        else
+            fprintf(stderr, "MIDI input has no interface identity for removal monitoring\n");
+        ok = ok && read_counter(&running) == SESSION_STARTING &&
              checked("midiInOpen", midiInOpen(&input, input_id, GetCurrentThreadId(), 0, CALLBACK_THREAD));
         if (ok && read_counter(&running) == SESSION_STARTING)
             ok = checked("midiInStart", midiInStart(input));
-        if (ok && scan.active_interface[0] && read_counter(&running) == SESSION_STARTING) {
+        if (ok && removal_watch && read_counter(&running) == SESSION_STARTING) {
             WCHAR current[INPUT_INTERFACE_CHARS];
-            if (!input_interface(input_id, current) || wcscmp(current, scan.active_interface))
-                scan.active_interface[0] = 0;
+            ok = input_interface(input_id, current) && !wcscmp(current, watched_interface);
         }
     }
+    AcquireSRWLockExclusive(&inputs_lock);
+    if (read_counter(&removed)) ok = false;
     LONG active = SESSION_READY | (input_id >= 0 ? INPUT_ACTIVE : 0) |
                   (output_id >= 0 ? OUTPUT_ACTIVE : 0);
     bool started = InterlockedCompareExchange(&running, ok ? active : 0,
                                                SESSION_STARTING) == SESSION_STARTING && ok;
+    ReleaseSRWLockExclusive(&inputs_lock);
     if (!SetEvent(ready)) {
         DWORD error = GetLastError();
         InterlockedExchange(&running, 0);
@@ -701,10 +779,11 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             !read_counter(&tx_notification_error) &&
             (!input || !PeekMessage(&event, NULL, MM_MIM_DATA, MM_MIM_DATA, PM_NOREMOVE)) &&
                  (!output || WaitForSingleObject(tx_pending, 0) == WAIT_TIMEOUT)) {
-            if (scan_inputs_step(&scan, (read_counter(&running) & INPUT_ACTIVE) ? input : NULL)) retire_missing_input(&change, &scan);
+            scan_inputs_step(&scan, (read_counter(&running) & INPUT_ACTIVE) ? input : NULL);
         }
     }
     bool input_closed = change.phase == CHANGE_CLOSE_FENCE || close_input(input);
+    if (!unwatch_input()) input_closed = false;
     bool output_closed = true;
     if (output) {
         checked("midiOutReset", midiOutReset(output));

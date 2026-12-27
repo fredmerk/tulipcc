@@ -1,11 +1,48 @@
 /* SPDX-License-Identifier: MIT */
 /* Native queue/codec regression, without a device or MicroPython. */
+#ifndef WINVER
+#define WINVER 0x0602
+#endif
 #include <windows.h>
+#include <cfgmgr32.h>
 #include <mmsystem.h>
 #include <mmddk.h>
 #include <stdbool.h>
 #include <assert.h>
 #include <wchar.h>
+
+static PCM_NOTIFY_CALLBACK mock_notify;
+static CONFIGRET register_result, unregister_result;
+
+static CONFIGRET WINAPI test_register(PCM_NOTIFY_FILTER filter, void *context,
+                                      PCM_NOTIFY_CALLBACK callback, PHCMNOTIFICATION watch) {
+    assert(!mock_notify && !context && filter->FilterType == CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE);
+    if (register_result) return register_result;
+    mock_notify = callback;
+    *watch = (HCMNOTIFICATION)&mock_notify;
+    return CR_SUCCESS;
+}
+
+static CONFIGRET WINAPI test_unregister(HCMNOTIFICATION watch) {
+    assert(watch == (HCMNOTIFICATION)&mock_notify && mock_notify);
+    if (unregister_result) return unregister_result;
+    mock_notify = NULL;
+    return CR_SUCCESS;
+}
+
+#define CM_Register_Notification test_register
+#define CM_Unregister_Notification test_unregister
+
+static void notify_interface(CM_NOTIFY_ACTION action, const WCHAR *path) {
+    union {
+        CM_NOTIFY_EVENT_DATA event;
+        WCHAR storage[128];
+    } data = {0};
+    data.event.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+    wcscpy(data.event.u.DeviceInterface.SymbolicLink, path);
+    assert(mock_notify);
+    assert(mock_notify(NULL, NULL, action, &data.event, sizeof(data)) == ERROR_SUCCESS);
+}
 
 static bool use_real_driver;
 static HANDLE input_start_entered, input_start_continue;
@@ -29,7 +66,13 @@ static HANDLE switch_reset_entered, switch_reset_continue;
 #endif
 
 static UINT WINAPI test_input_count(void) {
-    if (switch_mock) return InterlockedCompareExchange(&switch_device_count, 0, 0);
+    if (switch_mock) {
+        if (discovery_entered) {
+            assert(SetEvent(discovery_entered));
+            assert(WaitForSingleObject(discovery_continue, 5000) == WAIT_OBJECT_0);
+        }
+        return InterlockedCompareExchange(&switch_device_count, 0, 0);
+    }
     if (!mock_discovery) return midiInGetNumDevs();
     assert(GetCurrentThreadId() != discovery_test_thread);
     if (discovery_entered) {
@@ -626,6 +669,9 @@ static void test_tx_worker(HANDLE shutdown) {
     assert(WaitForSingleObject(tx_pending, 0) == WAIT_OBJECT_0);
     assert(SetEvent(reset_continue));
     expect_submitted(1);
+    CloseHandle(discovery_entered);
+    CloseHandle(discovery_continue);
+    discovery_entered = discovery_continue = NULL;
     CloseHandle(reset_entered);
     CloseHandle(reset_continue);
     reset_entered = reset_continue = NULL;
@@ -1108,6 +1154,47 @@ static void test_shutdown_during_input_open(void) {
     puts("PASS: shutdown cancels a blocked input change and closes the late handle");
 }
 
+static void test_removal_lifetime(void) {
+    modula_midi_inputs catalog;
+    begin_switch_session(&catalog, -1);
+    register_result = CR_FAILURE;
+    request_input(catalog.revision, 0);
+    wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, -1);
+    assert(!mock_notify && !switch_open_count);
+    register_result = CR_SUCCESS;
+
+    switch_open_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
+    switch_open_continue = CreateEvent(NULL, FALSE, FALSE, NULL);
+    assert(switch_open_entered && switch_open_continue);
+    request_input(catalog.revision, 0);
+    assert(WaitForSingleObject(switch_open_entered, 5000) == WAIT_OBJECT_0);
+    notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"Mock interface A");
+    notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, L"Mock interface A");
+    assert(SetEvent(switch_open_continue));
+    wait_input_change(MODULA_MIDI_CHANGE_DISCONNECTED, -1);
+    assert(!mock_notify && !switch_live && WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
+    CloseHandle(switch_open_entered);
+    CloseHandle(switch_open_continue);
+    switch_open_entered = switch_open_continue = NULL;
+
+    await_catalog(catalog.revision, &catalog);
+    request_input(catalog.revision, 0);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    unregister_result = CR_FAILURE;
+    request_input(0, -1);
+    assert(WaitForSingleObject(rx_pending, 5000) == WAIT_OBJECT_0);
+    tulip_win_midi_drain();
+    wait_input_change(MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED, -1);
+    assert(mock_notify && !switch_live && !win_midi_request_input(catalog.revision, 0));
+    notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"Mock interface A");
+    assert(WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
+    unregister_result = CR_SUCCESS;
+    win_midi_stop();
+    assert(!mock_notify);
+    switch_mock = false;
+    puts("PASS: PnP registration failure, removal during open, unregister retention and shutdown retry");
+}
+
 static void test_disconnect_during_notes(void) {
     modula_midi_inputs catalog;
     begin_switch_session(&catalog, -1);
@@ -1126,10 +1213,15 @@ static void test_disconnect_during_notes(void) {
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
     assert(held_key && sustain && WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
 
-    // A vanished and B took its ordinal. WinMM sent no close notification.
+    // Refresh updates the list only, even when B has taken the previous ordinal.
     InterlockedExchange(&switch_identity[0], L'B');
     assert(win_midi_refresh_inputs());
     await_catalog(catalog.revision, &catalog);
+    notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"Mock interface B");
+    assert(held_key && sustain && WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
+    notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"MOCK INTERFACE a");
+    notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, L"Mock interface A");
+    notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"Mock interface A");
     expect_rx(shutdown);
     tulip_win_midi_drain();
     wait_input_change(MODULA_MIDI_CHANGE_DISCONNECTED, -1);
@@ -1392,18 +1484,26 @@ static void test_loss_release_during_failed_cleanup(void) {
     expect_rx(shutdown);
     tulip_win_midi_drain();
 
+    // Hold the existing worker inside a driver count call before the loss.
+    discovery_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
+    discovery_continue = CreateEvent(NULL, FALSE, FALSE, NULL);
+    assert(discovery_entered && discovery_continue && win_midi_refresh_inputs());
+    assert(WaitForSingleObject(discovery_entered, 5000) == WAIT_OBJECT_0);
     // The driver can fail teardown after source loss was independently confirmed.
     switch_reset_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
     switch_reset_continue = CreateEvent(NULL, FALSE, FALSE, NULL);
     assert(switch_reset_entered && switch_reset_continue);
     input_close_result = MMSYSERR_ERROR;
-    InterlockedExchange(&switch_device_count, 0);
-    assert(win_midi_refresh_inputs());
+    notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"Mock interface A");
     expect_rx(shutdown);
     wait_input_change(MODULA_MIDI_CHANGE_PENDING, -1);
     assert(!(read_counter(&running) & INPUT_ACTIVE) && !read_counter(&release_applied));
     assert(WaitForSingleObject(switch_reset_entered, 0) == WAIT_TIMEOUT);
     tulip_win_midi_drain();
+    assert(read_counter(&release_applied) && read_counter(&switch_live));
+    render_audible(200);
+    assert(!render_audible(4)); // No worker progress was needed to silence AMY.
+    assert(SetEvent(discovery_continue));
     assert(WaitForSingleObject(switch_reset_entered, 5000) == WAIT_OBJECT_0);
     assert(read_counter(&release_applied) && read_counter(&switch_live));
     render_audible(200);
@@ -1423,6 +1523,9 @@ static void test_loss_release_during_failed_cleanup(void) {
     switch_reset_entered = switch_reset_continue = NULL;
     win_midi_stop();
     assert(!read_counter(&switch_live));
+    CloseHandle(discovery_entered);
+    CloseHandle(discovery_continue);
+    discovery_entered = discovery_continue = NULL;
     CloseHandle(reset_entered);
     CloseHandle(reset_continue);
     CloseHandle(shutdown);
@@ -1579,9 +1682,8 @@ static void test_combined_midi_load(void) {
         assert(load.audible && !modula_amy_instrument_idle(1));
 
         if (cycle == CYCLES - 1) {
-            // Lose B while notes and sustain are live. Refresh from the popup.
-            InterlockedExchange(&switch_device_count, 1);
-            click_midi_popup(941, 82);
+            // Lose B with notes and sustain live, without a catalog request.
+            notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"Mock interface B");
             load_await_change(&load, MODULA_MIDI_CHANGE_DISCONNECTED, -1);
         } else {
             request_input(0, -1);
@@ -1631,6 +1733,7 @@ static void test_combined_midi_load(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--input-disconnect") == 0) {
+        test_removal_lifetime();
         test_disconnect_during_notes();
         return 0;
     }
@@ -1792,6 +1895,9 @@ int main(int argc, char **argv) {
     SetEvent(reset_continue);
     assert(WaitForSingleObject(consumer, 5000) == WAIT_OBJECT_0);
     CloseHandle(consumer);
+    CloseHandle(discovery_entered);
+    CloseHandle(discovery_continue);
+    discovery_entered = discovery_continue = NULL;
     CloseHandle(reset_entered);
     CloseHandle(reset_continue);
     reset_entered = reset_continue = NULL;

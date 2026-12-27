@@ -97,8 +97,10 @@ Manual acceptance requires instrument playback, mouse controls, sustained
 audio and closing during playback. Record device names and build identity.
 The simulator uses WinMM for short MIDI messages. Pass `--midi-list` to list
 ports, and `--midi-in N` or `--midi-out N` to select them. Ports are opt-in.
-Indices can change when devices are connected. SysEx and device hotplug are
-outside this backend. Shutdown prints queue drops, driver submissions and
+Indices can change when devices are connected. Since D3B4C,
+Windows interface removal releases the monitored input. Reconnect, refresh
+the list and select the device again to resume. SysEx remains disabled.
+Shutdown prints queue drops, driver submissions and
 WinMM errors when a port is selected.
 
 Native callers can enumerate ports with `win_midi_device_count()` and
