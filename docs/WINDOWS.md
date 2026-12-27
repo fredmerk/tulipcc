@@ -70,13 +70,15 @@ console to exit.
 
 ### Editing while playing
 
-On the [live editing branch](NOJU_LIVE_EDIT_001_RESULTS.md), hold notes or sustain them with the pedal while changing either tone. Readouts show accepted targets. Pitch glides and envelope changes take time to reach them. Attack changes during sustain apply to the next key. Pulse width needs pulse and a bypassed filter has no editable cutoff or resonance. Preset Load and Reset still require idle.
+Hold notes or sustain them with the pedal while changing either tone. Readouts show accepted targets, including during glides. Attack changes during sustain apply to the next key. Pulse width is retained for the next pulse. Tap Bypass or LPF on each mixer to engage or bypass the filter. Editing cutoff or resonance leaves that switch unchanged. A zero-level tone stays muted until you raise its level.
 
-### NOJU user sounds (PRESET-001, accepted)
+### [Live sounds and named Save](NOJU_LIVE_001_RESULTS.md)
 
-Use the top selector for the four original sounds. The footer chooses a destination or source from User 064 through User 127. **Save** writes the accepted controls to that slot, replacing its previous contents. **Load** recalls it. **Reset** discards edits to the currently acknowledged sound regardless of the footer choice. Release keys and sustain and wait for tails before loading or resetting.
+Choose a numbered sound from the amber header, or use minus and plus to step between populated slots. Program Change uses the displayed zero-based slot on the selected channel or Omni. Bank zero is supported. Reset reloads the acknowledged slot strictly. Selecting the same sound also discards unsaved edits. Playing can continue during these changes.
 
-A recovered value exists only in memory. **Reset** strictly rereads the active slot. If the record is invalid, the current values and edited indication survive. Restart repeats recovery until an explicit successful Save replaces the bad sound. [Verified behavior](ROBUSTNESS_001_RESULTS.md#reset-after-startup-recovery).
+The bold name shows the accepted sound. A trailing star enables the disk button at the bottom. Choose 064 through 127, check occupancy, enter 1–12 printable ASCII characters without outer spaces or a star, then Save. Use the screen keyboard or type on Windows. Enter submits and Escape cancels. Confirm an overwrite explicitly. An accepted Program Change closes the dialog. Storage runs synchronously on the control owner so slow writes can delay MIDI. A startup-reference warning means the change is playing but may not survive restart.
+
+A recovered value exists only in memory and keeps the star visible. **Reset** strictly rereads the active slot. If the record is invalid, the current values and edited indication survive. Restart repeats recovery until an explicit successful Save replaces the bad sound. [Verified behavior](ROBUSTNESS_001_RESULTS.md#reset-after-startup-recovery).
 
 Normal startup recalls the last successfully remembered selection. Unsaved edits are lost on exit. First boot uses Init. If recovery fails, check the status and preserve the data directory for diagnosis. Close Modula before copying the entire directory and use only one running writer per directory. See [format and failure semantics](PRESET_001_RESULTS.md).
 

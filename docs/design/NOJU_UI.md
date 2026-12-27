@@ -35,6 +35,12 @@ at its 1024 × 600 viewport.
   the same hierarchy with mouse input on Windows. Prioritize audio
   performance, memory and response time when assessing future changes.
 
+## Live preset workflow
+
+The [NOJU-LIVE-001 candidate](../NOJU_LIVE_001_RESULTS.md) uses one amber selector with a bold acknowledged number and name. Keep the trailing edit star and recovery indication independent of pending actions. Adjacent minus and plus skip gaps. Keep MIDI and master in the header and the disk action next to Reset in the footer. The Save overlay identifies the destination, its occupancy and name, and requires a separate overwrite action. Use the existing LVGL symbol and keyboard.
+
+Keep all 24 controls editable. Show LPF or Bypass explicitly for each tone. Width is latent on sine and triangle. Latent changes never enable a filter, select a wave or raise the level. The curves and values follow the owner snapshot while the instrument can still be converging.
+
 ## Typography
 
 Prefer one freely licensed font family and use a consistent hierarchy for
