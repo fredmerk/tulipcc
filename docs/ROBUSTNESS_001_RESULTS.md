@@ -1,6 +1,6 @@
 # ROBUSTNESS-001 input validation
 
-Modula 0.0.0-dev, Windows x86-64 and TULIP4_R11 offline, ESP-IDF 5.4.1. Tested with task changes on [accepted main fc39a1da](https://github.com/fredmerk/tulipcc/commit/fc39a1da5a428ae35b35c85d7da2c78ff84b8fcb). [Baseline measurements](PRESET_001_RESULTS.md). Pending human review.
+Modula 0.0.0-dev, Windows x86-64 and TULIP4_R11 offline, ESP-IDF 5.4.1. Tested with task changes on [accepted main fc39a1da](https://github.com/fredmerk/tulipcc/commit/fc39a1da5a428ae35b35c85d7da2c78ff84b8fcb). [Baseline measurements](PRESET_001_RESULTS.md). Accepted after final verification below.
 
 ## Boundaries and decisions
 
@@ -58,3 +58,22 @@ First two rows use medians of run means / worst peaks over ten alternating retai
 The linked Release rerun during coverage work accepted 336 RX and 16 TX with no drops, unchanged handle count and zero render overruns in 1,063 blocks at 256 frames / 44.1 kHz. Three scheduling gaps exceeded 1.5 periods (maximum 10.92 ms). Host timings vary with scheduling and do not establish deadline guarantees.
 
 No flashing, activation, dependency or release changes. Physical R11 audio and MIDI timing, memory headroom, flash interference, power interruption, equipment tests and listening remain open. Synchronous storage can still delay the owner. No change to the deferred storage scheduling work.
+
+## Reset after startup recovery
+
+On the [reviewed revision](https://github.com/fredmerk/tulipcc/commit/d1c0af8312b6dfaa372b82ab3ba4680d0dc8ddc8), a temporary Windows Debug probe used the linked [LVGL harness](../tools/test_noju_controls.c), real offline AMY and a fresh Windows directory. Four processes exercised the following sequence.
+
+1. Save user slot 127, then replace its first pan with an out-of-range word and recompute the existing v1 checksum in the fixture.
+2. Restart. PRESET_RECOVERED selects 127 with Init pan and no edited flag. The LVGL label reads "One preset value reset. File unchanged." Reset rereads the saved record strictly. It returns NOJU_RECALL_STORAGE and displays "Unreadable or incompatible preset." Both immediately and after editing level A to 27, Reset preserves the active slot, all 24 targets and the prior edit flag. Directory contents and modification times stay unchanged.
+3. Restart without saving. Recovery and the notice repeat. Explicitly save the edited sound to 127, change level A to 19 and Reset. The saved level 27 returns and the edited flag clears.
+4. Restart again. PRESET_OK restores 127 at level 27 without a recovery notice or another write.
+
+**Reset reloads the committed sound.** Recovery is temporary. Only an explicit successful Save to that slot commits the correction. This check inspected live LVGL labels programmatically, with no physical listening or power interruption.
+
+The [independent Linux probe](https://github.com/fredmerk/tulipcc/issues/11#issuecomment-8126406898) reported the same control and storage outcome with an in-memory store and stub voice operations, including no engine recall on rejected Reset. That probe and the standalone bank suite passed GCC -O2 ASan/UBSan with leak detection disabled under ptrace. Windows sanitizer coverage remains limited as recorded above. No causal link between observed scheduler gaps, variable TX contention and Windows crackles has been established.
+
+## Final verification and acceptance
+
+2026-12-27, Modula 0.0.0-dev, revision d1c0af8312b6dfaa372b82ab3ba4680d0dc8ddc8. Dirty flag true, tracked checkout unchanged, unrelated untracked editor settings excluded. Windows x86-64 Full including both TULIP4_R11 offline builds **FAIL** in 265.394 s, 21 passed, one failed, zero skipped. Run 953829f1-1899-4cf5-b0d2-4e84563b2266. Both linked NOJU suites passed within Full. The only failure was the unchanged inventory mismatch for docs/design/noju-ui-v2.png. It remains open without waiver. See [owner authorization](https://github.com/fredmerk/tulipcc/issues/11#issuecomment-8126390649). This acceptance covers the implementation and offline evidence only.
+
+The final campaign covered 2,381/3,561 lines, 228/298 functions and 1,554/3,116 branches. Burst RX/TX peaks were 139/188 with 0/5 drops. Release combined MIDI had zero render overruns and no start gaps above 1.5 periods in this run. Earlier observations and all physical gates remain applicable.
