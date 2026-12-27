@@ -80,7 +80,9 @@ function Get-ValidationOutcome($Run) {
     return 'PASS'
 }
 
-# The contract test dot-sources these functions without executing a profile.
+$modulaGainEvidence = @('^556 cases$', '^Soft / hard / rails: 0 0 0$')
+
+# The contract test dot-sources this file without executing a profile.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $ErrorActionPreference = 'Stop'
@@ -148,6 +150,8 @@ try {
         Invoke-ValidationStep $run 'midi-cli' $python ($cli + 'WinMmCliTests.test_default') @('^Ran 6 tests in ', '^OK$')
         Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ') -Requires $debugBuild
     } else {
+        Invoke-ValidationStep $run 'result-contract' $ps ($psFlags + 'tools/Test-ModulaValidation.ps1') @(
+            '^Validation result contract passed\.$')
         $releaseBuild = 'windows-release'
         Invoke-ValidationStep $run $releaseBuild $ps ($psFlags + '.vscode/Build-Desktop.ps1' + @('-Configuration', 'Release')) @('^Simulateur : ') -IdentityPath $standardIdentity -Configuration Release
         if ($Profile -eq 'Full') {
@@ -195,8 +199,7 @@ try {
         if ($Profile -eq 'Full') {
             Invoke-ValidationStep $run 'esp-host-legacy-dma' $python @('tools/test_esp32_amy.py', 'legacy-dma-config') @(
                 '^Legacy channel setup preserves both SDK DMA auto-clear defaults$')
-            Invoke-ValidationStep $run 'noju-gain' $python @('tools/noju_gain_001/measure.py') @(
-                '^556 cases$', '^Soft / hard / rails: ') -Requires $releaseBuild
+            Invoke-ValidationStep $run 'noju-gain' $python @('tools/noju_gain_001/measure.py') $modulaGainEvidence -Requires $releaseBuild
             Invoke-ValidationStep $run 'r11-default' $ps ($psFlags + '.vscode/Build-Tulip.ps1' + '-Native') @(
                 '^Project build complete\.')
             Invoke-ValidationStep $run 'r11-direct-qualification' $ps (

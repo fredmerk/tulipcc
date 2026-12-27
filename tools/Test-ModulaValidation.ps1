@@ -11,9 +11,9 @@ function Assert-Equal($Actual, $Expected) {
     if ($Actual -cne $Expected) { throw "Expected [$Expected], received [$Actual]" }
 }
 
-function Invoke-Fixture($Name, $Code, $ExpectedStatus, $ExpectedExit, $SkipReason) {
+function Invoke-Fixture($Name, $Code, $ExpectedStatus, $ExpectedExit, $SkipReason, [string[]]$Expected = @('^scenario done$')) {
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Code))
-    Invoke-ValidationStep $run $Name $ps @('-NoProfile', '-EncodedCommand', $encoded) @('^scenario done$') -AllowedSkip $SkipReason
+    Invoke-ValidationStep $run $Name $ps @('-NoProfile', '-EncodedCommand', $encoded) $Expected -AllowedSkip $SkipReason
     $actual = $run.steps[$run.steps.Count - 1]
     Assert-Equal $actual.status $ExpectedStatus
     Assert-Equal $actual.exitCode $ExpectedExit
@@ -27,6 +27,11 @@ try {
     Invoke-Fixture 'allowed-skip' $skip 'SKIP' 0 'Explicit playback skip'
     Assert-Equal $run.steps[1].allowedSkip $true
     Assert-Equal (Get-ValidationOutcome $run) 'INCOMPLETE'
+
+    Invoke-Fixture 'gain-zero' "Write-Output '556 cases', 'Soft / hard / rails: 0 0 0'" 'PASS' 0 -Expected $modulaGainEvidence
+    foreach ($counts in '1 0 0', '0 1 0', '0 0 1') {
+        Invoke-Fixture "gain-nonzero-$($counts.Replace(' ', '-'))" "Write-Output '556 cases', 'Soft / hard / rails: $counts'" 'FAIL' 0 -Expected $modulaGainEvidence
+    }
 
     Invoke-Fixture 'unexpected-skip' $skip 'FAIL' 0
     Invoke-Fixture 'wrong-marker' "Write-Output 'different scenario done'" 'FAIL' 0

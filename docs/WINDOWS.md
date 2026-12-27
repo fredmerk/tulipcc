@@ -144,10 +144,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValid
 
 Quick runs the Debug build, WinMM selection and evidence checks, Miniaudio
 stubs and offline AMY. Integration adds Release, linked Debug and Release
-controls, shutdown, Windows coverage, ESP32-S3 host checks and the license
-inventory. Coverage supplies the Windows smoke, default WinMM, module and
+controls, shutdown, result-contract tests, Windows coverage, ESP32-S3 host
+checks and the license inventory. Coverage supplies the Windows smoke, default WinMM, module and
 AMY checks in Integration and Full. Full adds the synthetic MIDI benchmark,
-legacy DMA host configuration, NOJU gain analysis and two offline R11 builds.
+legacy DMA host configuration, the NOJU gain gate and two offline R11 builds.
+The gain gate requires all 556 cases and zero soft, hard and rail samples.
 See [profile membership and observed times](QA_001B2_RESULTS.md).
 
 Integration and Full use the default desktop audio endpoints for the
