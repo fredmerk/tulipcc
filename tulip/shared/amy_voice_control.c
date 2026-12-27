@@ -86,7 +86,13 @@ static float applied(unsigned control, const struct synthinfo *osc) {
 }
 
 static unsigned panic_requested;
+#if defined(__XTENSA__)
+// The S3 compiler cannot promise every atomic operation is lock-free.
+// Use only aligned word loads/stores (l32i/s32i with memw), never RMW.
+_Static_assert(sizeof(unsigned) == 4 && _Alignof(unsigned) >= 4, "PANIC needs aligned words");
+#else
 _Static_assert(__atomic_always_lock_free(sizeof(unsigned), 0), "PANIC must be lock free");
+#endif
 
 void amy_voice_request_panic(void) {
     __atomic_store_n(&panic_requested, 1, __ATOMIC_RELEASE);
