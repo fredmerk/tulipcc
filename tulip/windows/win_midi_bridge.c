@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "win_midi.h"
+#include "../shared/modula/midi_short.h"
 #include "amy.h"
 #include "amy_midi.h"
 #include <string.h>
@@ -68,7 +69,7 @@ void win_midi_bind_control(HANDLE control) {
     control_wake = control;
 }
 
-void win_midi_request_channel(uint8_t channel) {
+void win_midi_request_channel(unsigned channel) {
     if (channel > MODULA_MIDI_LAST_CHANNEL) return;
     InterlockedExchange(&requested_channel, channel);
     if (control_wake) SetEvent(control_wake); // The control owner's bounded wait is the fallback.
@@ -115,8 +116,7 @@ static void route_voice_message(uint8_t *bytes, uint8_t length) {
     unsigned origin = (bytes[0] & 0xf) + 1;
     uint8_t selected = win_midi_channel();
     if (selected != MODULA_MIDI_OMNI && selected != origin) return;
-    uint8_t expected = status == 0xc0 || status == 0xd0 ? 2 : 3;
-    if (length != expected || status == 0xc0 ||
+    if (status == 0xc0 ||
         (status == 0xb0 && (bytes[1] == 0 || bytes[1] == 32))) return;
 
     uint16_t source = UINT16_C(1) << (origin - 1);
@@ -147,8 +147,8 @@ static void route_voice_message(uint8_t *bytes, uint8_t length) {
     amy_event_midi_message_received(routed, length, 0);
 }
 
-void tulip_win_midi_route(uint8_t *bytes, uint8_t length) {
-    if (!length || bytes[0] < 0x80) return;
+void tulip_win_midi_route(uint8_t *bytes, size_t length) {
+    if (!modula_midi_short_valid(bytes, length)) return;
     tulip_win_amy_control_lock();
     if (bytes[0] < 0xf0) {
         route_voice_message(bytes, length);

@@ -414,23 +414,25 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[a], "-l") == 0) {
             amy_print_devices();
             return 0;
-        } else if (strcmp(argv[a], "-d") == 0 && a + 1 < argc) {
-            playback_device_id = atoi(argv[a + 1]);
-            a++;
-        } else if (strcmp(argv[a], "-C") == 0 && a + 1 < argc) {
-            capture_device_id = atoi(argv[a + 1]);
-            a++;
         } else if (strcmp(argv[a], "--midi-list") == 0) {
             win_midi_list();
             return 0;
-        } else if (strcmp(argv[a], "--midi-in") == 0 || strcmp(argv[a], "--midi-out") == 0) {
-            int *id = strcmp(argv[a], "--midi-in") == 0 ? &midi_input_id : &midi_output_id;
-            char *end;
+        } else if (!strcmp(argv[a], "-d") || !strcmp(argv[a], "-C") ||
+                   !strcmp(argv[a], "--midi-in") || !strcmp(argv[a], "--midi-out")) {
+            bool audio = argv[a][1] != '-';
+            int *id = audio ? (argv[a][1] == 'd' ? &playback_device_id : &capture_device_id) :
+                              (!strcmp(argv[a], "--midi-in") ? &midi_input_id : &midi_output_id);
             if (++a == argc) return 2;
             errno = 0;
+            char *end;
             long value = strtol(argv[a], &end, 10);
-            if (end == argv[a] || *end || errno || value < 0 || value > INT_MAX) return 2;
-            *id = value;
+            // AMY stores signed 8-bit device indices. Only -1 selects the default.
+            if (end == argv[a] || *end || errno || value < (audio ? -1 : 0) ||
+                value > (audio ? INT8_MAX : INT_MAX)) {
+                fprintf(stderr, "Invalid device index\n");
+                return 2;
+            }
+            *id = (int)value;
         } else if (strcmp(argv[a], "-h") == 0) {
             fprintf(stderr, "usage: tulip ["
                     "--native-storage-test | "

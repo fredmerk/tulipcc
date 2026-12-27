@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <math.h>
+#include <limits.h>
+#include "amy_voice_control.h"
 #include "amy.h"
 #include "amy_midi.h"
 #include "modula/module.h"
@@ -314,7 +317,7 @@ static noju_recall_result recall(noju_preset_id id) {
     return result;
 }
 
-static noju_parameter_result set_parameter(noju_parameter_id id, int value) {
+static noju_parameter_result set_parameter(noju_parameter_id id, int64_t value) {
     tulip_win_amy_control_lock();
     noju_parameter_result result = modula_noju_set_parameter(id, value);
     tulip_win_amy_control_unlock();
@@ -1433,6 +1436,36 @@ static void test_saved_sound(void) {
     assert(modula_noju_current_preset() == 127 && !modula_noju_is_edited());
     for (unsigned i = 0; i < 24; ++i) assert_parameter_target(i + 1, targets[i]);
     assert(noju_signature() == signature);
+    uint8_t original[68], damaged[68];
+    memcpy(original, user_record, sizeof(original));
+    const unsigned offsets[] = {16, 12, 44, 24, 18};
+    for (unsigned k = 0; k < 5; ++k) {
+        memcpy(user_record, original, sizeof(original));
+        user_record[offsets[k] + 1] = 255;
+        if (k == 4) user_record[17] = 255;
+        // Keep the existing v1 record checksum valid to exercise musical validation.
+        uint32_t sum = 2166136261u;
+        for (unsigned i = 0; i < 64; ++i) sum = (sum ^ user_record[i]) * 16777619u;
+        for (unsigned i = 0; i < 4; ++i) user_record[64 + i] = (uint8_t)(sum >> (8 * i));
+        memcpy(damaged, user_record, sizeof(damaged));
+        assert(recall(127) == NOJU_RECALL_STORAGE && modula_noju_current_preset() == 127);
+        for (int i = 0; i < 24; ++i) assert_parameter_target(i + 1, targets[i]);
+        assert(modula_module_deactivate() == MODULA_MODULE_OK);
+        render_blocks(1);
+        assert(modula_module_activate() == MODULA_MODULE_OK);
+        if (!k) {
+            assert(modula_noju_restore_status() == PRESET_RECOVERED);
+            assert(modula_noju_current_preset() == 127);
+            assert_parameter_target(1, modula_noju_initial(1));
+            for (int i = 1; i < 24; ++i) assert_parameter_target(i + 1, targets[i]);
+        } else {
+            assert(modula_noju_restore_status() == PRESET_CORRUPT);
+            assert_noju_defaults(NOJU_PRESET_INIT);
+        }
+        assert(!memcmp(user_record, damaged, sizeof(damaged)));
+        memcpy(user_record, original, sizeof(original));
+        assert(recall(127) == NOJU_RECALL_OK);
+    }
     user_record[16] ^= 1;
     assert(recall(127) == NOJU_RECALL_STORAGE && modula_noju_current_preset() == 127);
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
@@ -1447,6 +1480,94 @@ static void test_saved_sound(void) {
     modula_noju_storage(NULL);
     assert_released();
     puts("PASS: NOJU complete saved sound, PCM, rejection, reset and restart");
+}
+
+static void test_input_bounds(void) {
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+    assert(set_parameter(NOJU_PARAM_TONE_A_WAVEFORM, NOJU_WAVE_PULSE) == NOJU_PARAM_OK);
+    assert(set_parameter(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_PULSE) == NOJU_PARAM_OK);
+    render_blocks(24); // Warm AMY before counting control allocations.
+    size_t attempts = allocation_attempts;
+    const noju_parameter_id ids[] = {0, 25, -1, INT_MIN, INT_MAX, UINT_MAX};
+    for (unsigned j = 0; j < sizeof(ids)/sizeof(ids[0]); ++j) {
+        unsigned out;
+        assert(!modula_noju_range(ids[j]) && !modula_noju_get_parameter(ids[j], &out));
+        assert(set_parameter(ids[j], 1) == NOJU_PARAM_INVALID);
+    }
+    for (unsigned id = 1; id <= NOJU_PARAM_TONE_B_RELEASE_MS; ++id) {
+        render_blocks(24);
+        const noju_range *r = modula_noju_range(id);
+        int64_t lo = r->min, hi = r->max;
+        const int64_t cases[] = {lo-1, lo, lo+1, hi-1, hi, hi+1, 0, -1, INT_MIN,
+            INT_MAX, UINT_MAX, INT64_MIN, INT64_MAX, 256, 65536+lo, (INT64_C(1)<<32)+lo};
+        for (unsigned j = 0; j < sizeof(cases)/sizeof(cases[0]); ++j) {
+            unsigned prior;
+            assert(modula_noju_get_parameter(id, &prior));
+            unsigned queued = amy_global.delta_qsize;
+            int64_t x = cases[j];
+            bool valid = x >= lo && x <= hi;
+            assert(set_parameter(id, x) == (valid ? NOJU_PARAM_OK : NOJU_PARAM_INVALID));
+            assert_parameter_target(id, valid ? (unsigned)x : prior);
+            if (!valid) {
+                assert(amy_global.delta_qsize == queued);
+                assert(set_parameter(id, lo) == NOJU_PARAM_OK);
+                assert_parameter_target(id, (unsigned)lo);
+            }
+        }
+    }
+    render_blocks(24);
+    tulip_win_amy_control_lock();
+    amy_voice_edit edit = {.field = AMY_RELEASE_MS, .expected_wave = AMY_WIRE_SINE};
+    const float bad[] = {NAN, INFINITY, -INFINITY, -1, 0x1p32f};
+    for (unsigned i = 0; i < sizeof(bad)/sizeof(bad[0]); ++i) {
+        edit.value = bad[i];
+        assert(amy_voice_apply(&edit) == AMY_EDIT_FAILED);
+    }
+    edit.value = 50;
+    edit.slot = UINT_MAX;
+    assert(amy_voice_apply(&edit) == AMY_EDIT_FAILED);
+    edit.slot = 0;
+    edit.field = (amy_voice_field)UINT_MAX;
+    assert(amy_voice_apply(&edit) == AMY_EDIT_FAILED);
+    tulip_win_amy_control_unlock();
+    assert(attempts == allocation_attempts);
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+    uint8_t channel = win_midi_channel();
+    win_midi_request_channel(256);
+    win_midi_service_channel();
+    assert(win_midi_channel() == channel);
+    uint8_t note[] = {0x90, 60, 100};
+    unsigned queued = amy_global.delta_qsize;
+    tulip_win_midi_route(NULL, 3);
+    const size_t lengths[] = {0, 1, 2, 4, 259, SIZE_MAX};
+    for (unsigned i = 0; i < sizeof(lengths)/sizeof(lengths[0]); ++i)
+        tulip_win_midi_route(note, lengths[i]);
+    assert(amy_global.delta_qsize == queued);
+    uint32_t seed = 0x11c0ffeeu;
+    for (unsigned i = 0; i < 256; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        uint8_t malformed[] = {0x90, 60, 100};
+        malformed[1 + (i & 1)] = 128 | (seed >> 24);
+        tulip_win_midi_route(malformed, sizeof(malformed));
+        assert(amy_global.delta_qsize == queued);
+        noju_note(true);
+        assert(amy_global.delta_qsize > queued);
+        noju_note(false);
+        render_blocks(2);
+        queued = amy_global.delta_qsize;
+    }
+    render_blocks(420);
+    noju_signature();
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    render_blocks(1);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    puts("PASS: ROBUSTNESS-001 boundaries and recovery");
 }
 
 int main(void) {
@@ -1472,5 +1593,6 @@ int main(void) {
     test_noju_oscillators_and_envelopes();
     test_noju_combined();
     test_saved_sound();
+    test_input_bounds();
     return 0;
 }

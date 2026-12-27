@@ -201,7 +201,7 @@ static void restore_control(unsigned slot) {
     }
 }
 
-static void queue_parameter(unsigned slot, uint16_t value) {
+static void queue_parameter(unsigned slot, int32_t value) {
     const uint32_t bit = UINT32_C(1) << slot;
     if (lv_obj_has_state(view.slots[slot].control, LV_STATE_DISABLED) ||
         view.pending.recall || view.sent.recall) return;
@@ -227,12 +227,14 @@ static bool nested_pointer_edit(lv_event_t *event) {
 }
 
 static void parameter_input(lv_event_t *event) {
-    const unsigned slot = (unsigned)(uintptr_t)lv_event_get_user_data(event);
+    uintptr_t slot = (uintptr_t)lv_event_get_user_data(event);
+    if (slot >= NOJU_CONTROL_COUNT) return;
     lv_obj_t *obj = lv_event_get_target(event);
     if (view.syncing || (!is_wave(slot) && nested_pointer_edit(event))) return;
-    uint16_t value = is_wave(slot) ? lv_dropdown_get_selected(obj) :
-                     (uint16_t)(lv_slider_get_value(obj) + control_offset(slot));
-    queue_parameter(slot, value);
+    int64_t value = is_wave(slot) ? (int64_t)lv_dropdown_get_selected(obj) :
+                    (int64_t)lv_slider_get_value(obj) + control_offset(slot);
+    if (value >= INT32_MIN && value <= INT32_MAX) queue_parameter(slot, (int32_t)value);
+    else lv_label_set_text_static(view.status, "Parameter outside range.");
     restore_control(slot);
 }
 
@@ -363,6 +365,7 @@ static void preset_input(lv_event_t *event) {
     lv_dropdown_set_selected(view.preset, (unsigned)view.state.preset < PRESET_USER ?
                              view.state.preset - NOJU_PRESET_INIT : 0);
     if (view.sent.recall || view.pending.recall) return;
+    if (selected >= NOJU_PRESET_PAD) return;
     view.pending.operation = NOJU_LOAD;
     view.pending.recall = selected + NOJU_PRESET_INIT;
     // A recall replaces the sound. Edits staged against the old sound
@@ -377,10 +380,12 @@ static void user_action(lv_event_t *event) {
         lv_label_set_text_static(view.status, "Wait for edits, then save again.");
         return;
     }
+    unsigned option = lv_dropdown_get_selected(view.user);
+    if (option >= PRESET_COUNT - PRESET_USER) return;
     view.pending.edits &= NOJU_MASTER_EDIT;
     view.pending.operation = button == view.save ? NOJU_SAVE : button == view.reset ? NOJU_RESET : NOJU_LOAD;
     view.pending.recall = button == view.reset ? view.state.preset :
-                          PRESET_USER + lv_dropdown_get_selected(view.user);
+                          PRESET_USER + option;
 }
 
 static bool user_controls(lv_obj_t *screen) {
@@ -431,7 +436,7 @@ static bool preset_control(lv_obj_t *screen) {
     return true;
 }
 
-static void queue_master(uint8_t value) {
+static void queue_master(int32_t value) {
     if (view.state.preset == NOJU_PRESET_NONE) return;
     if ((view.sent.edits & NOJU_MASTER_EDIT) ? value == view.sent.master : value == view.state.master) {
         view.pending.edits &= ~NOJU_MASTER_EDIT;
@@ -564,6 +569,8 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     view.syncing = true;
     const char *status = !prior.revision && state->storage_result != PRESET_OK ?
                          "Preset restore failed. Using Init." : "";
+    if (!prior.revision && state->storage_result == PRESET_RECOVERED)
+        status = "One preset value reset. File unchanged.";
     if (prior.preset && state->preset && view.sent.recall &&
         (state->recall_result == NOJU_RECALL_OK || state->recall_result == NOJU_RECALL_NOT_REMEMBERED))
         invalidate_recall_panels(&prior, state);
@@ -641,6 +648,7 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
             }
         }
     }
+    if (state->invalid_request) status = "Invalid control request. No changes applied.";
     if (prior.master != state->master) {
         lv_slider_set_value(view.master.slider, state->master, LV_ANIM_OFF);
         lv_label_set_text_fmt(view.master.value, "%u%%", (unsigned)state->master);

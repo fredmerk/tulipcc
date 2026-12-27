@@ -81,6 +81,8 @@ class NativeLvglSmoke(unittest.TestCase):
 
     def test_native_mode_requires_video_and_rejects_python(self):
         for args, env, status, message in (
+            *(([opt, bad], ENV, 2, b"Invalid device index")
+              for opt in ("-d", "-C") for bad in ("", "-2", "128", "256", "1x", "9999999999999999999999")),
             (["-c", "raise RuntimeError"], ENV, 2, b"Incompatible native execution options"),
             ([], dict(ENV, SDL_VIDEODRIVER="invalid-tulip-test-driver"), 1,
              b"Unable to initialize native LVGL display"),

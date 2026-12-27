@@ -199,6 +199,11 @@ static void test_interleaving(void) {
     MESSAGE(MODULA_MIDI_UART, 0xfe);
     MESSAGE(MODULA_MIDI_UART, 0xf2, 1, 2);
     MESSAGE(MODULA_MIDI_UART, 0x80, 64, 0);
+    CHECK(modula_midi_ingress_submit(MODULA_MIDI_UART, tokens[MODULA_MIDI_UART],
+                                     (uint8_t[]){0}, SIZE_MAX) == MODULA_MIDI_RX_INVALID);
+    SEND(MODULA_MIDI_UART, 0x90, 60, 0xf4, 90, 0xf9, 0xfd, 0x90, 62, 90);
+    drain();
+    MESSAGE(MODULA_MIDI_UART, 0x90, 62, 90);
     SEND(MODULA_MIDI_USB, 0xf1, 1, 2, 0xf3, 3, 4, 0xc0, 5, 0xf4, 6, 0xf7, 7, 0xf9);
     drain();
     MESSAGE(MODULA_MIDI_USB, 0xf1, 1);

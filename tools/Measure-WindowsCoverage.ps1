@@ -90,7 +90,7 @@ try {
     Invoke-Test 'module' $module @() @('^Registry, descriptors and lifecycle passed$')
     Invoke-Test 'module-underflow' $module @('underflow') @('^Leading canary detection passed$')
     Invoke-Test 'module-overflow' $module @('overflow') @('^Trailing canary detection passed$')
-    Invoke-Test 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$')
+    Invoke-Test 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$', '^PASS: ROBUSTNESS-001 boundaries and recovery$')
 
     # Use current link inputs to keep old objects and notes out of the report after renames.
     $objectPrefix = "$buildRoot/$env:MODULA_WINDOWS_TEST_OBJECTS/"

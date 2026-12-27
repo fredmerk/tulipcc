@@ -147,9 +147,10 @@ noju_edit_mode modula_noju_mode(noju_parameter_id id, unsigned wave, unsigned cu
     return control <= TONE_WIDTH ? NOJU_LIVE : NOJU_IDLE_ONLY;
 }
 
-noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int value) {
+noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int64_t requested) {
     const noju_range *range = modula_noju_range(id);
-    if (!range || value < range->min || value > range->max) return NOJU_PARAM_INVALID;
+    if (!range || requested < range->min || requested > range->max) return NOJU_PARAM_INVALID;
+    int value = (int)requested;
     if (bank.selected == PRESET_NONE) return NOJU_PARAM_INACTIVE;
     unsigned index = (unsigned)id - 1, tone = index % 2, control = index / 2;
     unsigned wave = sound.values[TONE_WAVE][tone];
@@ -201,7 +202,7 @@ static bool factory(unsigned slot, uint8_t *data) {
     return true;
 }
 
-static bool decode(const uint8_t *data, noju_sound *out) {
+static bool decode(const uint8_t *data, noju_sound *out, uint8_t *repair) {
     for (unsigned i = 0; i < SOUND_BYTES / 2; ++i) {
         unsigned value = data[2 * i] | (data[2 * i + 1] << 8);
         if (i < 2) {
@@ -210,8 +211,14 @@ static bool decode(const uint8_t *data, noju_sound *out) {
         } else {
             unsigned c = i / 2 - 1;
             const noju_range *range = &controls[c].range;
-            if (!(c == TONE_CUTOFF && !value) && (value < range->min || value > range->max))
-                return false;
+            if (!(c == TONE_CUTOFF && !value) && (value < range->min || value > range->max)) {
+                // Waveform and cutoff determine applicability of other fields.
+                if (!repair || c == TONE_WAVE || c == TONE_CUTOFF) return false;
+                value = modula_noju_initial(2 * c + i % 2 + 1);
+                repair[2 * i] = (uint8_t)value;
+                repair[2 * i + 1] = (uint8_t)(value >> 8);
+                repair = NULL; // a second invalid field rejects the whole record
+            }
             if (out) out->values[c][i % 2] = value;
         }
     }
@@ -219,7 +226,11 @@ static bool decode(const uint8_t *data, noju_sound *out) {
 }
 
 static bool valid_sound(const uint8_t *data) {
-    return decode(data, NULL);
+    return decode(data, NULL, NULL);
+}
+
+static bool recover_sound(uint8_t *data) {
+    return decode(data, NULL, data);
 }
 
 static bool format_patch(const noju_sound *src, amy_voice_patch *patch) {
@@ -251,7 +262,7 @@ static bool format_patch(const noju_sound *src, amy_voice_patch *patch) {
 static preset_result apply_sound(const uint8_t *data) {
     noju_sound next;
     amy_voice_patch patch;
-    if (!decode(data, &next) || !format_patch(&next, &patch)) return PRESET_CORRUPT;
+    if (!decode(data, &next, NULL) || !format_patch(&next, &patch)) return PRESET_CORRUPT;
     if (bank.selected == PRESET_NONE) {
         if (!amy_voice_open(&layout, &patch)) return PRESET_FAILED;
     } else {
@@ -319,13 +330,13 @@ static bool noju_init(unsigned char *state) {
 
 static bool noju_activate(unsigned char *state) {
     (void)state;
-    restore_status = preset_restore(&bank, 0);
-    if (restore_status == PRESET_OK) return true;
+    restore_status = preset_restore(&bank, 0, recover_sound);
+    if (restore_status == PRESET_OK || restore_status == PRESET_RECOVERED) return true;
     if (restore_status == PRESET_FAILED || restore_status == PRESET_LOST) return false;
     // A damaged or inaccessible bank must not block Init or rewrite storage.
     const preset_store *store = bank.store;
     bank.store = NULL;
-    preset_result fallback = preset_restore(&bank, 0);
+    preset_result fallback = preset_restore(&bank, 0, NULL);
     bank.store = store;
     return fallback == PRESET_OK;
 }

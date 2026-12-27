@@ -4,6 +4,7 @@
 #include "amy_voice_control.h"
 #include "amy.h"
 #include <string.h>
+#include <math.h>
 
 _Static_assert(AMY_WIRE_SINE == SINE && AMY_WIRE_PULSE == PULSE &&
                AMY_WIRE_TRIANGLE == TRIANGLE, "AMY wire format changed");
@@ -220,6 +221,12 @@ static amy_edit_result set_idle(const uint16_t *oscs, const amy_voice_edit *edit
 
 amy_edit_result amy_voice_apply(const amy_voice_edit *edit) {
     if (!layout || !edit || edit->slot >= AMY_EDIT_SLOTS || (unsigned)edit->field > AMY_RELEASE_MS)
+        return AMY_EDIT_FAILED;
+    // The instrument supplies the musical range. Protect engine conversions.
+    if (!isfinite(edit->value) ||
+        ((edit->field == AMY_ATTACK_MS || edit->field == AMY_DECAY_MS ||
+          edit->field == AMY_RELEASE_MS) &&
+         (edit->value < 0 || edit->value > UINT32_MAX / AMY_SAMPLE_RATE)))
         return AMY_EDIT_FAILED;
     if (!amy_try_grab_render_lock(0)) return AMY_EDIT_BUSY;
     uint16_t oscs[AMY_EDIT_VOICES];

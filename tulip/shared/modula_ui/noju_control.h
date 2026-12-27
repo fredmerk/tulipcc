@@ -7,16 +7,17 @@
 #include "modula/noju_presets.h"
 
 enum { NOJU_CONTROL_COUNT = NOJU_PARAM_TONE_B_RELEASE_MS };
+_Static_assert(NOJU_CONTROL_COUNT < 32, "Master requires a distinct edit bit");
 #define NOJU_MASTER_EDIT (UINT32_C(1) << NOJU_CONTROL_COUNT)
 
 /* Slots are stable parameter IDs minus one. Requests contain the latest
  * desired value per slot. Only the instrument owner publishes readback. */
 typedef struct {
     uint32_t edits;
-    uint16_t values[NOJU_CONTROL_COUNT];
+    int32_t values[NOJU_CONTROL_COUNT];
     noju_preset_id recall; // target ID, NONE means no preset operation
     enum { NOJU_LOAD, NOJU_SAVE, NOJU_RESET } operation;
-    uint8_t master;
+    int32_t master;
 } noju_control_request;
 
 typedef struct {
@@ -27,7 +28,7 @@ typedef struct {
     noju_recall_result recall_result;
     preset_result storage_result;
     uint8_t master;
-    bool edited;
+    bool edited, invalid_request;
 } noju_control_snapshot;
 
 #endif

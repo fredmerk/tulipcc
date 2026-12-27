@@ -3,6 +3,7 @@
 #define WINVER 0x0602
 #endif
 #include "win_midi.h"
+#include "../shared/modula/midi_short.h"
 #include <cfgmgr32.h>
 
 #include <windows.h>
@@ -97,28 +98,6 @@ static bool signal_tx(void) {
     baseline_sample(&tx_signal_baseline, start);
 #endif
     return ok;
-}
-
-static unsigned short_length(uint8_t status) {
-    if (status < 0x80) return 0;
-    if (status < 0xc0) return 3;
-    if (status < 0xe0) return 2;
-    if (status < 0xf0) return 3;
-    switch (status) {
-        case 0xf1: case 0xf3: return 2;
-        case 0xf2: return 3;
-        case 0xf6: case 0xf8: case 0xfa: case 0xfb:
-        case 0xfc: case 0xfe: case 0xff: return 1;
-        default: return 0;
-    }
-}
-
-static bool valid(const uint8_t *bytes, size_t length) {
-    if (!bytes || length == 0 || length != short_length(bytes[0])) return false;
-    for (size_t i = 1; i < length; ++i) {
-        if (bytes[i] >= 0x80) return false;
-    }
-    return true;
 }
 
 static bool push(midi_queue *queue, const win_midi_message *message) {
@@ -759,9 +738,9 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             win_midi_message message = {
                 .timestamp_ms = event.time,
                 .bytes = { packed & 255, (packed >> 8) & 255, (packed >> 16) & 255 },
-                .length = short_length(packed & 255)
+                .length = modula_midi_short_length(packed & 255)
             };
-            if (valid(message.bytes, message.length)) push(&rx, &message);
+            if (modula_midi_short_valid(message.bytes, message.length)) push(&rx, &message);
         }
         win_midi_message message;
         for (unsigned i = 0; i < BATCH_SIZE && output && pop(&tx, &message) == WIN_MIDI_MESSAGE; ++i) {
@@ -932,7 +911,7 @@ bool win_midi_finish_stop(void) {
 }
 
 bool win_midi_send(const uint8_t *bytes, size_t length) {
-    if (!(read_counter(&running) & OUTPUT_ACTIVE) || !valid(bytes, length)) return false;
+    if (!(read_counter(&running) & OUTPUT_ACTIVE) || !modula_midi_short_valid(bytes, length)) return false;
     win_midi_message message = { .length = length };
     for (size_t i = 0; i < length; ++i) message.bytes[i] = bytes[i];
     if (push(&tx, &message)) return true;

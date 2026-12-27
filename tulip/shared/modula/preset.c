@@ -90,7 +90,7 @@ static preset_result load(const preset_bank *b, unsigned slot, const uint8_t *ca
         preset_result r = read_file(b, key_for(catalog, slot), data);
         if (r != PRESET_OK) return r == PRESET_EMPTY ? PRESET_CORRUPT : r;
     }
-    return b->valid(data) ? PRESET_OK : PRESET_CORRUPT;
+    return PRESET_OK;
 }
 
 preset_result preset_get(const preset_bank *b, unsigned slot, void *data, size_t size) {
@@ -101,8 +101,10 @@ preset_result preset_get(const preset_bank *b, unsigned slot, void *data, size_t
         if (r != PRESET_OK) return r;
     }
     preset_result r = load(b, slot, catalog, record);
-    if (r == PRESET_OK) memcpy(data, record, size);
-    return r;
+    if (r != PRESET_OK) return r;
+    if (!b->valid(record)) return PRESET_CORRUPT;
+    memcpy(data, record, size);
+    return PRESET_OK;
 }
 
 preset_result preset_save(preset_bank *b, unsigned slot, const void *data, size_t size) {
@@ -123,7 +125,8 @@ preset_result preset_save(preset_bank *b, unsigned slot, const void *data, size_
     return PRESET_OK;
 }
 
-static preset_result select_sound(preset_bank *b, unsigned slot, bool startup) {
+static preset_result select_sound(preset_bank *b, unsigned slot, bool startup,
+                                  bool (*recover)(uint8_t *)) {
     if (!configured(b) || slot >= PRESET_COUNT) return PRESET_INVALID;
     uint8_t catalog[CATALOG], record[PRESET_MAX];
     preset_result metadata = catalog_read(b, catalog);
@@ -131,10 +134,14 @@ static preset_result select_sound(preset_bank *b, unsigned slot, bool startup) {
     if (startup && catalog[LAST] != PRESET_NONE) slot = catalog[LAST];
     preset_result r = load(b, slot, catalog, record);
     if (r != PRESET_OK) return r;
+    bool repaired = !b->valid(record);
+    if (repaired && (!startup || slot < PRESET_USER || b->selected != PRESET_NONE ||
+                     !recover || !recover(record) || !b->valid(record))) return PRESET_CORRUPT;
     r = b->apply(record);
     if (r == PRESET_LOST) b->selected = PRESET_NONE;
     if (r != PRESET_OK) return r;
     b->selected = slot;
+    if (repaired) return PRESET_RECOVERED;
     if (startup || !b->store) return PRESET_OK;
     if (metadata != PRESET_OK) return PRESET_NOT_REMEMBERED;
     if (catalog[LAST] == slot) return PRESET_OK;
@@ -143,13 +150,13 @@ static preset_result select_sound(preset_bank *b, unsigned slot, bool startup) {
 }
 
 preset_result preset_recall(preset_bank *b, unsigned slot) {
-    return select_sound(b, slot, false);
+    return select_sound(b, slot, false, NULL);
 }
 
 preset_result preset_reset(preset_bank *b) {
     return b ? preset_recall(b, b->selected) : PRESET_INVALID;
 }
 
-preset_result preset_restore(preset_bank *b, unsigned first_boot) {
-    return select_sound(b, first_boot, true);
+preset_result preset_restore(preset_bank *b, unsigned first_boot, bool (*recover)(uint8_t *)) {
+    return select_sound(b, first_boot, true, recover);
 }

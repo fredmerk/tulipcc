@@ -693,6 +693,43 @@ static void test_user_presets(void) {
     puts("PASS: user preset save, reset, selection and Windows storage");
 }
 
+static void test_invalid_requests(void) {
+    const noju_control_request bad[] = {
+        {.edits = 1 | NOJU_MASTER_EDIT, .master = 256, .values = {23}},
+        {.edits = NOJU_MASTER_EDIT, .master = -1},
+        {.edits = UINT32_C(1) << 31},
+        {.operation = 99, .recall = NOJU_PRESET_PAD},
+        {.operation = NOJU_RESET, .recall = NOJU_PRESET_PAD},
+        {.operation = NOJU_SAVE, .recall = NOJU_PRESET_INIT},
+        {.recall = 128, .edits = NOJU_MASTER_EDIT, .master = 1},
+        {.recall = NOJU_PRESET_PAD, .edits = 1, .values = {37}},
+        {.edits = 5, .values = {37, 0, 65536 + 20}},
+        {.edits = 5, .values = {INT32_MIN, 0, 32}},
+        {.edits = (1u << 14) | (1u << 10), .values = {[14] = NOJU_WAVE_SINE, [10] = 50}}
+    };
+    win_noju_submit(NULL);
+    assert(!win_noju_read(0, NULL));
+    for (unsigned i = 0; i < sizeof(bad)/sizeof(bad[0]); ++i) {
+        noju_control_snapshot prior = snapshot();
+        unsigned queued = amy_global.delta_qsize;
+        win_noju_submit(&bad[i]);
+        win_noju_service();
+        noju_control_snapshot s = snapshot();
+        assert(s.revision != prior.revision && s.invalid_request);
+        assert(s.recall_result == NOJU_RECALL_INVALID && s.storage_result == PRESET_INVALID);
+        assert(!memcmp(prior.values, s.values, sizeof(s.values)));
+        assert(prior.master == s.master && prior.preset == s.preset && prior.edited == s.edited);
+        assert(amy_global.delta_qsize == queued);
+        noju_control_request good = {.edits = NOJU_MASTER_EDIT, .master = prior.master};
+        win_noju_submit(&good);
+        win_noju_service();
+        noju_control_snapshot next = snapshot();
+        assert(next.revision != s.revision && !next.invalid_request && next.master == prior.master);
+        render(2); // Consume the valid master event before the next idle-only edit.
+        assert(amy_global.delta_qsize == queued);
+    }
+}
+
 int main(void) {
     assert(QueryPerformanceFrequency(&frequency));
     SDL_SetMainReady();
@@ -728,6 +765,7 @@ int main(void) {
     win_noju_bind_wake(owner_wake);
     win_midi_bind_control(owner_wake);
     win_noju_started();
+    test_invalid_requests();
     HANDLE owner = CreateThread(NULL, 0, control_owner, NULL, 0, NULL);
     assert(owner);
     frame();

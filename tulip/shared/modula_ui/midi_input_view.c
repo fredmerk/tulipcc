@@ -12,7 +12,7 @@ static struct {
     lv_obj_t *channel;
     bool (*request_refresh)(void);
     bool (*select_input)(uint32_t, int);
-    void (*select_channel)(uint8_t);
+    void (*select_channel)(unsigned);
     uint8_t acknowledged_channel;
     uint32_t revision;
     modula_midi_change_status change;
@@ -26,7 +26,8 @@ static unsigned channel_option(uint8_t channel) {
 static void request_channel(lv_event_t *event) {
     lv_obj_t *dropdown = lv_event_get_target(event);
     unsigned option = lv_dropdown_get_selected(dropdown);
-    midi_view.select_channel(option == MODULA_MIDI_LAST_CHANNEL ? MODULA_MIDI_OMNI : option + 1);
+    if (option <= MODULA_MIDI_LAST_CHANNEL)
+        midi_view.select_channel(option == MODULA_MIDI_LAST_CHANNEL ? MODULA_MIDI_OMNI : option + 1);
     lv_dropdown_set_selected(dropdown, channel_option(midi_view.acknowledged_channel));
 }
 
@@ -177,7 +178,7 @@ static void show_devices(const modula_midi_inputs *inputs, bool ready) {
 
 bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t *channel,
                                    bool (*refresh)(void), bool (*select_input)(uint32_t, int),
-                                   void (*select_channel)(uint8_t)) {
+                                   void (*select_channel)(unsigned)) {
     memset(&midi_view, 0, sizeof(midi_view));
     midi_view.change.active_port = -1;
     midi_view.request_refresh = refresh;

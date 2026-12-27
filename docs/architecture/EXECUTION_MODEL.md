@@ -272,6 +272,8 @@ Edits try the render lock with zero wait, then try the queue lock only for pan o
 
 ## PRESET-001 storage and selection (accepted)
 
+The owner checks each incoming edit batch against the instrument schema before changing targets. Invalid requests acknowledge the previous values. Busy and queue admission remain per control. Runtime preset loads require complete valid records. At startup only, an instrument may recover an isolated value in scratch storage after structural checks. The bank validates the result again before applying it. Recovery writes nothing. See [input boundaries](../ROBUSTNESS_001_RESULTS.md).
+
 The serialized control owner owns the [bank](../../tulip/shared/modula/preset.h) and calls the instrument validator and apply callback. The UI only submits commands and consumes snapshots. Save copies accepted targets, including targets still smoothing. Load and reset still require idle AMY. Storage never runs under the engine render or queue lock. Synchronous I/O can delay owner work, including MIDI handling. Measure that delay and flash interference on R11 before qualification.
 
 One versioned catalog per instrument selects the active file copy for each user slot and the remembered startup selection. Save stages a complete inactive copy before replacing the catalog. Recall updates the startup reference after successful instrument application. Failed reference writes require an explicit warning because the running sound has changed. See [PRESET-001](../PRESET_001_RESULTS.md).

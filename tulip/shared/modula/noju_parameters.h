@@ -3,6 +3,7 @@
 #define MODULA_NOJU_PARAMETERS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef enum {
     NOJU_PARAM_TONE_A_PAN = 1,
@@ -75,6 +76,6 @@ noju_edit_mode modula_noju_mode(noju_parameter_id id, unsigned wave, unsigned cu
  * pedal, silent voices and an empty queue. Contention can return BUSY. */
 bool modula_noju_get_parameter(noju_parameter_id id, unsigned *value);
 bool modula_noju_is_edited(void);
-noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int value);
+noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int64_t value);
 
 #endif

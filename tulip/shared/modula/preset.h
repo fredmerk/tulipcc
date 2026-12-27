@@ -9,7 +9,8 @@ enum { PRESET_USER = 64, PRESET_COUNT = 128, PRESET_NONE = 128, PRESET_MAX = 64 
 typedef enum {
     PRESET_OK, PRESET_EMPTY, PRESET_READ_ONLY, PRESET_INVALID, PRESET_INCOMPATIBLE,
     PRESET_CORRUPT, PRESET_IO, PRESET_BUSY, PRESET_FAILED, PRESET_LOST,
-    PRESET_NOT_REMEMBERED // applied, but startup selection could not be committed
+    PRESET_NOT_REMEMBERED, // applied, but startup selection could not be committed
+    PRESET_RECOVERED // applied a corrected startup copy without writing it
 } preset_result;
 
 /* One serialized owner per directory. Read up to capacity, report bytes read.
@@ -36,5 +37,7 @@ preset_result preset_get(const preset_bank *bank, unsigned slot, void *data, siz
 preset_result preset_save(preset_bank *bank, unsigned slot, const void *data, size_t size);
 preset_result preset_recall(preset_bank *bank, unsigned slot);
 preset_result preset_reset(preset_bank *bank);
-preset_result preset_restore(preset_bank *bank, unsigned first_boot);
+/* Optional recovery sees a local copy only after structural validation.
+ * A corrected record must pass normal instrument validation before apply. */
+preset_result preset_restore(preset_bank *bank, unsigned first_boot, bool (*recover)(uint8_t *));
 #endif

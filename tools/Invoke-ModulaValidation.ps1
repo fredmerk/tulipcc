@@ -154,7 +154,7 @@ try {
         'WinMmCliTests.test_rejects_invalid_invocations', 'WinMmCliTests.test_standalone_opt_in')
     if ($Profile -eq 'Quick') {
         Invoke-ValidationStep $run 'midi-cli' $python ($cli + 'WinMmCliTests.test_default') @('^Ran 6 tests in ', '^OK$')
-        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$') -Requires $debugBuild
+        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$', '^PASS: ROBUSTNESS-001 boundaries and recovery$') -Requires $debugBuild
     } else {
         Invoke-ValidationStep $run 'result-contract' $ps ($psFlags + 'tools/Test-ModulaValidation.ps1') @(
             '^Validation result contract passed\.$')

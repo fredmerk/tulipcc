@@ -358,7 +358,7 @@ static bool held_key, sustain;
 #include "modula/module.h"
 #undef tulip_win_midi_route
 #undef tulip_win_midi_release_notes
-void tulip_win_midi_route(uint8_t *bytes, uint8_t length);
+void tulip_win_midi_route(uint8_t *bytes, size_t length);
 void tulip_win_midi_release_notes(void);
 #define ROUTE_HOOK observe_midi_route
 #define RELEASE_HOOK observe_midi_release
@@ -367,7 +367,7 @@ static bool render_switch;
 #define ROUTE_HOOK tulip_win_midi_route
 #define RELEASE_HOOK tulip_win_midi_release_notes
 #endif
-void ROUTE_HOOK(uint8_t *bytes, uint8_t length) {
+void ROUTE_HOOK(uint8_t *bytes, size_t length) {
     ++routed;
     if (length > 1) last_note = bytes[1];
     if (switch_mock && length == 3) {
@@ -1810,17 +1810,17 @@ static int run_tests(int argc, char **argv) {
     for (unsigned family = 0; family < sizeof(lengths); ++family) {
         for (unsigned channel = 0; channel < 16; ++channel) {
             uint8_t bytes[] = {0x80 + (family << 4) + channel, 60, 64};
-            assert(valid(bytes, lengths[family]));
-            assert(!valid(bytes, lengths[family] - 1));
+            assert(modula_midi_short_valid(bytes, lengths[family]));
+            assert(!modula_midi_short_valid(bytes, lengths[family] - 1));
         }
     }
-    assert(short_length(0xf2) == 3 && short_length(0xf8) == 1);
-    assert(valid((uint8_t[]){0xf8}, 1));
+    assert(modula_midi_short_length(0xf2) == 3 && modula_midi_short_length(0xf8) == 1);
+    assert(modula_midi_short_valid((uint8_t[]){0xf8}, 1));
     assert(!win_midi_device_name(true, UINT_MAX, (char[WIN_MIDI_DEVICE_NAME_BYTES]){0}));
-    assert(!valid(NULL, 0));
-    assert(!valid((uint8_t[]){0xf0, 1, 0xf7}, 3));
-    assert(!valid((uint8_t[]){0x90, 60}, 2));
-    assert(!valid((uint8_t[]){0x90, 0x80, 1}, 3));
+    assert(!modula_midi_short_valid(NULL, 0));
+    assert(!modula_midi_short_valid((uint8_t[]){0xf0, 1, 0xf7}, 3));
+    assert(!modula_midi_short_valid((uint8_t[]){0x90, 60}, 2));
+    assert(!modula_midi_short_valid((uint8_t[]){0x90, 0x80, 1}, 3));
     // Direct TX ring tests own the consumer, with the worker's output closed.
     assert(win_midi_start(0, -1));
     tx_pending = CreateEvent(NULL, TRUE, FALSE, NULL);

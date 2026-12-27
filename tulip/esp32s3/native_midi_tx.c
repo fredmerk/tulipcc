@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "native_midi_tx.h"
+#include "../shared/modula/midi_short.h"
 
 #include <string.h>
 #include "freertos/semphr.h"
@@ -100,33 +101,11 @@ uint32_t modula_midi_tx_open(modula_midi_tx_destination destination) {
     return token;
 }
 
-static bool valid_message(const uint8_t *bytes, size_t length) {
-    if (!bytes || !length || length > 3) return false;
-    uint8_t status = bytes[0];
-    size_t expected;
-    if (status < 0x80) return false;
-    if (status < 0xf0) {
-        expected = status >= 0xc0 && status <= 0xdf ? 2 : 3;
-    } else if (status == 0xf1 || status == 0xf3) {
-        expected = 2;
-    } else if (status == 0xf2) {
-        expected = 3;
-    } else if (status == 0xf6 || (status >= 0xf8 && status != 0xf9 && status != 0xfd)) {
-        expected = 1;
-    } else {
-        return false;
-    }
-    if (length != expected) return false;
-    for (size_t i = 1; i < length; ++i) {
-        if (bytes[i] >= 0x80) return false;
-    }
-    return true;
-}
 
 modula_midi_tx_result modula_midi_tx_enqueue(modula_midi_tx_destination destination, uint32_t token,
                                             const uint8_t *bytes, size_t length) {
     if ((unsigned)destination >= MODULA_MIDI_TX_DESTINATIONS || !token ||
-        !valid_message(bytes, length)) return MODULA_MIDI_TX_INVALID;
+        !modula_midi_short_valid(bytes, length)) return MODULA_MIDI_TX_INVALID;
     if (!portTRY_ENTER_CRITICAL(&tx_lock, 0)) return MODULA_MIDI_TX_BUSY;
 
     tx_destination *dest = &destinations[destination];

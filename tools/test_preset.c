@@ -2,6 +2,7 @@
 /* Standalone contract test. Only preset.c and the C runtime are linked. */
 #include "modula/preset.h"
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -64,8 +65,8 @@ int main(void) {
     preset_bank b = {2, 7, PRESET_MAX, factory_b, valid_b, apply_b, &storage, PRESET_NONE};
     uint8_t data[PRESET_MAX], value[] = {8, 99};
     assert(preset_reset(&a) == PRESET_INVALID);
-    assert(preset_restore(&a, 0) == PRESET_OK && playing[0] == 7 && !writes);
-    assert(preset_restore(&b, 0) == PRESET_OK && playing[0] == 42);
+    assert(preset_restore(&a, 0, NULL) == PRESET_OK && playing[0] == 7 && !writes);
+    assert(preset_restore(&b, 0, NULL) == PRESET_OK && playing[0] == 42);
     assert(preset_get(&a, 63, data, 2) == PRESET_OK && data[1] == 63);
     assert(preset_get(&a, 1, data, 2) == PRESET_EMPTY);
     assert(preset_save(&a, 0, value, 2) == PRESET_READ_ONLY);
@@ -74,6 +75,10 @@ int main(void) {
     assert(preset_get(&a, -1, data, 2) == PRESET_INVALID);
     assert(preset_get(&a, 64, NULL, 2) == PRESET_INVALID);
     assert(preset_get(&a, 64, data, 1) == PRESET_INVALID);
+    assert(preset_save(&a, UINT_MAX, value, 2) == PRESET_INVALID);
+    assert(preset_save(&a, 64, NULL, 2) == PRESET_INVALID);
+    assert(preset_save(&a, 64, value, SIZE_MAX) == PRESET_INVALID);
+    assert(preset_get(&a, 64, value, SIZE_MAX) == PRESET_INVALID);
     assert(preset_save(&a, 64, value, 3) == PRESET_INVALID);
     preset_bank bad = b;
     bad.size++;
@@ -97,7 +102,7 @@ int main(void) {
     assert(preset_recall(&a, 64) == PRESET_BUSY && a.selected == 0 && playing[0] == 7);
     refuse = false;
     a.selected = PRESET_NONE;
-    assert(preset_restore(&a, 63) == PRESET_OK && a.selected == 0);
+    assert(preset_restore(&a, 63, NULL) == PRESET_OK && a.selected == 0);
     value[0] = 11;
     assert(preset_save(&a, 64, value, 2) == PRESET_INVALID);
     value[0] = 9;
@@ -105,7 +110,7 @@ int main(void) {
         fail_at = writes + step;
         assert(preset_save(&a, 64, value, 2) == PRESET_IO && a.selected == 0);
         a.selected = PRESET_NONE;
-        assert(preset_restore(&a, 63) == PRESET_OK && a.selected == 0);
+        assert(preset_restore(&a, 63, NULL) == PRESET_OK && a.selected == 0);
         assert(preset_get(&a, 64, data, 2) == PRESET_OK && data[0] == 8);
     }
     assert(preset_save(&a, 64, value, 2) == PRESET_OK);
@@ -115,14 +120,14 @@ int main(void) {
     assert(preset_save(&a, 127, value, 2) == PRESET_OK);
     playing[0] = 2;
     a.selected = PRESET_NONE;
-    assert(preset_restore(&a, 0) == PRESET_OK && playing[0] == 3 && a.selected == 127);
+    assert(preset_restore(&a, 0, NULL) == PRESET_OK && playing[0] == 3 && a.selected == 127);
     fail_read = true;
     assert(preset_recall(&a, 64) == PRESET_IO && a.selected == 127);
     assert(preset_save(&a, 64, value, 2) == PRESET_IO);
     fail_read = false;
     fail_at = writes + 1;
     assert(preset_recall(&a, 63) == PRESET_NOT_REMEMBERED && a.selected == 63 && playing[0] == 7);
-    assert(preset_restore(&a, 0) == PRESET_OK && a.selected == 127);
+    assert(preset_restore(&a, 0, NULL) == PRESET_OK && a.selected == 127);
     unsigned before = applies;
     file original = disk[0][0]; // second generation of slot 64
     for (size_t n = 0; n < original.size; ++n) {

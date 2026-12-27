@@ -14,6 +14,7 @@ void win_noju_bind_wake(HANDLE handle) {
 }
 
 void win_noju_submit(const noju_control_request *request) {
+    if (!request) return;
     /* LVGL sends at most one outstanding batch. No instrument operation
      * runs under this lock or on the submitting thread. */
     AcquireSRWLockExclusive(&mailbox_lock);
@@ -23,6 +24,7 @@ void win_noju_submit(const noju_control_request *request) {
 }
 
 bool win_noju_read(uint32_t revision, noju_control_snapshot *state) {
+    if (!state) return false;
     AcquireSRWLockShared(&mailbox_lock);
     bool available = published.revision != revision;
     if (available) *state = published;
@@ -63,16 +65,57 @@ void win_noju_started(void) {
     tulip_win_amy_control_unlock();
 }
 
+/* Reject malformed batches before applying even the first edit. Runtime
+ * contention and idle restrictions still have per-parameter results. */
+static bool valid_request(const noju_control_request *r) {
+    const uint32_t parameters = NOJU_MASTER_EDIT - 1;
+    if (r->edits & ~(parameters | NOJU_MASTER_EDIT)) return false;
+    if ((r->edits & NOJU_MASTER_EDIT) && (r->master < 0 || r->master > 100)) return false;
+    if (r->recall) {
+        if (r->edits & parameters) return false;
+        bool user = (unsigned)r->recall >= PRESET_USER && (unsigned)r->recall < PRESET_COUNT;
+        switch (r->operation) {
+        case NOJU_LOAD: return user || modula_noju_preset_name(r->recall);
+        case NOJU_SAVE: return user;
+        case NOJU_RESET: return r->recall == modula_noju_current_preset();
+        default: return false;
+        }
+    }
+    if (r->operation != NOJU_LOAD) return false;
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
+        if (!(r->edits & (UINT32_C(1) << i))) continue;
+        const noju_range *range = modula_noju_range(i + 1);
+        if (!range || r->values[i] < range->min || r->values[i] > range->max) return false;
+        unsigned wave_id = NOJU_PARAM_TONE_A_WAVEFORM + i % 2;
+        unsigned wave, cutoff;
+        if (!modula_noju_get_parameter(wave_id, &wave) ||
+            !modula_noju_get_parameter(NOJU_PARAM_TONE_A_CUTOFF_HZ + i % 2, &cutoff)) return false;
+        if (r->edits & (UINT32_C(1) << (wave_id - 1))) wave = r->values[wave_id - 1];
+        noju_edit_mode mode = modula_noju_mode(i + 1, wave, cutoff);
+        if (mode == NOJU_BYPASS || mode == NOJU_UNAVAILABLE) return false;
+    }
+    return true;
+}
+
 void win_noju_service(void) {
     AcquireSRWLockExclusive(&mailbox_lock);
     noju_control_request request = pending;
-    pending.edits = 0;
-    pending.recall = NOJU_PRESET_NONE;
+    pending = (noju_control_request){0};
     ReleaseSRWLockExclusive(&mailbox_lock);
-    if (!request.edits && request.recall == NOJU_PRESET_NONE) return;
+    if (!request.edits && !request.recall && request.operation == NOJU_LOAD) return;
 
     noju_control_snapshot snapshot = {0};
     tulip_win_amy_control_lock();
+    if (!valid_request(&request)) {
+        snapshot.invalid_request = true;
+        snapshot.recall_result = NOJU_RECALL_INVALID;
+        snapshot.storage_result = PRESET_INVALID;
+        for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
+            if (request.edits & (UINT32_C(1) << i)) snapshot.results[i] = NOJU_PARAM_INVALID;
+        publish(&snapshot);
+        tulip_win_amy_control_unlock();
+        return;
+    }
     if (request.recall != NOJU_PRESET_NONE) {
         if (request.operation == NOJU_SAVE)
             snapshot.storage_result = modula_noju_save(request.recall);
