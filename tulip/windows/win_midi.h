@@ -19,6 +19,7 @@ typedef struct {
 
 typedef struct {
     uint32_t input_dropped, output_dropped, output_sent, driver_errors;
+    uint32_t received, rx_errors, tx_errors, disconnects;
 } win_midi_stats;
 
 typedef enum {
@@ -76,6 +77,8 @@ void tulip_win_midi_release_notes(void);
 /* Modula routing. Main binds the existing audio-control wake for the
  * lifetime of the UI and control owner. UI submits; audio control applies. */
 void win_midi_bind_control(HANDLE control);
+void win_midi_request_panic(void);
+void win_midi_fence_notes(void (*request)(void), bool (*pending)(void));
 void win_midi_request_channel(unsigned channel);
 uint8_t win_midi_channel(void);
 void win_midi_service_channel(void);

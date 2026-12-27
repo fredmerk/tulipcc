@@ -1,20 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 #include "noju_view.h"
+#include "header.h"
 #include <string.h>
 #include <ctype.h>
 
 enum {
-    BACKGROUND = 0x12100e,
-    PANEL = 0x402b25, /* One RGB332 red step keeps the requested panel warm. */
-    BORDER = 0x796047,
-    AMBER = 0xffb65c,
-    CREAM = 0xf5d9b1,
-    MUTED_CREAM = 0xdbb688,
     PANEL_WIDTH = 322,
     PANEL_HEIGHT = 236,
     SLIDER_X = 130,
     SLIDER_WIDTH = 98,
-    SLIDER_HEIGHT = 4,
     VALUE_X = 230,
     VALUE_WIDTH = 84,
     FIRST_ROW_Y = 55,
@@ -38,11 +32,8 @@ static struct {
         lv_obj_t *readout;
     } slots[NOJU_CONTROL_COUNT];
     envelope_preview envelopes[2];
-    struct {
-        lv_obj_t *slider;
-        lv_obj_t *value;
-    } master;
-    lv_obj_t *preset, *user, *save, *reset, *minus, *plus, *bold[2], *filter[2];
+    modula_header bar;
+    lv_obj_t *user, *revert, *filter[2];
     lv_obj_t *dialog, *commit, *occupied, *name;
     bool confirm, save_failed;
     char title[24], options[PRESET_COUNT * 19];
@@ -70,73 +61,14 @@ static const slider_spec envelope[] = {
     {"Release", NOJU_PARAM_TONE_A_RELEASE_MS},
 };
 
-#define PALETTE_COLOR(rgb) LV_COLOR_MAKE(((rgb) >> 16) & 0xff, ((rgb) >> 8) & 0xff, (rgb) & 0xff)
-
-static const lv_style_const_prop_t track_props[] = {
-    LV_STYLE_CONST_BG_COLOR(PALETTE_COLOR(BORDER)),
-    LV_STYLE_CONST_BG_OPA(LV_OPA_COVER),
-    LV_STYLE_CONST_RADIUS(2),
-    LV_STYLE_CONST_PROPS_END,
-};
-/* The pinned LVGL initializer stores read-only style properties as void *. */
-static LV_STYLE_CONST_INIT(track_style, (void *)track_props);
-
-static const lv_style_const_prop_t indicator_props[] = {
-    LV_STYLE_CONST_BG_COLOR(PALETTE_COLOR(AMBER)),
-    LV_STYLE_CONST_BG_OPA(LV_OPA_COVER),
-    LV_STYLE_CONST_RADIUS(2),
-    LV_STYLE_CONST_PROPS_END,
-};
-static LV_STYLE_CONST_INIT(indicator_style, (void *)indicator_props);
-
-static const lv_style_const_prop_t knob_props[] = {
-    LV_STYLE_CONST_BG_COLOR(PALETTE_COLOR(CREAM)),
-    LV_STYLE_CONST_BG_OPA(LV_OPA_COVER),
-    LV_STYLE_CONST_RADIUS(3),
-    LV_STYLE_CONST_PAD_TOP(4),
-    LV_STYLE_CONST_PAD_BOTTOM(4),
-    LV_STYLE_CONST_PAD_LEFT(4),
-    LV_STYLE_CONST_PAD_RIGHT(4),
-    LV_STYLE_CONST_PROPS_END,
-};
-static LV_STYLE_CONST_INIT(knob_style, (void *)knob_props);
-
-static const lv_style_const_prop_t pressed_knob_props[] = {
-    LV_STYLE_CONST_BG_COLOR(PALETTE_COLOR(AMBER)),
-    LV_STYLE_CONST_PROPS_END,
-};
-static LV_STYLE_CONST_INIT(pressed_knob_style, (void *)pressed_knob_props);
-
-static lv_obj_t *label(lv_obj_t *parent, const char *text, int32_t x, int32_t y,
-                       const lv_font_t *font, uint32_t color) {
-    lv_obj_t *obj = lv_label_create(parent);
-    if (!obj) return NULL;
-    lv_obj_remove_style_all(obj);
-    if (font != &lv_font_montserrat_18) lv_obj_set_style_text_font(obj, font, 0);
-    if (color != CREAM) lv_obj_set_style_text_color(obj, lv_color_hex(color), 0);
-    lv_label_set_text_static(obj, text);
-    lv_obj_set_pos(obj, x, y);
-    return obj;
-}
-
-static void box_style(lv_obj_t *obj, uint32_t background, uint32_t border) {
-    lv_obj_remove_style_all(obj);
-    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(background), 0);
-    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(obj, lv_color_hex(border), 0);
-    lv_obj_set_style_border_width(obj, 1, 0);
-    lv_obj_set_style_radius(obj, 6, 0);
-}
-
 static lv_obj_t *panel(lv_obj_t *screen, const char *title, const char *tone, int32_t x, int32_t y) {
     lv_obj_t *obj = lv_obj_create(screen);
     if (!obj) return NULL;
-    box_style(obj, PANEL, BORDER);
+    header_box_style(obj, PANEL, BORDER);
     lv_obj_set_pos(obj, x, y);
     lv_obj_set_size(obj, PANEL_WIDTH, PANEL_HEIGHT);
-    lv_obj_t *tone_label = label(obj, tone, VALUE_X, 18, &lv_font_montserrat_12, AMBER);
-    if (!tone_label || !label(obj, title, 14, 11, &lv_font_montserrat_24, CREAM)) return NULL;
+    lv_obj_t *tone_label = header_label(obj, tone, VALUE_X, 18, &lv_font_montserrat_12, AMBER);
+    if (!tone_label || !header_label(obj, title, 14, 11, &lv_font_montserrat_24, CREAM)) return NULL;
     lv_obj_set_width(tone_label, VALUE_WIDTH);
     lv_obj_set_style_text_letter_space(tone_label, 2, 0);
     lv_obj_set_style_text_align(tone_label, LV_TEXT_ALIGN_RIGHT, 0);
@@ -145,26 +77,11 @@ static lv_obj_t *panel(lv_obj_t *screen, const char *title, const char *tone, in
 
 static lv_obj_t *slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width,
                         noju_parameter_id id) {
-    lv_obj_t *obj = lv_slider_create(parent);
+    lv_obj_t *obj = header_slider(parent, x, y, width);
     if (!obj) return NULL;
-    lv_obj_remove_style_all(obj);
-    lv_obj_set_pos(obj, x, y);
-    lv_obj_set_size(obj, width, SLIDER_HEIGHT);
-    lv_obj_set_ext_click_area(obj, 18);
-    lv_obj_add_style(obj, &track_style, LV_PART_MAIN);
-    lv_obj_add_style(obj, &indicator_style, LV_PART_INDICATOR);
-    lv_obj_add_style(obj, &knob_style, LV_PART_KNOB);
-    lv_obj_add_style(obj, &pressed_knob_style, LV_PART_KNOB | LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(BORDER), LV_PART_INDICATOR | LV_STATE_DISABLED);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(BORDER), LV_PART_KNOB | LV_STATE_DISABLED);
-    if (id) {
-        const noju_range *range = modula_noju_range(id);
-        lv_slider_set_range(obj, range->min - range->center, range->max - range->center);
-        lv_slider_set_value(obj, (int)modula_noju_initial(id) - range->center, LV_ANIM_OFF);
-    } else {
-        lv_slider_set_range(obj, 0, 100);
-        lv_slider_set_value(obj, 100, LV_ANIM_OFF);
-    }
+    const noju_range *range = modula_noju_range(id);
+    lv_slider_set_range(obj, range->min - range->center, range->max - range->center);
+    lv_slider_set_value(obj, (int)modula_noju_initial(id) - range->center, LV_ANIM_OFF);
     return obj;
 }
 
@@ -245,8 +162,8 @@ static void parameter_input(lv_event_t *event) {
 }
 
 static bool slider_row(lv_obj_t *parent, const slider_spec *spec, unsigned tone, int32_t center_y) {
-    lv_obj_t *caption = label(parent, spec->name, 14, center_y - 11, &lv_font_montserrat_18, CREAM);
-    lv_obj_t *value = label(parent, "", VALUE_X, center_y - 11, &lv_font_montserrat_18, CREAM);
+    lv_obj_t *caption = header_label(parent, spec->name, 14, center_y - 11, &lv_font_montserrat_18, CREAM);
+    lv_obj_t *value = header_label(parent, "", VALUE_X, center_y - 11, &lv_font_montserrat_18, CREAM);
     lv_obj_t *obj = slider(parent, SLIDER_X, center_y - SLIDER_HEIGHT / 2, SLIDER_WIDTH, spec->first_id + tone);
     if (!caption || !value || !obj) return false;
     lv_obj_set_width(value, VALUE_WIDTH);
@@ -263,23 +180,12 @@ static bool slider_row(lv_obj_t *parent, const slider_spec *spec, unsigned tone,
     return true;
 }
 
-static void style_dropdown_list(lv_obj_t *dropdown) {
-    lv_obj_t *list = lv_dropdown_get_list(dropdown);
-    lv_obj_set_style_bg_color(list, lv_color_hex(PANEL), 0);
-    lv_obj_set_style_border_color(list, lv_color_hex(BORDER), 0);
-    lv_obj_set_style_text_color(list, lv_color_hex(CREAM), 0);
-    lv_obj_set_style_text_font(list, &lv_font_montserrat_18, 0);
-    lv_obj_set_style_text_line_space(list, 12, 0);
-    lv_obj_set_style_bg_color(list, lv_color_hex(AMBER), LV_PART_SELECTED | LV_STATE_CHECKED);
-    lv_obj_set_style_text_color(list, lv_color_hex(BACKGROUND), LV_PART_SELECTED | LV_STATE_CHECKED);
-}
-
 static bool oscillator_controls(lv_obj_t *parent, unsigned tone) {
-    if (!label(parent, "Waveform", 14, FIRST_ROW_Y - 11, &lv_font_montserrat_18, CREAM))
+    if (!header_label(parent, "Waveform", 14, FIRST_ROW_Y - 11, &lv_font_montserrat_18, CREAM))
         return false;
     lv_obj_t *wave = lv_dropdown_create(parent);
     if (!wave) return false;
-    box_style(wave, BACKGROUND, BORDER);
+    header_box_style(wave, BACKGROUND, BORDER);
     lv_obj_set_pos(wave, SLIDER_X, FIRST_ROW_Y - 17);
     lv_obj_set_size(wave, VALUE_X + VALUE_WIDTH - SLIDER_X, 34);
     lv_obj_set_ext_click_area(wave, 3);
@@ -289,7 +195,7 @@ static bool oscillator_controls(lv_obj_t *parent, unsigned tone) {
     lv_obj_set_style_text_color(wave, lv_color_hex(CREAM), 0);
     lv_obj_set_style_text_color(wave, lv_color_hex(AMBER), LV_PART_INDICATOR);
     lv_dropdown_set_options_static(wave, "Sine\nTriangle\nPulse");
-    style_dropdown_list(wave);
+    header_dropdown_list(wave);
     unsigned slot = NOJU_PARAM_TONE_A_WAVEFORM + tone - 1;
     view.slots[slot].control = wave;
     lv_obj_add_event_cb(wave, parameter_input, LV_EVENT_VALUE_CHANGED, (void *)(uintptr_t)slot);
@@ -348,27 +254,14 @@ static bool tone_row(lv_obj_t *screen, bool tone_b, int32_t y) {
     lv_obj_t *env = panel(screen, "Envelope", tone, 686, y);
     if (!osc || !mix || !env || !oscillator_controls(osc, tone_b) || !envelope_controls(env, tone_b)) return false;
     lv_obj_t *toggle = view.filter[tone_b] = lv_button_create(mix);
-    box_style(toggle, BACKGROUND, BORDER);
+    header_box_style(toggle, BACKGROUND, BORDER);
     lv_obj_set_pos(toggle, 162, 5);
     lv_obj_set_size(toggle, 74, 34);
-    lv_obj_center(label(toggle, "Bypass", 0, 0, &lv_font_montserrat_18, AMBER));
+    lv_obj_center(header_label(toggle, "Bypass", 0, 0, &lv_font_montserrat_18, AMBER));
     lv_obj_add_event_cb(toggle, filter_input, LV_EVENT_CLICKED, NULL);
     for (unsigned i = 0; i < sizeof(mixer) / sizeof(mixer[0]); ++i)
         if (!slider_row(mix, &mixer[i], tone_b, FIRST_ROW_Y + i * ROW_STEP)) return false;
     return true;
-}
-
-static lv_obj_t *header_field(lv_obj_t *screen, const char *text, int32_t x, int32_t width, bool button) {
-    lv_obj_t *box = button ? lv_button_create(screen) : lv_obj_create(screen);
-    if (!box) return NULL;
-    box_style(box, PANEL, BORDER);
-    lv_obj_set_pos(box, x, 14);
-    lv_obj_set_size(box, width, 36);
-    if (!button) lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *caption = label(box, text, 0, 0, &lv_font_montserrat_18, CREAM);
-    if (!caption) return NULL;
-    lv_obj_center(caption);
-    return box;
 }
 
 static void caption(lv_obj_t *button, const char *text) {
@@ -399,7 +292,7 @@ static void select_index(unsigned index) {
         (view.sent.recall && view.sent.operation != NOJU_LOAD) ||
         (view.pending.recall && view.pending.operation != NOJU_LOAD)) return;
     view.index = index;
-    lv_dropdown_set_selected(view.preset, index);
+    lv_dropdown_set_selected(view.bar.preset, index);
     if (!slot_name(index)) {
         lv_label_set_text_fmt(view.browse, "%03u  %s", index, unavailable(index));
         return;
@@ -414,8 +307,8 @@ static void select_index(unsigned index) {
 static void preset_input(lv_event_t *event) {
     if (view.syncing) return;
     lv_obj_t *button = lv_event_get_target(event);
-    if (button == view.preset) select_index(lv_dropdown_get_selected(button));
-    else select_index((view.index + (button == view.minus ? PRESET_COUNT - 1 : 1)) % PRESET_COUNT);
+    if (button == view.bar.preset) select_index(lv_dropdown_get_selected(button));
+    else select_index((view.index + (button == view.bar.minus ? PRESET_COUNT - 1 : 1)) % PRESET_COUNT);
 }
 
 static void update_selector(bool directory_changed) {
@@ -426,27 +319,28 @@ static void update_selector(bool directory_changed) {
             used += lv_snprintf(view.options + used, sizeof(view.options) - used,
                                 "%s%03u  %s", i ? "\n" : "", i, name ? name : unavailable(i));
         }
-        lv_dropdown_set_options_static(view.preset, view.options);
+        lv_dropdown_set_options_static(view.bar.preset, view.options);
     }
-    if (!view.search) lv_dropdown_set_selected(view.preset, view.index);
+    if (!view.search) lv_dropdown_set_selected(view.bar.preset, view.index);
     unsigned id = view.state.preset;
     unsigned slot = id < PRESET_USER ? id - 1 : id;
     lv_snprintf(view.title, sizeof(view.title), "%03u  %s%s", slot, view.state.name,
                 view.state.edited ? "*" : "");
-    lv_dropdown_set_text(view.preset, "");
+    lv_dropdown_set_text(view.bar.preset, "");
     for (int i = 0; i < 2; ++i) {
-        lv_obj_set_style_text_font(view.bold[i],
+        lv_obj_set_style_text_font(view.bar.bold[i],
             lv_text_get_width(view.title, strlen(view.title), &lv_font_montserrat_18, 0) > 230 ?
                 &lv_font_montserrat_12 : &lv_font_montserrat_18, 0);
-        lv_label_set_text(view.bold[i], view.title);
-        lv_obj_align(view.bold[i], LV_ALIGN_CENTER, i, 0);
+        lv_label_set_text(view.bar.bold[i], view.title);
+        lv_obj_align(view.bar.bold[i], LV_ALIGN_CENTER, i, 0);
     }
-    lv_obj_set_state(view.save, LV_STATE_DISABLED, !view.state.edited);
+    lv_obj_set_state(view.bar.save, LV_STATE_DISABLED, !view.state.edited);
 }
 
 static void close_dialog(void) {
-    lv_obj_add_flag(view.dialog, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_delete_async(view.dialog);
+    lv_obj_t *shield = lv_obj_get_parent(view.dialog);
+    lv_obj_add_flag(shield, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_delete_async(shield);
     view.dialog = NULL;
 }
 
@@ -515,7 +409,7 @@ static void lookup(lv_event_t *event) {
     unsigned count = 0;
     if (!*query) {
         lv_label_set_text_static(view.hint, "Type a number or part of a name");
-        lv_dropdown_set_selected(view.preset, view.index);
+        lv_dropdown_set_selected(view.bar.preset, view.index);
     } else if (strspn(query, "0123456789") == strlen(query)) {
         unsigned n = 0;
         for (; *query && n < PRESET_COUNT; ++query) n = 10 * n + (*query - '0');
@@ -535,7 +429,7 @@ static void lookup(lv_event_t *event) {
     }
     if (count) {
         const char *name = slot_name(view.match);
-        lv_dropdown_set_selected(view.preset, view.match);
+        lv_dropdown_set_selected(view.bar.preset, view.match);
         lv_label_set_text_fmt(view.hint, "%03u  %s", view.match, name ? name : unavailable(view.match));
     }
     lv_obj_set_state(view.next, LV_STATE_DISABLED, count < 2);
@@ -547,10 +441,12 @@ static void finish_search(lv_event_t *event) {
     bool cancel = lv_event_get_code(event) == LV_EVENT_CANCEL || lv_event_get_target(event) == view.cancel;
     unsigned slot = view.match;
     if (!cancel && slot >= PRESET_COUNT) return;
-    lv_dropdown_close(view.preset);
+    lv_dropdown_close(view.bar.preset);
     if (!cancel) select_index(slot);
-    else lv_dropdown_set_selected(view.preset, view.index);
+    else lv_dropdown_set_selected(view.bar.preset, view.index);
 }
+
+static void user_action(lv_event_t *event);
 
 static void search_panel(lv_event_t *event) {
     if (lv_event_get_code(event) == LV_EVENT_CANCEL) {
@@ -562,12 +458,12 @@ static void search_panel(lv_event_t *event) {
         return;
     }
     if (view.search) return;
-    lv_dropdown_set_selected(view.preset, view.index);
+    lv_dropdown_set_selected(view.bar.preset, view.index);
     lv_obj_t *panel = view.search = lv_obj_create(lv_screen_active());
-    box_style(panel, BACKGROUND, BORDER);
+    header_box_style(panel, BACKGROUND, BORDER);
     lv_obj_set_pos(panel, 458, 54);
     lv_obj_set_size(panel, 552, 508);
-    label(panel, "FIND PRESET", 20, 16, &lv_font_montserrat_24, AMBER);
+    header_label(panel, "FIND PRESET", 20, 16, &lv_font_montserrat_24, AMBER);
     view.query = lv_textarea_create(panel);
     lv_textarea_set_one_line(view.query, true);
     lv_textarea_set_max_length(view.query, NOJU_NAME);
@@ -575,10 +471,12 @@ static void search_panel(lv_event_t *event) {
     lv_obj_set_pos(view.query, 18, 60);
     lv_obj_set_size(view.query, 286, 52);
     lv_obj_add_state(view.query, LV_STATE_FOCUSED);
-    view.hint = label(panel, "", 20, 134, &lv_font_montserrat_18, CREAM);
-    view.next = header_field(panel, "Next", 314, 96, true);
-    view.go = header_field(panel, "Select", 420, 112, true);
-    view.cancel = header_field(panel, "Cancel", 420, 112, true);
+    view.hint = header_label(panel, "", 20, 134, &lv_font_montserrat_18, CREAM);
+    view.revert = header_field(panel, "Revert to saved", 224, 184);
+    lv_obj_add_event_cb(view.revert, user_action, LV_EVENT_CLICKED, NULL);
+    view.next = header_field(panel, "Next", 314, 96);
+    view.go = header_field(panel, "Select", 420, 112);
+    view.cancel = header_field(panel, "Cancel", 420, 112);
     lv_obj_set_y(view.next, 64);
     lv_obj_set_y(view.go, 64);
     lv_obj_set_height(view.next, 44);
@@ -618,20 +516,28 @@ bool modula_noju_view_key(const char *text, int key) {
 
 static void user_action(lv_event_t *event) {
     if (!view.state.preset || view.sent.recall || view.pending.recall || view.dialog) return;
-    if (lv_event_get_target(event) == view.reset) {
+    if (lv_event_get_target(event) == view.revert) {
+        lv_dropdown_close(view.bar.preset);
         view.pending = (noju_control_request){.operation = NOJU_RESET, .recall = view.state.preset,
                                              .generation = view.state.generation};
-        lv_label_set_text_static(view.status, "Resetting...");
+        lv_label_set_text_static(view.status, "Reverting...");
         return;
     }
     if (!view.state.edited || view.sent.edits || view.pending.edits ||
         view.sent.filter_mask || view.pending.filter_mask) return;
-    view.dialog = lv_obj_create(lv_screen_active());
-    box_style(view.dialog, BACKGROUND, BORDER);
-    lv_obj_set_size(view.dialog, 1024, 600);
-    label(view.dialog, "SAVE PRESET", 52, 36, &lv_font_montserrat_36, AMBER);
-    label(view.dialog, "Destination", 54, 116, &lv_font_montserrat_18, MUTED_CREAM);
-    label(view.dialog, "Name   /   12 characters", 386, 116, &lv_font_montserrat_18, MUTED_CREAM);
+    // Keep the bar visible but intercept underlying gestures. PANIC lives
+    // independently on the top layer and does not disturb text focus.
+    lv_obj_t *shield = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(shield);
+    lv_obj_remove_flag(shield, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(shield, 1024, 600);
+    view.dialog = lv_obj_create(shield);
+    header_box_style(view.dialog, BACKGROUND, BORDER);
+    lv_obj_set_pos(view.dialog, 0, 64);
+    lv_obj_set_size(view.dialog, 1024, 536);
+    header_label(view.dialog, "SAVE PRESET", 52, 36, &lv_font_montserrat_36, AMBER);
+    header_label(view.dialog, "Destination", 54, 116, &lv_font_montserrat_18, MUTED_CREAM);
+    header_label(view.dialog, "Name   /   12 characters", 386, 116, &lv_font_montserrat_18, MUTED_CREAM);
     view.user = lv_dropdown_create(view.dialog);
     char slots[PRESET_USER * 4 + 1];
     for (unsigned i = 0; i < PRESET_USER; ++i)
@@ -641,9 +547,9 @@ static void user_action(lv_event_t *event) {
     lv_dropdown_set_selected(view.user, (unsigned)view.state.preset >= PRESET_USER ? view.state.preset - PRESET_USER : 0);
     lv_obj_set_pos(view.user, 52, 150);
     lv_obj_set_size(view.user, 154, 54);
-    style_dropdown_list(view.user);
+    header_dropdown_list(view.user);
     lv_obj_add_event_cb(view.user, destination, LV_EVENT_VALUE_CHANGED, NULL);
-    view.occupied = label(view.dialog, "", 54, 222, &lv_font_montserrat_18, AMBER);
+    view.occupied = header_label(view.dialog, "", 54, 222, &lv_font_montserrat_18, AMBER);
     view.name = lv_textarea_create(view.dialog);
     lv_textarea_set_one_line(view.name, true);
     lv_textarea_set_max_length(view.name, NOJU_NAME);
@@ -654,12 +560,12 @@ static void user_action(lv_event_t *event) {
     lv_obj_add_state(view.name, LV_STATE_FOCUSED);
     lv_obj_add_event_cb(view.name, destination, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_t *kb = keyboard(view.dialog, view.name);
-    lv_obj_set_size(kb, 986, 294);
+    lv_obj_set_size(kb, 986, 252);
     lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, -18);
     lv_obj_add_event_cb(kb, dialog_action, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(kb, dialog_action, LV_EVENT_CANCEL, NULL);
-    lv_obj_t *cancel = header_field(view.dialog, "Cancel", 578, 120, true);
-    view.commit = header_field(view.dialog, "Save", 718, 154, true);
+    lv_obj_t *cancel = header_field(view.dialog, "Cancel", 578, 120);
+    view.commit = header_field(view.dialog, "Save", 718, 154);
     lv_obj_set_pos(cancel, 734, 32);
     lv_obj_set_pos(view.commit, 864, 32);
     lv_obj_set_size(cancel, 106, 48);
@@ -668,53 +574,6 @@ static void user_action(lv_event_t *event) {
     lv_obj_add_event_cb(view.commit, dialog_action, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(cancel, dialog_action, LV_EVENT_CLICKED, NULL);
     destination(NULL);
-}
-
-static bool user_controls(lv_obj_t *screen) {
-    view.save = header_field(screen, LV_SYMBOL_SAVE, 770, 64, true);
-    view.reset = header_field(screen, "Reset", 674, 86, true);
-    if (!view.save || !view.reset) return false;
-    lv_obj_set_y(view.save, 562);
-    lv_obj_set_y(view.reset, 562);
-    lv_obj_set_ext_click_area(view.save, 2);
-    lv_obj_set_style_bg_color(view.save, lv_color_hex(BORDER), 0);
-    lv_obj_set_style_bg_color(view.save, lv_color_hex(PANEL), LV_STATE_DISABLED);
-    lv_obj_set_style_opa(view.save, LV_OPA_50, LV_STATE_DISABLED);
-    lv_obj_add_state(view.save, LV_STATE_DISABLED);
-    lv_obj_add_event_cb(view.save, user_action, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(view.reset, user_action, LV_EVENT_CLICKED, NULL);
-    return true;
-}
-
-static bool preset_control(lv_obj_t *screen) {
-    view.preset = lv_dropdown_create(screen);
-    if (!view.preset) return false;
-    box_style(view.preset, AMBER, BORDER);
-    lv_obj_set_pos(view.preset, 166, 12);
-    lv_obj_set_size(view.preset, 236, 40);
-    lv_obj_set_style_pad_ver(view.preset, 6, 0);
-    lv_obj_set_style_text_align(view.preset, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(view.preset, lv_color_hex(BACKGROUND), 0);
-    lv_obj_set_style_bg_color(view.preset, lv_color_hex(BORDER), LV_STATE_DISABLED);
-    lv_obj_set_style_text_color(view.preset, lv_color_hex(CREAM), LV_STATE_DISABLED);
-    lv_dropdown_set_symbol(view.preset, NULL);
-    lv_dropdown_set_options_static(view.preset, "000  Init");
-    for (unsigned i = 0; i < 2; ++i)
-        view.bold[i] = label(view.preset, "", 0, 0, &lv_font_montserrat_18, BACKGROUND);
-    view.minus = header_field(screen, LV_SYMBOL_MINUS, 122, 40, true);
-    view.plus = header_field(screen, LV_SYMBOL_PLUS, 406, 40, true);
-    lv_obj_add_event_cb(view.minus, preset_input, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(view.plus, preset_input, LV_EVENT_CLICKED, NULL);
-    lv_dropdown_set_text(view.preset, "Unavailable");
-    style_dropdown_list(view.preset);
-    lv_obj_t *list = lv_dropdown_get_list(view.preset);
-    lv_obj_set_style_max_height(list, 508, 0);
-    lv_obj_set_style_min_width(list, 280, 0);
-    lv_obj_set_style_text_line_space(list, 19, 0);
-    lv_obj_add_event_cb(view.preset, search_panel, LV_EVENT_READY, NULL);
-    lv_obj_add_event_cb(view.preset, search_panel, LV_EVENT_CANCEL, NULL);
-    lv_obj_add_event_cb(view.preset, preset_input, LV_EVENT_VALUE_CHANGED, NULL);
-    return true;
 }
 
 static void queue_master(int32_t value) {
@@ -729,8 +588,8 @@ static void queue_master(int32_t value) {
 
 static void master_input(lv_event_t *event) {
     if (view.syncing || nested_pointer_edit(event)) return;
-    queue_master(lv_slider_get_value(view.master.slider));
-    lv_slider_set_value(view.master.slider, view.state.master, LV_ANIM_OFF);
+    queue_master(lv_slider_get_value(view.bar.master.slider));
+    lv_slider_set_value(view.bar.master.slider, view.state.master, LV_ANIM_OFF);
 }
 
 static void master_reset(lv_event_t *event) {
@@ -738,46 +597,8 @@ static void master_reset(lv_event_t *event) {
     queue_master(100);
 }
 
-static bool header(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t **midi_channel) {
-    if (!label(screen, "NOJU", 16, 11, &lv_font_montserrat_36, CREAM) ||
-        !preset_control(screen) ||
-        !label(screen, "MIDI In", 456, 23, &lv_font_montserrat_18, CREAM) ||
-        !(*midi_input = header_field(screen, "Unassigned", 530, 121, true)) ||
-        !label(screen, "Ch", 666, 23, &lv_font_montserrat_18, CREAM) ||
-        !label(screen, "Master", 763, 23, &lv_font_montserrat_18, CREAM)) return false;
-
-    lv_obj_t *channel = *midi_channel = lv_dropdown_create(screen);
-    if (!channel) return false;
-    box_style(channel, PANEL, BORDER);
-    lv_obj_set_pos(channel, 695, 14);
-    lv_obj_set_size(channel, 58, 36);
-    lv_obj_set_style_pad_ver(channel, 6, 0);
-    lv_obj_set_style_text_align(channel, LV_TEXT_ALIGN_CENTER, 0);
-    lv_dropdown_set_symbol(channel, NULL);
-    style_dropdown_list(channel);
-
-    view.master.slider = slider(screen, 841, 30, 76, 0);
-    view.master.value = label(screen, "100%", 924, 23, &lv_font_montserrat_18, CREAM);
-    lv_obj_t *reset = header_field(screen, LV_SYMBOL_REFRESH, 973, 35, true);
-    if (!view.master.slider || !view.master.value || !reset) return false;
-    lv_obj_add_event_cb(view.master.slider, master_input, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_event_cb(view.master.slider, master_input, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(view.master.slider, master_input, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(view.master.slider, master_input, LV_EVENT_PRESS_LOST, NULL);
-    lv_obj_add_event_cb(reset, master_reset, LV_EVENT_CLICKED, NULL);
-    lv_obj_set_width(view.master.value, 47);
-    lv_obj_set_style_text_align(view.master.value, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_ext_click_area(reset, 3);
-    lv_obj_set_style_bg_color(reset, lv_color_hex(BORDER), LV_STATE_PRESSED);
-    lv_obj_t *rule = lv_obj_create(screen);
-    if (!rule) return false;
-    box_style(rule, BORDER, BORDER);
-    lv_obj_set_pos(rule, 16, 62);
-    lv_obj_set_size(rule, 992, 1);
-    return true;
-}
-
-bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t **midi_channel) {
+bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t **midi_channel,
+                             void (*panic)(void)) {
     memset(&view, 0, sizeof(view));
     view.state.master = 100;
     lv_obj_remove_style_all(screen);
@@ -786,19 +607,32 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_style_text_font(screen, &lv_font_montserrat_18, 0);
     lv_obj_set_style_text_color(screen, lv_color_hex(CREAM), 0);
-    if (!header(screen, midi_input, midi_channel) ||
-        !tone_row(screen, false, 76) || !tone_row(screen, true, 324)) return false;
-    view.browse = label(screen, "MODULA", 470, 570, &lv_font_montserrat_18, AMBER);
+    const modula_module_descriptor *instrument = modula_module_at(0);
+    if (!instrument || !modula_header_create(&view.bar, screen, &instrument->mark,
+                                              midi_input, midi_channel, panic)) return false;
+    lv_obj_add_event_cb(view.bar.save, user_action, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(view.bar.minus, preset_input, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(view.bar.plus, preset_input, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(view.bar.preset, search_panel, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(view.bar.preset, search_panel, LV_EVENT_CANCEL, NULL);
+    lv_obj_add_event_cb(view.bar.preset, preset_input, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(view.bar.master.slider, master_input, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(view.bar.master.slider, master_input, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(view.bar.master.slider, master_input, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(view.bar.master.slider, master_input, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(view.bar.restore_volume, master_reset, LV_EVENT_CLICKED, NULL);
+    if (!tone_row(screen, false, 76) || !tone_row(screen, true, 324)) return false;
+    view.browse = header_label(screen, "MODULA", 470, 570, &lv_font_montserrat_18, AMBER);
     lv_obj_set_width(view.browse, 192);
     lv_obj_set_style_text_align(view.browse, LV_TEXT_ALIGN_CENTER, 0);
-    view.status = label(screen, "Waiting for instrument", 16, 572, &lv_font_montserrat_18, MUTED_CREAM);
-    view.edited = label(screen, "", 848, 572, &lv_font_montserrat_18, MUTED_CREAM);
-    if (!view.status || !view.edited || !user_controls(screen)) return false;
+    view.status = header_label(screen, "Waiting for instrument", 16, 572, &lv_font_montserrat_18, MUTED_CREAM);
+    view.edited = header_label(screen, "", 848, 572, &lv_font_montserrat_18, MUTED_CREAM);
+    if (!view.status || !view.edited) return false;
     lv_obj_set_width(view.status, 448);
     lv_label_set_long_mode(view.status, LV_LABEL_LONG_CLIP);
     lv_obj_set_width(view.edited, 160);
     lv_obj_set_style_text_align(view.edited, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_add_state(view.preset, LV_STATE_DISABLED);
+    lv_obj_add_state(view.bar.preset, LV_STATE_DISABLED);
     for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
         lv_obj_add_state(view.slots[i].control, LV_STATE_DISABLED);
         if (view.slots[i].readout) lv_obj_add_state(view.slots[i].readout, LV_STATE_DISABLED);
@@ -877,18 +711,18 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     if (!state->preset) {
         status = "Instrument unavailable.";
         view.pending = (noju_control_request){0};
-        for (int i = 0; i < 2; ++i) lv_label_set_text_static(view.bold[i], "");
-        lv_obj_add_state(view.save, LV_STATE_DISABLED);
-        lv_dropdown_set_text(view.preset, "Unavailable");
-        lv_obj_add_state(view.preset, LV_STATE_DISABLED);
+        for (int i = 0; i < 2; ++i) lv_label_set_text_static(view.bar.bold[i], "");
+        lv_obj_add_state(view.bar.save, LV_STATE_DISABLED);
+        lv_dropdown_set_text(view.bar.preset, "Unavailable");
+        lv_obj_add_state(view.bar.preset, LV_STATE_DISABLED);
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
             if (view.slots[i].readout) lv_label_set_text_static(view.slots[i].readout, "-");
         }
     } else {
         bool refresh_envelope[2] = {false, false};
         if (!prior.preset) {
-            lv_dropdown_set_text(view.preset, NULL);
-            lv_obj_remove_state(view.preset, LV_STATE_DISABLED);
+            lv_dropdown_set_text(view.bar.preset, NULL);
+            lv_obj_remove_state(view.bar.preset, LV_STATE_DISABLED);
         }
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
             if (prior.preset && prior.values[i] == state->values[i]) continue;
@@ -947,8 +781,8 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     if (state->filter_failed) status = "Filter busy. Try again.";
     if (state->invalid_request) status = "Invalid control request. No changes applied.";
     if (prior.master != state->master) {
-        lv_slider_set_value(view.master.slider, state->master, LV_ANIM_OFF);
-        lv_label_set_text_fmt(view.master.value, "%u%%", (unsigned)state->master);
+        lv_slider_set_value(view.bar.master.slider, state->master, LV_ANIM_OFF);
+        lv_label_set_text_fmt(view.bar.master.value, "%u%%", (unsigned)state->master);
     }
     if (lv_label_get_text(view.status) != status) lv_label_set_text_static(view.status, status);
     if (ack) view.sent = (noju_control_request){0};

@@ -3,6 +3,7 @@
 #include "win_noju.h"
 #include "../shared/modula/midi_short.h"
 #include "amy.h"
+#include "amy_voice_control.h"
 #include "amy_midi.h"
 #include <string.h>
 #include <windows.h>
@@ -80,7 +81,25 @@ uint8_t win_midi_channel(void) {
     return (uint8_t)InterlockedCompareExchange(&active_channel, 0, 0);
 }
 
+void win_midi_request_panic(void) {
+    win_midi_fence_notes(amy_voice_request_panic, amy_voice_panic_pending);
+    if (control_wake) SetEvent(control_wake);
+}
+
 void win_midi_service_channel(void) {
+    if (amy_voice_panic_pending()) {
+        tulip_win_amy_control_lock();
+        memset(key_sources, 0, sizeof(key_sources));
+        pedal_sources = 0;
+        bool complete = amy_voice_service_panic();
+        tulip_win_amy_control_unlock();
+        if (!complete) {
+            // Control thread only. Yield to the renderer, then recheck stop first.
+            Sleep(1);
+            if (control_wake) SetEvent(control_wake);
+            return;
+        }
+    }
     LONG channel = InterlockedExchange(&requested_channel, -1);
     if (channel < 0 || channel == win_midi_channel()) return;
     tulip_win_amy_control_lock();

@@ -4,6 +4,12 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    char suffix[3];
+    uint32_t accent;
+} modula_mark;
 
 enum {
     MODULA_MODULE_STATE_CAPACITY = 1024,
@@ -22,6 +28,7 @@ typedef struct {
     /* False keeps the module active, for example when a bounded engine lock
      * cannot be acquired. The owner may retry or retain it. */
     bool (*deactivate)(unsigned char *state);
+    modula_mark mark;
 } modula_module_descriptor;
 
 typedef enum {

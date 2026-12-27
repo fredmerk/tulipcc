@@ -4,6 +4,7 @@
 #include "display.h"
 #include "modula_ui/midi_input_view.h"
 #include "modula_ui/noju_view.h"
+#include "modula_ui/header.h"
 #include "win_midi.h"
 #include "win_noju.h"
 
@@ -15,8 +16,13 @@ static modula_midi_inputs midi_inputs;
 static void exchange_midi_inputs(lv_timer_t *timer) {
     (void)timer;
     modula_midi_change_status status;
-    if (win_midi_read_input_change(&status, &midi_inputs))
+    if (win_midi_read_input_change(&status, &midi_inputs)) {
         modula_midi_input_view_sync(&midi_inputs, &status);
+        win_midi_stats s = win_midi_get_stats();
+        modula_header_midi(status.active_state, (modula_midi_counters){
+            s.received, s.output_sent, s.input_dropped, s.output_dropped,
+            s.rx_errors, s.tx_errors, s.disconnects}, lv_tick_get());
+    }
 }
 
 static void exchange_controls(lv_timer_t *timer) {
@@ -50,7 +56,7 @@ bool native_lvgl_init(bool report_volume) {
     tfb_active = 0;
     lv_obj_t *midi_button, *midi_channel;
     lv_obj_t *screen = lv_screen_active();
-    if (!modula_noju_view_create(screen, &midi_button, &midi_channel) ||
+    if (!modula_noju_view_create(screen, &midi_button, &midi_channel, win_midi_request_panic) ||
         !modula_midi_input_view_create(screen, midi_button, midi_channel,
                                        win_midi_refresh_inputs, win_midi_request_input,
                                        win_midi_request_channel)) return false;

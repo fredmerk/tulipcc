@@ -30,6 +30,7 @@
 #include "amy.h"
 #include "win_console.h"
 #include "win_midi.h"
+#include "amy_voice_control.h"
 #include "win_noju.h"
 #include "modula/module.h"
 #include "native_storage.h"
@@ -75,7 +76,7 @@ extern int8_t unix_display_flag;
 
 static void service_native_controls(void) {
     win_midi_service_channel();
-    win_noju_service();
+    if (!amy_voice_panic_pending()) win_noju_service();
 }
 extern SDL_Window *window; // global in unix_display.c; NULL when headless
 

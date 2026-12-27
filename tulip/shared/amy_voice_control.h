@@ -61,6 +61,11 @@ typedef struct {
 amy_edit_result amy_voice_recall(amy_voice_patch *patch, const amy_voice_target targets[AMY_EDIT_SLOTS]);
 amy_edit_result amy_voice_filter(unsigned lane, bool enabled);
 amy_edit_result amy_voice_apply(const amy_voice_edit *edit);
+/* Any producer may latch a cut. Only the serialized owner services it,
+ * after fencing stale input. Retry on contention before admitting fresh notes. */
+void amy_voice_request_panic(void);
+bool amy_voice_panic_pending(void);
+bool amy_voice_service_panic(void);
 bool amy_voice_close(void);
 
 #endif

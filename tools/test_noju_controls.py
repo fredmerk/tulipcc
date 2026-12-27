@@ -46,8 +46,11 @@ def run(configuration):
         "-I" + str(lvgl), "-I" + str(lvgl / "lvgl/src"),
     ]
     subprocess.run([*compile_command, str(ROOT / "tools/test_noju_controls.c"),
+                    "-Wl,--wrap=lv_malloc_core,--wrap=lv_realloc_core,--wrap=lv_free_core",
                     "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)
     run_with_evidence([str(executable)], (
+        b"PASS: NO-JU and NO-55 RGB332, PANIC touch, MIDI pulses, losses and review",
+        b"PASS: PANIC during blocked Save",
         b"PASS: circular 128 slots, numeric and duplicate name lookup",
         b"PASS: Save completion survives MIDI before LVGL read",
         b"PASS: unified selector, named Save and MIDI programs",
@@ -69,6 +72,7 @@ def run(configuration):
     subprocess.run([*compile_command, "-DWIN_MIDI_RENDER_TEST", str(ROOT / "tools/test_win_midi.c"),
                     "@" + str(midi_response), "-o", str(midi_executable)], cwd=WINDOWS, env=env, check=True)
     for mode, marker in (
+        ("--panic-fence", b"PASS: PANIC queued, in flight, stalled WinMM, new input and removal"),
         ("--input-change-audio", b"PASS: MIDI popup selection, pending and active readback, rejection and failure, and PCM release"),
         ("--combined-midi-load", b"PASS: combined port and channel changes, repeated assignments, queue continuity, disconnect and restart"),
         ("--loss-release-during-failed-cleanup", b"PASS: confirmed input loss releases PCM before blocked reset or unconfirmed close"),

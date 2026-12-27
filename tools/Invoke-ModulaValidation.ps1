@@ -154,7 +154,7 @@ try {
         'WinMmCliTests.test_rejects_invalid_invocations', 'WinMmCliTests.test_standalone_opt_in')
     if ($Profile -eq 'Quick') {
         Invoke-ValidationStep $run 'midi-cli' $python ($cli + 'WinMmCliTests.test_default') @('^Ran 6 tests in ', '^OK$')
-        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$', '^PASS: ROBUSTNESS-001 boundaries and recovery$', '^PASS: NOJU live edits on both tones, held and sustained$', '^PASS: 16 live factory pairs, pedal, tails and rapid recall$') -Requires $debugBuild
+        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$', '^PASS: ROBUSTNESS-001 boundaries and recovery$', '^PASS: NOJU live edits on both tones, held and sustained$', '^PASS: PANIC PCM, contention, saturation, tails and fresh notes$', '^PASS: 16 live factory pairs, pedal, tails and rapid recall$') -Requires $debugBuild
     } else {
         Invoke-ValidationStep $run 'result-contract' $ps ($psFlags + 'tools/Test-ModulaValidation.ps1') @(
             '^Validation result contract passed\.$')
@@ -167,6 +167,8 @@ try {
         }
         foreach ($config in 'debug', 'release') {
             Invoke-ValidationStep $run "noju-$config" $python @('tools/test_noju_controls.py', $config) @(
+                '^PASS: NO-JU and NO-55 RGB332, PANIC touch, MIDI pulses, losses and review$',
+                '^PASS: PANIC during blocked Save$', '^PASS: WinMM scenario --panic-fence$',
                 '^PASS: circular 128 slots, numeric and duplicate name lookup$',
                 '^PASS: Save completion survives MIDI before LVGL read$',
                 '^PASS: live pitch, waveform dependencies and ADSR on sustained voices$', '^PASS: unified selector, named Save and MIDI programs$', '^PASS: 24 widgets,', '^PASS: WinMM scenario --input-change-audio$',

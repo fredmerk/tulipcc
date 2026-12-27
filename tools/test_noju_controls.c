@@ -5,6 +5,8 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include "amy.h"
+#include "amy_voice_control.h"
+#include "modula_ui/header.h"
 #include "display.h"
 #include "modula/module.h"
 #include "modula_ui/midi_input_view.h"
@@ -57,7 +59,7 @@ static DWORD WINAPI control_owner(void *unused) {
         if (wait == WAIT_OBJECT_0) return 0;
         assert(wait == WAIT_OBJECT_0 + 1 || wait == WAIT_TIMEOUT);
         win_midi_service_channel();
-        win_noju_service();
+        if (!amy_voice_panic_pending()) win_noju_service();
     }
 }
 
@@ -215,6 +217,9 @@ static lv_obj_t *visible_label(lv_obj_t *parent, const char *text) {
     return NULL;
 }
 
+static void capture(const char *name);
+static void panic_touch(void);
+
 static void test_midi_input_view(void) {
     HANDLE ready, worker;
     assert(win_midi_begin(-1, -1, true, &ready, &worker));
@@ -243,6 +248,14 @@ static void test_midi_input_view(void) {
     midi.active_revision = fixture.revision;
     modula_midi_input_view_sync(&fixture, &midi);
     assert(visible_label(screen, "Active input 1: Opened keyboard"));
+    panic_touch();
+    strcpy(fixture.active_name, "Long MIDI keyboard and control surface 0123456789");
+    --fixture.revision;
+    modula_midi_input_view_sync(&fixture, &midi);
+    modula_header_midi(MODULA_MIDI_ACTIVE, (modula_midi_counters){0}, lv_tick_get());
+    capture("midi");
+    assert(lv_obj_get_width(lv_obj_get_child(find_widget(screen, &lv_button_class, 575, 30), 0)) <= 138);
+    strcpy(fixture.active_name, "Opened keyboard");
     --fixture.revision;
     strcpy(fixture.names[1], "Different input at the old index");
     modula_midi_input_view_sync(&fixture, &midi);
@@ -685,23 +698,156 @@ static void test_active_sliders(void) {
     assert(pick_preset(NOJU_PRESET_INIT).preset == NOJU_PRESET_INIT);
 }
 
-static noju_control_snapshot press_action(int x) {
-    lv_obj_t *button = find_widget(lv_screen_active(), &lv_button_class, x, 580);
-    assert(button);
-    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
-    return accept_batch();
+// Native LVGL uses libc (lv_mem_monitor reports zero). Count usable heap
+// bytes at its three allocator entry points in the linked probe only.
+#include <malloc.h>
+static size_t lv_bytes, lv_peak;
+void *__real_lv_malloc_core(size_t n);
+void *__real_lv_realloc_core(void *p, size_t n);
+void __real_lv_free_core(void *p);
+static void *record_alloc(void *p, size_t old) {
+    if (p) {
+        lv_bytes = lv_bytes - old + _msize(p);
+        if (lv_bytes > lv_peak) lv_peak = lv_bytes;
+    }
+    return p;
+}
+void *__wrap_lv_malloc_core(size_t n) { return record_alloc(__real_lv_malloc_core(n), 0); }
+void *__wrap_lv_realloc_core(void *p, size_t n) {
+    size_t old = p ? _msize(p) : 0;
+    return record_alloc(__real_lv_realloc_core(p, n), old);
+}
+void __wrap_lv_free_core(void *p) {
+    if (p) lv_bytes -= _msize(p);
+    __real_lv_free_core(p);
 }
 
 static void capture(const char *name) {
     const char *dir = getenv("MODULA_CAPTURE");
-    if (!dir) return;
     lv_refr_now(NULL);
+    printf("LVGL %s used=%u peak=%u\n", name, (unsigned)lv_bytes, (unsigned)lv_peak);
+    if (!dir) return;
     char path[MAX_PATH];
     snprintf(path, sizeof(path), "%s/%s.rgb332", dir, name);
     FILE *file = fopen(path, "wb");
     assert(file && fwrite(bg, 1, H_RES * V_RES, file) == H_RES * V_RES);
     fclose(file);
 }
+
+static void tap(int x, int y) {
+    lv_obj_update_layout(lv_screen_active());
+    lv_obj_update_layout(lv_layer_top());
+    lv_indev_t *device = lv_indev_get_next(NULL);
+    pointer_at(device, x, y, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, x, y, LV_INDEV_STATE_RELEASED);
+}
+
+static void panic_touch(void) {
+    noju_control_snapshot prior = snapshot();
+    chord(true);
+    render(10);
+    assert(audible_block());
+    tap(982, 30);
+    assert(!audible_block());
+    for (int i = 0; amy_voice_panic_pending(); ++i) {
+        assert(i < 2000);
+        Sleep(1);
+    }
+    assert(!audible_block());
+    noju_control_snapshot after = snapshot();
+    assert(after.revision == prior.revision && after.master == prior.master &&
+           after.preset == prior.preset && after.edited == prior.edited);
+}
+
+static void check_mark(unsigned accent) {
+    lv_refr_now(NULL);
+    unsigned prefix = 0, suffix = 0;
+    for (unsigned y = 14; y < 49; ++y)
+        for (unsigned x = 14; x < 110; ++x) {
+            uint8_t pixel = bg[y * H_RES + x];
+            if (x < 57 && pixel == 0) { assert(x > 14 && x < 56); ++prefix; }
+            if (pixel == accent) { assert(x > 65 && x < 109 && y > 17 && y < 46); ++suffix; }
+        }
+    assert(prefix > 100 && suffix > 90 && bg[16 * H_RES + 62] == 250);
+    // Weighted RGB332 luma difference at simulated half brightness.
+    int light = 54 * 255 + 183 * 218 + 19 * 170;
+    int ink = 54 * (accent >> 5) * 255 / 7 + 183 * ((accent >> 2) & 7) * 255 / 7 +
+              19 * (accent & 3) * 85;
+    assert((light - ink) / 512 >= 64);
+}
+
+static void led(modula_midi_input_state state, modula_midi_counters c, uint32_t t, unsigned pixel) {
+    modula_header_midi(state, c, t);
+    lv_refr_now(NULL);
+    assert(bg[35 * H_RES + 673] == pixel);
+}
+
+static void test_header(void) {
+    const modula_mark *ju = &modula_module_at(0)->mark;
+    assert(!strcmp(ju->suffix, "JU"));
+    check_mark(168);
+    assert(!modula_header_mark(&(modula_mark){"A", 0}));
+    assert(!modula_header_mark(&(modula_mark){{'A','A','A'}, 0}));
+    assert(!modula_header_mark(&(modula_mark){"5a", 0}));
+    assert(modula_header_mark(&(modula_mark){"55", 0x004080}));
+    check_mark(10);
+    assert(modula_header_mark(ju));
+    lv_obj_t *stop = find_widget(lv_layer_top(), &lv_button_class, 982, 30);
+    assert(stop && lv_obj_get_width(stop) >= 68 && lv_obj_get_height(stop) >= 40);
+    assert(visible_label(stop, "PANIC"));
+    assert(!visible_label(lv_screen_active(), "Reset"));
+    chord(true);
+    render(8);
+    tap(943, 30);
+    assert(audible_block());
+    tap(982, 30);
+    assert(!audible_block());
+
+    modula_midi_counters c = {0};
+    uint32_t t = UINT32_MAX - 1000;
+    led(MODULA_MIDI_UNASSIGNED, c, t, 0);
+    led(MODULA_MIDI_ACTIVE, c, t, 21);
+    lv_display_t *display = lv_display_get_default();
+    lv_display_add_event_cb(display, count_flush, LV_EVENT_FLUSH_START, NULL);
+    flushed_pixels = 0;
+    c.received += 300;
+    led(MODULA_MIDI_ACTIVE, c, t, 157);
+    unsigned pulse_pixels = flushed_pixels;
+    assert(pulse_pixels && pulse_pixels < 2048);
+    c.received += 300;
+    led(MODULA_MIDI_ACTIVE, c, t, 157);
+    assert(flushed_pixels == pulse_pixels);
+    lv_display_remove_event_cb_with_user_data(display, count_flush, NULL);
+    printf("LED burst redraw %u pixels, repeated activity 0\n", pulse_pixels);
+    led(MODULA_MIDI_ACTIVE, c, t+140, 21);
+    c.rx_dropped += 7;
+    led(MODULA_MIDI_ACTIVE, c, t+200, 228);
+    c.sent += 100;
+    led(MODULA_MIDI_ACTIVE, c, t+300, 228);
+    c.tx_dropped += 9;
+    led(MODULA_MIDI_ACTIVE, c, t+2010, 228);
+    tap(673, 35);
+    assert(visible_label(lv_screen_active(), "Acknowledge"));
+    capture("loss");
+    tap(901, 241);
+    assert(visible_label(lv_screen_active(), "Reviewed"));
+    led(MODULA_MIDI_UNASSIGNED, c, t+4009, 228);
+    led(MODULA_MIDI_UNAVAILABLE, c, t+4010, 245);
+    c.disconnects++;
+    led(MODULA_MIDI_UNASSIGNED, c, t+4100, 228);
+    assert(visible_label(lv_screen_active(), "Acknowledge"));
+    assert(visible_label(lv_screen_active(),
+        "RX drops  7      Errors  0\nTX drops  9      Errors  0\nDisconnects  1"));
+    led(MODULA_MIDI_ACTIVE, c, t+6100, 21);
+    panic_touch();
+    tap(923, 92);
+    assert(!visible_label(lv_screen_active(), "Acknowledge"));
+    modula_header_midi(MODULA_MIDI_UNASSIGNED, (modula_midi_counters){0}, 0);
+    led(MODULA_MIDI_UNASSIGNED, (modula_midi_counters){0}, 2000, 0);
+    puts("PASS: NO-JU and NO-55 RGB332, PANIC touch, MIDI pulses, losses and review");
+}
+
+static HANDLE writing, resume_write;
 
 static void click_at(int x, int y) {
     lv_obj_update_layout(lv_screen_active());
@@ -732,6 +878,10 @@ static preset_result timed_read(const char *key, uint8_t *p, size_t cap, size_t 
 }
 
 static bool timed_write(const char *key, const uint8_t *p, size_t n) {
+    if (writing && strstr(key, "-128")) {
+        assert(SetEvent(writing));
+        assert(WaitForSingleObject(resume_write, 5000) == WAIT_OBJECT_0);
+    }
     if (fail_catalog && strstr(key, "-128")) return false;
     LARGE_INTEGER start = now();
     bool result = disk->replace(key, p, n);
@@ -807,6 +957,7 @@ static void test_navigation(lv_obj_t *selector) {
     query(selector, "aRm k");
     assert(lv_dropdown_get_selected(selector) == 64);
     capture("dropdown");
+
     click_at(820, 134);
     assert(lv_dropdown_get_selected(selector) == 67);
     assert(modula_noju_view_key(NULL, LV_KEY_ESC));
@@ -840,60 +991,108 @@ static void test_navigation(lv_obj_t *selector) {
     send_midi(0xb0, 1, 64, 0);
     render(230);
     assert(instrument_idle() && !audible_block());
+    tap(320, 30);
+    assert(lv_dropdown_is_open(selector));
+    panic_touch();
+    assert(lv_dropdown_is_open(selector));
+    assert(modula_noju_view_key(NULL, LV_KEY_ESC));
+    lv_obj_t *channel = find_widget(lv_screen_active(), &lv_dropdown_class, 725, 30);
+    tap(725, 30);
+    assert(lv_dropdown_is_open(channel));
+    panic_touch();
+    assert(lv_dropdown_is_open(channel));
+    lv_dropdown_close(channel);
     puts("PASS: circular 128 slots, numeric and duplicate name lookup");
 }
 
 static void test_user_presets(void) {
-    lv_obj_t *save = find_widget(lv_screen_active(), &lv_button_class, 800, 580);
+    lv_obj_t *save = find_widget(lv_screen_active(), &lv_button_class, 477, 32);
     assert(save && lv_obj_has_state(save, LV_STATE_DISABLED));
     assert(modula_noju_name_valid("123456789012") && !modula_noju_name_valid("1234567890123"));
     assert(!modula_noju_name_valid("") && !modula_noju_name_valid(" ") && !modula_noju_name_valid("a\nb"));
     capture("clean");
+    test_header();
     edit(NOJU_PARAM_TONE_A_SUSTAIN, 100);
     assert(accept_batch().edited && !lv_obj_has_state(save, LV_STATE_DISABLED));
     capture("edited");
-    click_at(800, 580);
+    click_at(477, 32);
+    panic_touch();
     assert(modula_noju_view_key("Cancel", 0));
-    click_at(780, 52);
+    click_at(780, 116);
     assert(snapshot().edited);
     for (unsigned i = 0; i < 2; ++i) {
-        click_at(800, 580);
+        click_at(477, 32);
         lv_obj_update_layout(lv_screen_active());
-        lv_obj_t *user = find_widget(lv_screen_active(), &lv_dropdown_class, 105, 180);
+        lv_obj_t *user = find_widget(lv_screen_active(), &lv_dropdown_class, 105, 244);
         assert(user && lv_dropdown_get_option_count(user) == 64);
         lv_dropdown_set_selected(user, i ? 63 : 0);
         assert(modula_noju_view_key(i ? "Nightfall" : "Warm Keys", 0));
         if (i) capture("save");
-        click_at(925, 52);
-        noju_control_snapshot state = accept_batch();
+        if (i) {
+            writing = CreateEvent(NULL, TRUE, FALSE, NULL);
+            resume_write = CreateEvent(NULL, TRUE, FALSE, NULL);
+            assert(writing && resume_write);
+            chord(true);
+            render(10);
+            assert(audible_block());
+        }
+        click_at(925, 116);
+        uint32_t previous = snapshot().revision;
+        frame();
+        if (i) {
+            assert(WaitForSingleObject(writing, 5000) == WAIT_OBJECT_0);
+            LARGE_INTEGER start = now();
+            tap(982, 30);
+            assert(amy_voice_panic_pending());
+            const int16_t *pcm = amy_simple_fill_buffer();
+            assert(pcm);
+            for (unsigned k = 0; k < AMY_BLOCK_SIZE * AMY_NCHANS; ++k) assert(!pcm[k]);
+            printf("PANIC stalled storage, first silent block %d samples in %.2f us\n",
+                   AMY_BLOCK_SIZE, elapsed_us(start));
+            Sleep(100);
+            assert(!audible_block() && amy_voice_panic_pending());
+            SetEvent(resume_write);
+        }
+        noju_control_snapshot state = await_owner(previous);
+        frame();
+        if (i) {
+            CloseHandle(writing);
+            CloseHandle(resume_write);
+            writing = NULL;
+            assert(!audible_block());
+            puts("PASS: PANIC during blocked Save");
+        }
         assert(state.storage_result == PRESET_OK && state.preset == (i ? 127 : 64) && !state.edited);
         assert(!strcmp(state.name, i ? "Nightfall" : "Warm Keys"));
         assert(has_label("Preset saved.") && lv_obj_has_state(save, LV_STATE_DISABLED));
         edit(NOJU_PARAM_TONE_A_SUSTAIN, i ? 30 : 80);
         assert(accept_batch().edited);
     }
-    click_at(800, 580);
+    click_at(477, 32);
     assert(modula_noju_view_key("Replace", 0));
-    click_at(925, 52);
+    click_at(925, 116);
+    panic_touch();
     assert(visible_label(lv_screen_active(), "Overwrite?"));
-    click_at(780, 52);
-    click_at(800, 580);
+    click_at(780, 116);
+    click_at(477, 32);
     assert(modula_noju_view_key("Failed", 0));
-    click_at(925, 52);
+    click_at(925, 116);
     fail_catalog = true;
-    click_at(925, 52);
+    click_at(925, 116);
     noju_control_snapshot failed = accept_batch();
     assert(failed.storage_result == PRESET_IO && failed.edited && failed.values[20] == 30);
     assert(!strcmp(failed.name, "Nightfall"));
     fail_catalog = false;
-    noju_control_snapshot state = press_action(715);
+    lv_dropdown_open(find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30));
+    tap(778, 85);
+    noju_control_snapshot state = accept_batch();
     assert(state.preset == 127 && !state.edited && state.values[20] == 80 && !strcmp(state.name, "Nightfall"));
     click_at(545, 97);
     assert(accept_batch().filters == 1);
-    click_at(800, 580);
+    click_at(477, 32);
     assert(modula_noju_view_key("Midnight", 0));
-    click_at(925, 52);
-    click_at(925, 52);
+    click_at(925, 116);
+    click_at(925, 116);
     state = accept_batch();
     assert(state.preset == 127 && !state.edited && !strcmp(state.name, "Midnight"));
     lv_obj_t *selector = find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30);
@@ -902,7 +1101,7 @@ static void test_user_presets(void) {
     assert(snapshot().preset == NOJU_PRESET_INIT);
     edit(NOJU_PARAM_TONE_A_LEVEL, 22);
     assert(accept_batch().edited);
-    click_at(800, 580);
+    click_at(477, 32);
     assert(modula_noju_view_key("Stale", 0));
     noju_control_request stale = {.operation = NOJU_SAVE, .recall = 64, .overwrite = true,
         .name = "Stale", .generation = snapshot().generation, .source_revision = snapshot().revision};
@@ -1025,10 +1224,10 @@ static void test_save_then_midi(void) {
         state = service_view();
         modula_noju_view_sync(&state);
         assert(state.edited && state.values[20] == 70);
-        click_at(800, 580);
+        click_at(477, 32);
         assert(modula_noju_view_key("New name", 0));
-        click_at(925, 52);
-        click_at(925, 52);
+        click_at(925, 116);
+        click_at(925, 116);
         fail_catalog = fail;
         noju_control_snapshot saved = service_view();
         fail_catalog = false;
@@ -1194,11 +1393,11 @@ int main(void) {
     printf("Single accepted slider edit: %u pixels through the partial flush callback\n", flushed_pixels);
     lv_display_remove_event_cb_with_user_data(display, count_flush, NULL);
 
-    pointer_at(device, 837, 32, LV_INDEV_STATE_PRESSED);
-    pointer_at(device, 837, 32, LV_INDEV_STATE_RELEASED);
+    pointer_at(device, 770, 36, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 770, 36, LV_INDEV_STATE_RELEASED);
     assert(accept_batch().master == 0);
-    pointer_at(device, 990, 32, LV_INDEV_STATE_PRESSED);
-    pointer_at(device, 990, 32, LV_INDEV_STATE_RELEASED);
+    pointer_at(device, 919, 32, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 919, 32, LV_INDEV_STATE_RELEASED);
     assert(accept_batch().master == 100);
     render(1);
 

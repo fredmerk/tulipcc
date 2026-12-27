@@ -1560,6 +1560,68 @@ static void test_live_note(unsigned tone) {
            tone, base, high, worst_edge);
 }
 
+static void test_panic(void) {
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    lock_held = CreateEvent(NULL, TRUE, FALSE, NULL);
+    lock_release = CreateEvent(NULL, TRUE, FALSE, NULL);
+    LARGE_INTEGER freq, start;
+    QueryPerformanceFrequency(&freq);
+    for (int i = 0; i < 4; ++i) {
+        assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+        strong_chord(true);
+        render_blocks(12);
+        if (i == 1) noju_pedal(true);
+        if (i == 1 || i == 2) strong_chord(false);
+        assert(noju_peak(1));
+        if (i == 3) {
+            assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+            assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+        }
+        live_set(NOJU_PARAM_TONE_A_LEVEL, 34);
+        noju_note(true); // Attack pending in AMY, including on the saturated path.
+        if (i == 3) {
+            int n = 0;
+            while (set_parameter(NOJU_PARAM_TONE_A_PAN, n++ % 101) == NOJU_PARAM_OK) {}
+            assert(delta_num_free() < 6);
+        }
+        unsigned depth = amy_global.delta_qsize;
+        HANDLE holder = i < 2 ? start_lock_holder(i == 1) : NULL;
+        size_t before = allocation_attempts;
+        QueryPerformanceCounter(&start);
+        win_midi_request_panic();
+        win_midi_request_panic();
+        if (holder) {
+            assert(!amy_voice_service_panic());
+            stop_lock_holder(holder);
+        }
+        if (i != 3) win_midi_service_channel();
+        assert(!noju_peak(1));
+        printf("PANIC case %d depth %u first silent block %d samples in %.2f us\n",
+               i, depth, AMY_BLOCK_SIZE, elapsed_us(start, freq));
+        win_midi_service_channel();
+        assert(!amy_voice_panic_pending() && before == allocation_attempts);
+        assert(!noju_peak(12) && modula_noju_is_edited());
+        assert_parameter_target(NOJU_PARAM_TONE_A_LEVEL, 34);
+        noju_note(true);
+        assert(noju_peak(8));
+        noju_note(false);
+        render_blocks(220);
+        assert(!noju_peak(2));
+    }
+    CloseHandle(lock_held);
+    CloseHandle(lock_release);
+    win_midi_request_panic();
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(!amy_voice_panic_pending());
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    puts("PASS: PANIC PCM, contention, saturation, tails and fresh notes");
+}
+
 static void test_live_recall(void) {
     begin(0, 0);
     assert(amy_core_init(offline_config()) == AMY_OK);
@@ -2030,6 +2092,7 @@ int main(void) {
     test_saved_sound();
     test_input_bounds();
     test_live_edits();
+    test_panic();
     test_live_recall();
     return 0;
 }

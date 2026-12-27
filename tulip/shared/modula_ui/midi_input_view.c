@@ -77,7 +77,8 @@ static lv_obj_t *midi_label(lv_obj_t *parent, const char *text) {
     lv_obj_t *label = lv_label_create(parent);
     if (!label) return NULL;
     lv_obj_remove_style_all(label);
-    lv_label_set_text_static(label, text);
+    // Dot mode can rewrite row and active-name buffers during layout.
+    lv_label_set_text(label, text);
     return label;
 }
 
@@ -144,7 +145,8 @@ static lv_obj_t *input_row(unsigned index) {
     lv_obj_set_style_text_color(row, lv_color_hex(BORDER), LV_STATE_DISABLED);
     lv_obj_align(label, LV_ALIGN_LEFT_MID, 8, 0);
     lv_obj_set_width(label, 496);
-    lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+    lv_obj_set_height(label, 22);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
     lv_obj_add_event_cb(row, request_input, LV_EVENT_CLICKED, (void *)(uintptr_t)index);
     return row;
 }
@@ -191,7 +193,7 @@ bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t 
     midi_view.header = lv_obj_get_child(button, 0);
     /* LVGL's dot mode writes into the label's text buffer. */
     lv_label_set_text(midi_view.header, "Unassigned");
-    lv_obj_set_width(midi_view.header, 113);
+    lv_obj_set_width(midi_view.header, 132);
     lv_obj_set_height(midi_view.header, 22);
     lv_label_set_long_mode(midi_view.header, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(midi_view.header, LV_TEXT_ALIGN_CENTER, 0);
@@ -217,7 +219,8 @@ bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t 
     if (!midi_view.active || !midi_view.feedback || !midi_view.refresh_button || !scroll) return false;
     lv_obj_set_pos(midi_view.active, 12, 9);
     lv_obj_set_width(midi_view.active, 402);
-    lv_label_set_long_mode(midi_view.active, LV_LABEL_LONG_CLIP);
+    lv_obj_set_height(midi_view.active, 22);
+    lv_label_set_long_mode(midi_view.active, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_color(midi_view.active, lv_color_hex(AMBER), 0);
     lv_obj_set_pos(midi_view.feedback, 12, 46);
     lv_obj_set_width(midi_view.feedback, 524);
@@ -246,7 +249,7 @@ bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t 
     midi_view.notice = midi_label(scroll, "MIDI discovery unavailable");
     if (!unassigned || !midi_view.notice) return false;
     midi_view.selectable[0] = true;
-    lv_label_set_text_static(lv_obj_get_child(unassigned, 0), "Unassigned");
+    lv_label_set_text(lv_obj_get_child(unassigned, 0), "Unassigned");
     lv_obj_set_pos(midi_view.notice, 8, INPUT_ROW_HEIGHT + 3);
     lv_obj_set_width(midi_view.notice, 500);
     lv_obj_set_style_text_color(midi_view.notice, lv_color_hex(CREAM), 0);
@@ -284,7 +287,7 @@ void modula_midi_input_view_sync(const modula_midi_inputs *inputs,
             break;
         case MODULA_MIDI_UNASSIGNED:
             lv_label_set_text(midi_view.header, "Unassigned");
-            lv_label_set_text_static(midi_view.active, "MIDI input unassigned");
+            lv_label_set_text(midi_view.active, "MIDI input unassigned");
             break;
         }
     }

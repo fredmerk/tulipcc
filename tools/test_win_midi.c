@@ -1471,6 +1471,72 @@ static void test_runtime_input_audio(void) {
     puts("PASS: MIDI popup selection, pending and active readback, rejection and failure, and PCM release");
 }
 
+static void test_panic_fence(void) {
+    start_midi_audio_test();
+    HANDLE shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(shutdown);
+    modula_midi_inputs catalog;
+    begin_switch_session(&catalog, -1);
+    request_input(catalog.revision, 0);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    route_held_note(shutdown, SWITCH_HANDLE, 60);
+    assert(render_audible(8));
+    discovery_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
+    discovery_continue = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(discovery_entered && discovery_continue && win_midi_refresh_inputs());
+    assert(WaitForSingleObject(discovery_entered, 5000) == WAIT_OBJECT_0);
+
+    win_midi_message on = {.bytes = {0x90, 65, 100}, .length = 3};
+    win_midi_message pedal = {.bytes = {0xb0, 64, 127}, .length = 3}, inflight;
+    assert(push(&rx, &on) && win_midi_receive(&inflight) == WIN_MIDI_MESSAGE);
+    for (unsigned i = 0; i < QUEUE_SIZE; ++i) assert(push(&rx, i % 2 ? &on : &pedal));
+    win_midi_request_panic();
+    assert(rx.count == 0 && !win_midi_get_stats().input_dropped);
+    assert(!push(&rx, &on) && !win_midi_get_stats().input_dropped);
+    win_midi_message clock_tick = {.bytes = {0xf8}, .length = 1};
+    for (unsigned i = 0; i < QUEUE_SIZE; ++i) assert(push(&rx, &clock_tick));
+    assert(!push(&rx, &clock_tick) && win_midi_get_stats().input_dropped == 1);
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x00644690));
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x007f40b0));
+    win_midi_request_panic();
+    win_midi_request_panic();
+    tulip_win_midi_route(inflight.bytes, inflight.length);
+    assert(!render_audible(2)); // Owner has not serviced the request yet.
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x00644890));
+    assert(SetEvent(discovery_continue));
+    await_catalog(catalog.revision, &catalog);
+    expect_rx(shutdown);
+    assert(win_midi_receive(&inflight) == WIN_MIDI_EMPTY);
+    win_midi_service_channel();
+    assert(!render_audible(4));
+    unsigned before = routed;
+    tulip_win_midi_drain();
+    assert(routed == before + 1 && last_note == 72 && render_audible(8));
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x00004880));
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    render_audible(200);
+    assert(!render_audible(4) && win_midi_get_stats().input_dropped == 1);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    assert(win_midi_channel() == 1);
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x00644590));
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    assert(render_audible(8));
+    notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"Mock interface A");
+    win_midi_request_panic();
+    win_midi_service_channel();
+    assert(!render_audible(1) && win_midi_get_stats().disconnects == 1);
+    tulip_win_midi_drain();
+    wait_input_change(MODULA_MIDI_CHANGE_DISCONNECTED, -1);
+    win_midi_stop();
+    CloseHandle(discovery_entered);
+    CloseHandle(discovery_continue);
+    CloseHandle(shutdown);
+    finish_midi_audio_test();
+    puts("PASS: PANIC queued, in flight, stalled WinMM, new input and removal");
+}
+
 static void test_loss_release_during_failed_cleanup(void) {
     start_midi_audio_test();
     HANDLE shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
@@ -1760,6 +1826,10 @@ static int run_tests(int argc, char **argv) {
         return 0;
     }
 #ifdef WIN_MIDI_RENDER_TEST
+    if (argc == 2 && strcmp(argv[1], "--panic-fence") == 0) {
+        test_panic_fence();
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--input-change-audio") == 0) {
         test_runtime_input_audio();
         return 0;

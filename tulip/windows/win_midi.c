@@ -16,7 +16,7 @@
 enum { QUEUE_SIZE = 256, BATCH_SIZE = 32 };
 enum { SESSION_READY = 1, INPUT_ACTIVE = 2, OUTPUT_ACTIVE = 4, SESSION_STARTING = 8 };
 enum { STOP_CHECK_MS = 250, CLOSE_FENCE_MS = 5000, INPUT_INTERFACE_CHARS = 512 };
-enum { WM_MIDI_ADMIT_INPUT = WM_APP + 1 };
+enum { WM_MIDI_ADMIT_INPUT = WM_APP + 1, WM_MIDI_FENCE };
 typedef struct {
     SRWLOCK lock;
     unsigned head, count;
@@ -37,6 +37,12 @@ static uint32_t inputs_revision;
 static uint32_t requested_revision;
 static modula_midi_change_status input_change = { .requested_port = -1, .active_port = -1 };
 static volatile LONG change_pending, release_applied;
+static volatile LONG received, rx_errors, tx_errors, disconnects;
+// Protected by rx.lock. The marker orders even same-tick CALLBACK_THREAD
+// messages already posted, or dequeued but not yet copied into RX.
+static DWORD fence, admitted;
+static volatile LONG retry_marker;
+static bool (*held)(void);
 static volatile LONG running, input_dropped, output_dropped, output_sent, errors;
 static volatile LONG rx_notification_error, tx_notification_error;
 static volatile LONG stop_requested, ports_released;
@@ -77,6 +83,7 @@ static void rx_notification_failed(void) {
     InterlockedIncrement(&errors);
     InterlockedAnd(&running, ~INPUT_ACTIVE);
     rx.input_lost = true;
+    InterlockedIncrement(&rx_errors);
 }
 
 /* Called under tx.lock, including on the render-side producer path. The
@@ -100,6 +107,40 @@ static bool signal_tx(void) {
     return ok;
 }
 
+static bool musical(const win_midi_message *m) {
+    unsigned command = m->bytes[0] & 0xf0;
+    return command == 0x90 || command == 0x80 || (command == 0xb0 && m->bytes[1] == 64);
+}
+
+static void post_marker(void) {
+    InterlockedExchange(&retry_marker, !PostThreadMessage(worker_id, WM_MIDI_FENCE, fence, 0));
+}
+
+void win_midi_fence_notes(void (*request)(void), bool (*pending)(void)) {
+    AcquireSRWLockExclusive(&rx.lock);
+    request();
+    held = pending;
+    // PANIC subsumes a previous overflow release. Discard its invalid
+    // backlog here so the later loss pop cannot eat a post-marker note.
+    if (rx.input_lost && (read_counter(&running) & INPUT_ACTIVE)) {
+        rx.count = 0;
+        rx.input_lost = false;
+    }
+    unsigned kept = 0;
+    for (unsigned i = 0; i < rx.count; ++i) {
+        win_midi_message m = rx.items[(rx.head + i) % QUEUE_SIZE];
+        if (!musical(&m)) rx.items[(rx.head + kept++) % QUEUE_SIZE] = m;
+    }
+    rx.count = kept;
+    if (rx_pending && !kept && !rx.input_changing && !rx.input_lost && !ResetEvent(rx_pending))
+        rx_notification_failed();
+    if (worker && rx_pending) {
+        ++fence;
+        post_marker();
+    }
+    ReleaseSRWLockExclusive(&rx.lock);
+}
+
 static bool push(midi_queue *queue, const win_midi_message *message) {
     bool receiving = queue == &rx;
     if (receiving) {
@@ -110,6 +151,10 @@ static bool push(midi_queue *queue, const win_midi_message *message) {
     }
     LONG direction = receiving ? INPUT_ACTIVE : OUTPUT_ACTIVE;
     bool active = (read_counter(&running) & direction) != 0;
+    if (receiving && active && admitted != fence && musical(message)) {
+        ReleaseSRWLockExclusive(&queue->lock);
+        return false;
+    }
     bool notify = receiving && active && !queue->count && !queue->input_lost;
     bool accepted = active && queue->count < QUEUE_SIZE;
     if (accepted) {
@@ -118,6 +163,7 @@ static bool push(midi_queue *queue, const win_midi_message *message) {
         queue->items[(queue->head + queue->count) % QUEUE_SIZE].enqueue_ticks = baseline_now();
 #endif
         ++queue->count;
+        if (receiving) InterlockedIncrement(&received);
         if (!receiving && queue->count == 1 && !signal_tx()) {
             // Publication failed; reject this first item and count the drop
             // in win_midi_send. No consumer can observe it under the lock.
@@ -146,6 +192,10 @@ static win_midi_input pop(midi_queue *queue, win_midi_message *message) {
     AcquireSRWLockExclusive(&queue->lock);
     LONG direction = queue == &rx ? INPUT_ACTIVE : OUTPUT_ACTIVE;
     win_midi_input result = WIN_MIDI_EMPTY;
+    if (queue == &rx && held && held()) {
+        ReleaseSRWLockExclusive(&queue->lock);
+        return WIN_MIDI_EMPTY;
+    }
     if (queue->input_changing) {
         queue->input_changing = false;
         result = WIN_MIDI_INPUT_CHANGING;
@@ -252,6 +302,7 @@ static void midi_worker_failed(void) {
     AcquireSRWLockExclusive(&inputs_lock);
     AcquireSRWLockExclusive(&rx.lock);
     if (InterlockedExchange(&running, 0) & INPUT_ACTIVE) {
+        InterlockedIncrement(&disconnects);
         rx.input_lost = true;
         if (!SetEvent(rx_pending)) rx_notification_failed();
     }
@@ -396,6 +447,7 @@ static DWORD CALLBACK input_notification(HCMNOTIFICATION watch, void *context,
     AcquireSRWLockExclusive(&inputs_lock);
     InterlockedExchange(&removed, 1);
     if (read_counter(&running) & INPUT_ACTIVE) {
+        InterlockedIncrement(&disconnects);
         revoke_input();
         if (!read_counter(&change_pending)) {
             input_change.requested_port = -1;
@@ -472,7 +524,10 @@ static void observe_input_close(input_switch *change, input_scan *scan, HMIDIIN 
     /* An unsolicited close can race a removal or a pending selection.
      * Fence the old session before unregistering, even if the join stalls. */
     AcquireSRWLockExclusive(&inputs_lock);
-    if (read_counter(&running) & INPUT_ACTIVE) revoke_input();
+    if (read_counter(&running) & INPUT_ACTIVE) {
+        InterlockedIncrement(&disconnects);
+        revoke_input();
+    }
     if (win_midi_is_ready() && input_change.result != MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED) {
         input_change.requested_port = -1;
         input_change.result = MODULA_MIDI_CHANGE_PENDING;
@@ -719,12 +774,23 @@ static DWORD WINAPI run_midi_worker(void *unused) {
         }
         if (wait == WAIT_OBJECT_0) break;
         if (!read_counter(&running)) continue;
+        if (read_counter(&retry_marker)) {
+            AcquireSRWLockExclusive(&rx.lock);
+            if (read_counter(&retry_marker)) post_marker();
+            ReleaseSRWLockExclusive(&rx.lock);
+        }
 #ifdef WIN_MIDI_BASELINE
         ++worker_wakes;
         if (wait == WAIT_TIMEOUT) ++worker_timeouts;
 #endif
         if ((wait == WAIT_TIMEOUT && !refresh && !switching) || read_counter(&tx_notification_error)) continue;
         for (unsigned i = 0; i < BATCH_SIZE && PeekMessage(&event, NULL, 0, 0, PM_REMOVE); ++i) {
+            if (event.message == WM_MIDI_FENCE) {
+                AcquireSRWLockExclusive(&rx.lock);
+                admitted = (DWORD)event.wParam;
+                ReleaseSRWLockExclusive(&rx.lock);
+                continue;
+            }
             if (event.message == MM_MIM_CLOSE) {
                 observe_input_close(&change, &scan, &input, (HMIDIIN)event.wParam);
                 continue;
@@ -732,7 +798,10 @@ static DWORD WINAPI run_midi_worker(void *unused) {
             if (change.phase == CHANGE_ADMIT && event.message == WM_MIDI_ADMIT_INPUT)
                 admit_input(&change, &scan);
             if (!input || (HMIDIIN)event.wParam != input) continue;
-            if (event.message == MM_MIM_ERROR) InterlockedIncrement(&errors);
+            if (event.message == MM_MIM_ERROR && (read_counter(&running) & INPUT_ACTIVE)) {
+                InterlockedIncrement(&errors);
+                InterlockedIncrement(&rx_errors);
+            }
             if (event.message != MM_MIM_DATA) continue;
             DWORD packed = (DWORD)event.lParam;
             win_midi_message message = {
@@ -748,7 +817,10 @@ static DWORD WINAPI run_midi_worker(void *unused) {
 #ifdef WIN_MIDI_BASELINE
             baseline_sample(&tx_baseline, message.enqueue_ticks);
 #endif
-            if (midiOutShortMsg(output, packed)) InterlockedIncrement(&errors);
+            if (midiOutShortMsg(output, packed)) {
+                InterlockedIncrement(&errors);
+                InterlockedIncrement(&tx_errors);
+            }
             else InterlockedIncrement(&output_sent);
         }
         if (switching && !read_counter(&stop_requested) && win_midi_is_ready() &&
@@ -797,6 +869,13 @@ bool win_midi_begin(int input, int output, bool discover, HANDLE *readiness, HAN
     InterlockedExchange(&change_pending, 0);
     InterlockedExchange(&release_applied, 1);
     InterlockedExchange(&refresh_requested, discover);
+    held = NULL;
+    admitted = fence = 0;
+    InterlockedExchange(&retry_marker, 0);
+    InterlockedExchange(&received, 0);
+    InterlockedExchange(&rx_errors, 0);
+    InterlockedExchange(&tx_errors, 0);
+    InterlockedExchange(&disconnects, 0);
     InterlockedExchange(&input_dropped, 0);
     InterlockedExchange(&output_dropped, 0);
     InterlockedExchange(&output_sent, 0);
@@ -960,5 +1039,7 @@ void tulip_win_midi_drain(void) {
 
 win_midi_stats win_midi_get_stats(void) {
     return (win_midi_stats){ read_counter(&input_dropped), read_counter(&output_dropped),
-                             read_counter(&output_sent), read_counter(&errors) };
+                             read_counter(&output_sent), read_counter(&errors),
+                             read_counter(&received), read_counter(&rx_errors),
+                             read_counter(&tx_errors), read_counter(&disconnects) };
 }

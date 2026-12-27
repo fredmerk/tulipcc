@@ -448,6 +448,7 @@ static void noju_deinit(unsigned char *state) {
 
 const modula_module_descriptor modula_noju_module = {
     .identifier = "noju",
+    .mark = NOJU_MARK,
     .name = "NOJU",
     .version = "1",
     .state_size = sizeof(unsigned char),

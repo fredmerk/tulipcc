@@ -85,9 +85,81 @@ static float applied(unsigned control, const struct synthinfo *osc) {
     return osc->resonance;
 }
 
+static unsigned panic_requested;
+_Static_assert(__atomic_always_lock_free(sizeof(unsigned), 0), "PANIC must be lock free");
+
+void amy_voice_request_panic(void) {
+    __atomic_store_n(&panic_requested, 1, __ATOMIC_RELEASE);
+}
+
+bool amy_voice_panic_pending(void) {
+    return __atomic_load_n(&panic_requested, __ATOMIC_ACQUIRE) != 0;
+}
+
+// Render lock held. Cut tails even when the owner is still in storage.
+// Some positions in a reserved block may have no allocated oscillator.
+static void silence_voices(void) {
+    for (unsigned v = 0; v < layout->voices; ++v) {
+        if (voice_to_base_osc[ramp_voices[v]] != ramp_bases[v]) continue;
+        for (unsigned i = 0; i < layout->stride; ++i) {
+            unsigned id = ramp_bases[v] + i;
+            struct synthinfo *s = synth[id];
+            if (!s || osc_to_voice[id] != ramp_voices[v]) continue;
+            s->status = SYNTH_OFF;
+            AMY_UNSET(s->note_on_clock);
+            AMY_UNSET(s->note_off_clock);
+            s->velocity = 0;
+            s->phase = 0;
+            s->live_stage = LIVE_NATIVE;
+            s->fade_wave = 0;
+            if (s->filter_fade < 0) s->filter_type = FILTER_NONE;
+            s->filter_fade = 0;
+            msynth[id]->amp = msynth[id]->last_amp = 0;
+            reset_filter(id);
+        }
+    }
+}
+
+bool amy_voice_service_panic(void) {
+    if (!amy_voice_panic_pending()) return true;
+    if (!layout) {
+        __atomic_store_n(&panic_requested, 0, __ATOMIC_RELEASE);
+        return true;
+    }
+    if (!amy_try_grab_render_lock(0)) return false;
+    if (!modula_amy_try_grab_queue_lock()) {
+        amy_release_render_lock();
+        return false;
+    }
+    // A later press stays latched. No renderer or other control producer
+    // can intervene until the allocator and its pending attacks agree.
+    __atomic_store_n(&panic_requested, 0, __ATOMIC_RELEASE);
+    uint16_t voices[AMY_EDIT_VOICES];
+    instrument_sustain(layout->channel, false, voices);
+    instrument_all_notes_off(layout->channel, voices);
+    struct delta **link = &amy_global.delta_queue;
+    while (*link) {
+        struct delta *d = *link;
+        bool discard = false;
+        if (d->param == VELOCITY || d->param == MIDI_NOTE || d->param == NOTE_SOURCE_CHANNEL)
+            for (unsigned v = 0; v < layout->voices; ++v)
+                if (d->osc >= ramp_bases[v] && d->osc < ramp_bases[v] + layout->stride)
+                    discard = true;
+        if (discard) {
+            *link = delta_release(d);
+            --amy_global.delta_qsize;
+        } else link = &d->next;
+    }
+    silence_voices();
+    amy_release_lock();
+    amy_release_render_lock();
+    return !amy_voice_panic_pending();
+}
+
 /* Runs once per block before either render core reads the oscillators. The
  * preflight prevents play_delta from allocating or altering a recycled voice. */
 static void advance_ramps(void) {
+    if (amy_voice_panic_pending()) silence_voices();
     for (unsigned lane = 0; lane < AMY_EDIT_SLOTS; ++lane) {
         bool active = false;
         for (unsigned slot = 0; slot <= AMY_DUTY; ++slot)
@@ -531,6 +603,7 @@ bool amy_voice_close(void) {
     memset(ramps, 0, sizeof(ramps));
     if (instrument_number_exists(layout->channel, NULL)) release_instrument(layout->channel);
     layout = NULL;
+    __atomic_store_n(&panic_requested, 0, __ATOMIC_RELEASE);
     amy_release_render_lock();
     amy_core_unpin();
     return true;

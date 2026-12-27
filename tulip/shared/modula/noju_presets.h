@@ -4,6 +4,8 @@
 
 #include "preset.h"
 
+#define NOJU_MARK { .suffix = "JU", .accent = 0xa04000 }
+
 enum { NOJU_VOICE_COUNT = 6, NOJU_NAME = 12 };
 typedef struct {
     char name[NOJU_NAME + 1];

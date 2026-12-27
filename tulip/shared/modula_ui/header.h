@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef MODULA_HEADER_H
+#define MODULA_HEADER_H
+#include "lvgl.h"
+#include "modula/module.h"
+#include "midi_inputs.h"
+
+enum {
+    BACKGROUND = 0x12100e, PANEL = 0x402b25, BORDER = 0x796047,
+    AMBER = 0xffb65c, CREAM = 0xf5d9b1, MUTED_CREAM = 0xdbb688,
+    SLIDER_HEIGHT = 4,
+};
+
+typedef struct {
+    lv_obj_t *preset, *minus, *plus, *save, *bold[2], *restore_volume;
+    struct { lv_obj_t *slider, *value; } master;
+} modula_header;
+
+typedef struct {
+    uint32_t received, sent, rx_dropped, tx_dropped, rx_errors, tx_errors, disconnects;
+} modula_midi_counters;
+
+bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mark *mark,
+                          lv_obj_t **input, lv_obj_t **channel, void (*panic)(void));
+bool modula_header_mark(const modula_mark *mark);
+void modula_header_midi(modula_midi_input_state state, modula_midi_counters counts, uint32_t now);
+
+/* Shared LVGL primitives for the bar and instrument surface. */
+lv_obj_t *header_label(lv_obj_t *parent, const char *text, int32_t x, int32_t y,
+                       const lv_font_t *font, uint32_t color);
+lv_obj_t *header_field(lv_obj_t *screen, const char *text, int32_t x, int32_t width);
+lv_obj_t *header_slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width);
+void header_box_style(lv_obj_t *obj, uint32_t background, uint32_t border);
+void header_dropdown_list(lv_obj_t *dropdown);
+
+#endif
