@@ -190,7 +190,7 @@ static unsigned __stdcall run_native_audio(void *unused) {
         InterlockedExchange(&shutdown_requested, 1);
     }
     if (!audio_has_failed()) {
-        if (midi_input_id >= 0) {
+        if (win_midi_has_rx_wake()) {
             for (;;) {
                 if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) break;
                 service_native_controls();

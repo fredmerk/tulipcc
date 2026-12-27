@@ -22,8 +22,19 @@ typedef struct {
 } win_midi_stats;
 
 typedef enum {
-    WIN_MIDI_EMPTY, WIN_MIDI_MESSAGE, WIN_MIDI_INPUT_LOST
+    WIN_MIDI_EMPTY, WIN_MIDI_MESSAGE, WIN_MIDI_INPUT_LOST, WIN_MIDI_INPUT_CHANGING
 } win_midi_input;
+
+typedef enum {
+    WIN_MIDI_CHANGE_IDLE, WIN_MIDI_CHANGE_PENDING, WIN_MIDI_CHANGE_APPLIED,
+    WIN_MIDI_CHANGE_STALE, WIN_MIDI_CHANGE_DRIVER_FAILED,
+    WIN_MIDI_CHANGE_RELEASE_UNCONFIRMED, WIN_MIDI_CHANGE_CANCELLED
+} win_midi_change_result;
+
+typedef struct {
+    win_midi_change_result result;
+    int requested_port, active_port;
+} win_midi_change_status;
 
 enum { WIN_MIDI_DEVICE_NAME_BYTES = MODULA_MIDI_NAME_BYTES };
 unsigned win_midi_device_count(bool input);
@@ -48,6 +59,12 @@ bool win_midi_is_ready(void);
 bool win_midi_refresh_inputs(void);
 bool win_midi_read_inputs(uint32_t revision, modula_midi_inputs *inputs);
 modula_midi_input_state win_midi_input_status(int *port);
+/* One in-flight request. A port is scoped to a completed catalog revision.
+ * -1 unassigns the input and needs no catalog. Read status for completion. */
+bool win_midi_request_input(uint32_t revision, int port);
+bool win_midi_read_input_change(win_midi_change_status *status);
+/* Main can check this after begin, before starting the control owner. */
+bool win_midi_has_rx_wake(void);
 void win_midi_quiesce(void);
 void win_midi_request_stop(void);
 bool win_midi_finish_stop(void);

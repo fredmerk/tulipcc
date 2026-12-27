@@ -24,15 +24,29 @@ def run(configuration):
     if args.count(main) != 1 or args.count("-mwindows") != 1:
         raise RuntimeError("Unexpected Windows link inputs")
     response.write_text(args.replace(main, "").replace("-mwindows", ""))
-    subprocess.run([
+    compile_command = [
         str(toolchain / "gcc.exe"), "-std=gnu99", "-Wall", "-Wextra", "-Werror",
         "-DUNIX", "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL",
         "-DGAMMA9001", "-DLV_CONF_INCLUDE_SIMPLE", "-I../shared", "-I.",
         "-I" + str(obj / "amy_core"), "-I" + str(sdl / "include/SDL2"),
-        "-I" + str(lvgl), "-I" + str(lvgl / "lvgl/src"), str(ROOT / "tools/test_noju_controls.c"),
-        "@" + str(response), "-o", str(executable),
-    ], cwd=WINDOWS, env=env, check=True)
+        "-I" + str(lvgl), "-I" + str(lvgl / "lvgl/src"),
+    ]
+    subprocess.run([*compile_command, str(ROOT / "tools/test_noju_controls.c"),
+                    "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)
     subprocess.run([str(executable)], cwd=WINDOWS, env=env, check=True, timeout=30)
+
+    win_midi = (obj.relative_to(WINDOWS) / "tulip/windows/win_midi.o").as_posix()
+    if args.count(win_midi) != 1:
+        raise RuntimeError("Unexpected WinMM link input")
+    # The harness compiles win_midi.c with deterministic WinMM calls and
+    # links the real MIDI bridge and AMY from the original build.
+    midi_response = obj / "test_win_midi_render-link.txt"
+    midi_response.write_text(response.read_text().replace(win_midi, ""))
+    midi_executable = obj / "test_win_midi_render.exe"
+    subprocess.run([*compile_command, "-DWIN_MIDI_RENDER_TEST", str(ROOT / "tools/test_win_midi.c"),
+                    "@" + str(midi_response), "-o", str(midi_executable)], cwd=WINDOWS, env=env, check=True)
+    subprocess.run([str(midi_executable), "--input-change-audio"], cwd=WINDOWS, env=env,
+                   check=True, timeout=30)
 
 
 if __name__ == "__main__":
