@@ -51,6 +51,7 @@ def run(configuration):
         b"PASS: user preset save, reset, selection and Windows storage",
         b"PASS: MIDI popup, active and unavailable status, and pointer refresh",
         b"PASS: MIDI channels 1-16, Omni, acknowledgement, rapid changes, held notes and sustain cleanup",
+        b"PASS: live pitch, waveform dependencies and ADSR on sustained voices",
         b"PASS: 24 widgets, preset readback/recall, six held voices, rejected edits and final convergence",
     ), cwd=WINDOWS, env=env)
 

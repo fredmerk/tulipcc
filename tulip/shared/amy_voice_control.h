@@ -22,7 +22,7 @@ typedef enum {
     AMY_GAIN, AMY_LPF_HZ, AMY_LPF_Q, AMY_GLIDE_HZ, AMY_DUTY,
     // Timed queue
     AMY_PAN,
-    // Idle only, three-segment amplitude envelope
+    // Tune immediately when silent, glide during playback. Live LUT and ADSR edits.
     AMY_TUNE_HZ, AMY_WAVE, AMY_ATTACK_MS, AMY_DECAY_MS, AMY_SUSTAIN, AMY_RELEASE_MS
 } amy_voice_field;
 

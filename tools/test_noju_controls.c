@@ -571,8 +571,42 @@ static void test_active_sliders(void) {
     assert(has_label("Release notes and sustain before recalling a preset."));
     edit(NOJU_PARAM_TONE_A_ATTACK_MS, 1);
     held = accept_batch();
-    assert(held.results[NOJU_PARAM_TONE_A_ATTACK_MS - 1] == NOJU_PARAM_BUSY);
-    assert(visible_value(NOJU_PARAM_TONE_A_ATTACK_MS) == 480);
+    assert(held.results[NOJU_PARAM_TONE_A_ATTACK_MS - 1] == NOJU_PARAM_OK);
+    assert(visible_value(NOJU_PARAM_TONE_A_ATTACK_MS) == 1);
+    edit(NOJU_PARAM_TONE_A_WAVEFORM, NOJU_WAVE_PULSE);
+    edit(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_TRIANGLE);
+    held = accept_batch();
+    assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_PULSE_WIDTH), LV_STATE_DISABLED));
+    assert(lv_obj_has_state(control_widget(NOJU_PARAM_TONE_B_PULSE_WIDTH), LV_STATE_DISABLED));
+    edit(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_PULSE);
+    held = accept_batch();
+    assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_B_PULSE_WIDTH), LV_STATE_DISABLED));
+    for (unsigned tone = 0; tone < 2; ++tone) {
+        edit(NOJU_PARAM_TONE_A_PITCH + tone, tone ? -2 : 2);
+        edit(NOJU_PARAM_TONE_A_DETUNE + tone, tone ? -25 : 25);
+        edit(NOJU_PARAM_TONE_A_PULSE_WIDTH + tone, tone ? 35 : 65);
+        edit(NOJU_PARAM_TONE_A_ATTACK_MS + tone, 200);
+        edit(NOJU_PARAM_TONE_A_DECAY_MS + tone, 220);
+        edit(NOJU_PARAM_TONE_A_SUSTAIN + tone, 50);
+        edit(NOJU_PARAM_TONE_A_RELEASE_MS + tone, 240);
+    }
+    held = accept_batch();
+    assert(!held.invalid_request && held.edited);
+    for (unsigned tone = 0; tone < 2; ++tone) {
+        assert(held.values[NOJU_PARAM_TONE_A_PITCH - 1 + tone] == (tone ? 10 : 14));
+        assert(held.values[NOJU_PARAM_TONE_A_DETUNE - 1 + tone] == (tone ? 25 : 75));
+        assert(held.values[NOJU_PARAM_TONE_A_PULSE_WIDTH - 1 + tone] == (tone ? 35 : 65));
+        assert(held.values[NOJU_PARAM_TONE_A_ATTACK_MS - 1 + tone] == 200);
+        assert(held.values[NOJU_PARAM_TONE_A_DECAY_MS - 1 + tone] == 220);
+        assert(held.values[NOJU_PARAM_TONE_A_SUSTAIN - 1 + tone] == 50);
+        assert(held.values[NOJU_PARAM_TONE_A_RELEASE_MS - 1 + tone] == 240);
+    }
+    check_readback(&held);
+    render(24);
+    edit(NOJU_PARAM_TONE_A_WAVEFORM, NOJU_WAVE_SINE);
+    held = accept_batch();
+    assert(lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_PULSE_WIDTH), LV_STATE_DISABLED));
+    puts("PASS: live pitch, waveform dependencies and ADSR on sustained voices");
 
     memset(&render_cost, 0, sizeof(render_cost));
     HANDLE midi_ready, midi_worker;
@@ -725,7 +759,7 @@ static void test_invalid_requests(void) {
         win_noju_service();
         noju_control_snapshot next = snapshot();
         assert(next.revision != s.revision && !next.invalid_request && next.master == prior.master);
-        render(2); // Consume the valid master event before the next idle-only edit.
+        render(2); // Consume the valid master event before idle-only recall.
         assert(amy_global.delta_qsize == queued);
     }
 }

@@ -708,6 +708,14 @@ static void test_noju_pan(void) {
     for (unsigned queue = 0; queue < 2; ++queue) {
         HANDLE holder = start_lock_holder(queue != 0);
         assert(set_parameter(a, 0) == NOJU_PARAM_BUSY);
+        if (!queue) {
+            assert(set_parameter(NOJU_PARAM_TONE_A_PITCH, 0) == NOJU_PARAM_BUSY);
+            assert(set_parameter(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_PULSE) == NOJU_PARAM_BUSY);
+            assert(set_parameter(NOJU_PARAM_TONE_A_ATTACK_MS, 200) == NOJU_PARAM_BUSY);
+            assert_parameter_target(NOJU_PARAM_TONE_A_PITCH, NOJU_PITCH_CENTER);
+            assert_parameter_target(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_SINE);
+            assert_parameter_target(NOJU_PARAM_TONE_A_ATTACK_MS, 12);
+        }
         assert_parameter_target(a, 50);
         assert(!modula_noju_is_edited() && amy_global.delta_queue == NULL);
         stop_lock_holder(holder);
@@ -749,6 +757,10 @@ static void test_noju_pan(void) {
     assert(amy_global.delta_queue == queued && amy_global.delta_qsize == depth);
     assert(delta_num_free() == capacity % VOICES && modula_noju_is_edited() == edited);
     assert_parameter_target(b, latest);
+    assert(set_parameter(NOJU_PARAM_TONE_B_PITCH, 14) == NOJU_PARAM_OK);
+    assert(set_parameter(NOJU_PARAM_TONE_B_ATTACK_MS, 55) == NOJU_PARAM_OK);
+    assert(set_parameter(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_TRIANGLE) == NOJU_PARAM_OK);
+    assert(amy_global.delta_queue == queued && amy_global.delta_qsize == depth);
     unsigned nodes = 0;
     for (const struct delta *d = queued; d; d = d->next) ++nodes;
     assert(nodes == depth && allocation_attempts == alloc_before);
@@ -1049,20 +1061,27 @@ static void test_noju_oscillators_and_envelopes(void) {
     assert(modula_noju_is_edited());
 
     strong_chord(true);
-    assert(set_parameter(attack, 5000) == NOJU_PARAM_BUSY); // Note On is queued.
+    assert(set_parameter(attack, 5000) == NOJU_PARAM_OK); // Note On is queued.
+    assert(set_parameter(attack, 120) == NOJU_PARAM_OK);
     render_blocks(60);
     uint32_t onsets[NOJU_VOICE_COUNT];
     for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
         onsets[v] = synth[bases[v]]->note_on_clock;
         assert(AMY_IS_SET(onsets[v]) && synth[bases[v]]->status == SYNTH_AUDIBLE);
     }
-    assert(set_parameter(wave, NOJU_WAVE_SINE) == NOJU_PARAM_BUSY);
-    assert(set_parameter(pitch, 12) == NOJU_PARAM_BUSY);
-    assert(set_parameter(NOJU_PARAM_TONE_B_DETUNE, 50) == NOJU_PARAM_BUSY);
-    assert(set_parameter(attack, 1) == NOJU_PARAM_BUSY);
-    assert(set_parameter(decay, 1) == NOJU_PARAM_BUSY);
-    assert(set_parameter(sustain, 0) == NOJU_PARAM_BUSY);
-    assert(set_parameter(release, 1) == NOJU_PARAM_BUSY);
+    assert(set_parameter(wave, NOJU_WAVE_SINE) == NOJU_PARAM_OK);
+    assert(set_parameter(pitch, 12) == NOJU_PARAM_OK);
+    assert(set_parameter(NOJU_PARAM_TONE_B_DETUNE, 50) == NOJU_PARAM_OK);
+    assert(set_parameter(attack, 1) == NOJU_PARAM_OK);
+    assert(set_parameter(decay, 1) == NOJU_PARAM_OK);
+    assert(set_parameter(sustain, 0) == NOJU_PARAM_OK);
+    assert(set_parameter(release, 1) == NOJU_PARAM_OK);
+    assert(set_parameter(wave, NOJU_WAVE_PULSE) == NOJU_PARAM_OK);
+    assert(set_parameter(pitch, 24) == NOJU_PARAM_OK);
+    assert(set_parameter(attack, 120) == NOJU_PARAM_OK);
+    assert(set_parameter(decay, 200) == NOJU_PARAM_OK);
+    assert(set_parameter(sustain, 55) == NOJU_PARAM_OK);
+    assert(set_parameter(release, 900) == NOJU_PARAM_OK);
     assert_parameter_target(attack, 120);
     assert_parameter_target(decay, 200);
     assert_parameter_target(sustain, 55);
@@ -1101,10 +1120,10 @@ static void test_noju_oscillators_and_envelopes(void) {
     render_blocks(1);
     for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v)
         assert(synth[bases[v]]->note_on_clock == onsets[v]);
-    assert(set_parameter(release, 1) == NOJU_PARAM_BUSY);
+    assert(set_parameter(release, 750) == NOJU_PARAM_OK);
     noju_pedal(false);
     render_blocks(1);
-    assert(set_parameter(release, 1) == NOJU_PARAM_BUSY); // Audible tail.
+    assert(set_parameter(release, 180) == NOJU_PARAM_OK); // Audible tail.
     render_blocks(200);
     assert(recall(NOJU_PRESET_BASS) == NOJU_RECALL_OK);
     assert_parameter_target(NOJU_PARAM_TONE_A_WAVEFORM, NOJU_WAVE_TRIANGLE);
@@ -1189,7 +1208,7 @@ static void test_noju_combined(void) {
     assert(modula_module_activate() == MODULA_MODULE_OK);
     assert(!modula_noju_range(0) && !modula_noju_range(NOJU_PARAM_TONE_B_RELEASE_MS + 1));
     assert(modula_noju_mode(NOJU_PARAM_TONE_A_DETUNE, NOJU_WAVE_SINE, 0) == NOJU_LIVE);
-    assert(modula_noju_mode(NOJU_PARAM_TONE_B_DETUNE, NOJU_WAVE_TRIANGLE, 0) == NOJU_IDLE_ONLY);
+    assert(modula_noju_mode(NOJU_PARAM_TONE_B_DETUNE, NOJU_WAVE_TRIANGLE, 0) == NOJU_LIVE);
     assert(modula_noju_mode(NOJU_PARAM_TONE_A_RESONANCE_Q100, NOJU_WAVE_PULSE, 0) == NOJU_BYPASS);
     assert(modula_noju_mode(NOJU_PARAM_TONE_B_PULSE_WIDTH, NOJU_WAVE_SINE, 0) == NOJU_UNAVAILABLE);
     assert_noju_defaults(NOJU_PRESET_INIT);
@@ -1361,6 +1380,275 @@ static void test_noju_combined(void) {
            core_bytes, steady_bytes, midi_peak, mixed_peak, PAN_DELTAS);
 }
 
+// Rendered pitch, measured between the first and last upward crossings.
+// Ignore small edge ripple with hysteresis. The opposite tone is muted.
+static double live_hz(void) {
+    int first = -1, last = -1, periods = 0;
+    bool armed = false;
+    for (int block = 0; block < 36; ++block) {
+        const int16_t *pcm = amy_simple_fill_buffer();
+        assert(pcm);
+        for (int i = 0; i < AMY_BLOCK_SIZE; ++i) {
+            int x = pcm[AMY_NCHANS * i];
+            if (x < -100) armed = true;
+            if (armed && x > 100) {
+                last = block * AMY_BLOCK_SIZE + i;
+                if (first < 0) first = last;
+                else ++periods;
+                armed = false;
+            }
+        }
+    }
+    assert(periods > 10 && last > first);
+    return (double)periods * AMY_SAMPLE_RATE / (last - first);
+}
+
+static void live_set(unsigned id, int value) {
+    assert(set_parameter(id, value) == NOJU_PARAM_OK);
+    assert_parameter_target(id, value);
+}
+
+static void continuous_edit(uint16_t osc, unsigned id, int value) {
+    SAMPLE applied = compute_breakpoint_scale(osc, 0, 0);
+    uint32_t on = synth[osc]->note_on_clock, off = synth[osc]->note_off_clock;
+    live_set(id, value);
+    assert(synth[osc]->note_on_clock == on && synth[osc]->note_off_clock == off);
+    assert(fabsf(S2F(compute_breakpoint_scale(osc, 0, 0)) - S2F(applied)) < .0001f);
+}
+
+static void test_live_note(unsigned tone) {
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+    unsigned attack = NOJU_PARAM_TONE_A_ATTACK_MS + tone;
+    unsigned decay = NOJU_PARAM_TONE_A_DECAY_MS + tone;
+    unsigned sustain = NOJU_PARAM_TONE_A_SUSTAIN + tone;
+    unsigned release = NOJU_PARAM_TONE_A_RELEASE_MS + tone;
+    unsigned pitch = NOJU_PARAM_TONE_A_PITCH + tone;
+    unsigned fine = NOJU_PARAM_TONE_A_DETUNE + tone;
+    unsigned wave = NOJU_PARAM_TONE_A_WAVEFORM + tone;
+    live_set(NOJU_PARAM_TONE_A_LEVEL + 1 - tone, 0);
+    live_set(NOJU_PARAM_TONE_A_LEVEL + tone, 30);
+    live_set(attack, 800);
+    live_set(decay, 500);
+    live_set(sustain, 40);
+    live_set(release, 900);
+    render_blocks(24);
+    noju_note(true);
+    render_blocks(10);
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT], id = UINT16_MAX;
+    assert(instrument_get_num_voices(1, voices) == NOJU_VOICE_COUNT);
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
+        unsigned osc = voice_to_base_osc[voices[v]] + tone * 5;
+        if (AMY_IS_SET(synth[osc]->note_on_clock)) id = osc;
+    }
+    assert(id != UINT16_MAX);
+    const struct synthinfo *s = synth[id];
+    uint32_t onset = s->note_on_clock;
+    float velocity = s->velocity;
+    unsigned early = noju_peak(1);
+    continuous_edit(id, attack, 120);
+    continuous_edit(id, decay, 600);
+    render_blocks(18);
+    assert(early > 0 && noju_peak(1) > early * 2);
+    render_blocks(10); // decay
+    continuous_edit(id, attack, 5000);
+    continuous_edit(id, decay, 180);
+    continuous_edit(id, sustain, 60);
+    render_blocks(38);
+    assert(fabsf(S2F(s->last_scale[0]) - .60f) < .0001f);
+    unsigned held = noju_peak(2);
+    continuous_edit(id, decay, 5000);
+    continuous_edit(id, attack, 1);
+    render_blocks(3);
+    assert(fabsf(S2F(s->last_scale[0]) - .60f) < .0001f);
+    continuous_edit(id, sustain, 0);
+    render_blocks(12);
+    assert(noju_peak(2) == 0);
+    continuous_edit(id, sustain, 100);
+    render_blocks(12);
+    assert(noju_peak(2) > held);
+    double base = live_hz();
+    assert(fabs(base - 261.63) < 2);
+    unsigned worst_edge = 0;
+    double crest[3] = {0};
+    // Six directed changes including reversals, with no phase or clock reset.
+    const int shapes[] = {1, 2, 0, 2, 1, 0};
+    for (unsigned k = 0; k < sizeof(shapes)/sizeof(shapes[0]); ++k) {
+        const int16_t *prior = amy_simple_fill_buffer();
+        assert(prior);
+        int x = prior[(AMY_BLOCK_SIZE - 1) * AMY_NCHANS];
+        PHASOR phase = s->phase;
+        live_set(wave, shapes[k]);
+        assert(s->phase == phase);
+        const int16_t *pcm = amy_simple_fill_buffer();
+        assert(pcm && !s->fade_wave);
+        unsigned edge = abs(pcm[0] - x);
+        if (edge > worst_edge) worst_edge = edge;
+        assert(edge < 1024 && noju_peak(1) > 100);
+        // Different shapes must reach the output, not just a changed wave ID.
+        uint64_t sum = 0;
+        unsigned peak = 0;
+        for (int block = 0; block < 8; ++block) {
+            pcm = amy_simple_fill_buffer();
+            assert(pcm);
+            for (unsigned j = 0; j < AMY_BLOCK_SIZE; ++j) {
+                unsigned mag = abs(pcm[j * AMY_NCHANS]);
+                sum += mag * mag;
+                if (mag > peak) peak = mag;
+            }
+        }
+        assert(sum);
+        crest[shapes[k]] = (double)peak * peak * (8 * AMY_BLOCK_SIZE) / sum;
+        live_set(fine, k % 2 ? 0 : 100);
+        render_blocks(24);
+        double hz = live_hz();
+        assert(fabs(hz / base - (k % 2 ? .971532 : 1.029302)) < .006);
+        assert(s->note_on_clock == onset && s->velocity == velocity);
+    }
+    printf("NOJU live crest squared: %.3f %.3f %.3f\n", crest[0], crest[1], crest[2]);
+    assert(crest[1] > crest[0] + .2 && crest[2] < crest[0] - .2);
+    live_set(fine, 50);
+    live_set(pitch, 0);
+    render_blocks(7);
+    float mid = s->logfreq_coefs[COEF_CONST];
+    live_set(pitch, 24);
+    assert(s->logfreq_coefs[COEF_CONST] == mid);
+    render_blocks(1);
+    assert(s->logfreq_coefs[COEF_CONST] > mid && s->logfreq_coefs[COEF_CONST] - mid < .12f);
+    render_blocks(24);
+    double high = live_hz();
+    assert(fabs(high / base - 2) < .01);
+    noju_pedal(true);
+    noju_note(false);
+    render_blocks(2);
+    continuous_edit(id, release, 800);
+    continuous_edit(id, sustain, 70);
+    render_blocks(6);
+    assert(s->note_on_clock == onset);
+    noju_pedal(false);
+    render_blocks(10);
+    assert(AMY_IS_SET(s->note_off_clock));
+    continuous_edit(id, release, 1500);
+    continuous_edit(id, sustain, 50);
+    continuous_edit(id, attack, 30);
+    continuous_edit(id, decay, 40);
+    render_blocks(10);
+    assert(noju_peak(1) > 0);
+    continuous_edit(id, release, 90);
+    render_blocks(40);
+    assert(noju_peak(2) == 0);
+    noju_note(true);
+    render_blocks(22);
+    assert(noju_peak(2) > 0);
+    noju_note(false);
+    render_blocks(2);
+    noju_note(true); // retrigger in the release tail
+    render_blocks(20);
+    assert(noju_peak(2) > 0);
+    noju_note(false);
+    render_blocks(50);
+    assert(noju_peak(2) == 0);
+    printf("NOJU live tone %u: %.2f -> %.2f Hz, max wave boundary step %u\n",
+           tone, base, high, worst_edge);
+}
+
+static void test_live_edits(void) {
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    test_live_note(0);
+    test_live_note(1);
+    // A second onset lands while the first key is settled. Edit both, then
+    // release in the opposite order and confirm independent phase histories.
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+    live_set(NOJU_PARAM_TONE_A_ATTACK_MS, 240);
+    noju_note(true);
+    render_blocks(90);
+    uint8_t second[] = {0x90, 67, 83};
+    tulip_win_midi_route(second, sizeof(second));
+    render_blocks(8);
+    live_set(NOJU_PARAM_TONE_A_ATTACK_MS, 600);
+    live_set(NOJU_PARAM_TONE_A_SUSTAIN, 90);
+    render_blocks(5);
+    uint16_t ids[MAX_VOICES_PER_INSTRUMENT];
+    assert(instrument_get_num_voices(1, ids) == NOJU_VOICE_COUNT);
+    unsigned stages = 0;
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
+        const struct synthinfo *s = synth[voice_to_base_osc[ids[v]]];
+        if (!AMY_IS_SET(s->note_on_clock)) continue;
+        if (s->midi_note == 60 && s->live_stage == LIVE_HOLD) stages |= 1;
+        if (s->midi_note == 67 && s->live_stage == LIVE_ATTACK) stages |= 2;
+    }
+    assert(stages == 3);
+    second[0] = 0x80;
+    tulip_win_midi_route(second, sizeof(second));
+    render_blocks(50);
+    assert(noju_peak(2) > 0);
+    noju_note(false);
+    render_blocks(50);
+    assert(noju_peak(2) == 0);
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+    noju_pedal(true);
+    strong_chord(true);
+    render_blocks(10);
+    size_t allocs = allocation_attempts;
+    LARGE_INTEGER frequency, start;
+    assert(QueryPerformanceFrequency(&frequency));
+    double total = 0, worst = 0, control = 0, slowest = 0;
+    unsigned peak = 0;
+    for (unsigned i = 0; i < 96; ++i) {
+        if (i == 48) {
+            size_t bytes = live_bytes;
+            strong_chord(false);
+            printf("NOJU Note Off dispatch: %zu allocations outside edits/render\n", allocation_attempts - allocs);
+            assert(live_bytes == bytes);
+            allocs = allocation_attempts;
+            render_blocks(1);
+        }
+        const unsigned values[] = {10,90,20,25,600,1100,80,75,20,80,30,70,7,17,2,2,
+                                   100,150,160,210,55,65,70,120};
+        assert(QueryPerformanceCounter(&start));
+        for (unsigned t = 0; t < 2; ++t) {
+            live_set(NOJU_PARAM_TONE_A_WAVEFORM + t, i % 2 ? NOJU_WAVE_TRIANGLE : NOJU_WAVE_PULSE);
+            for (unsigned j = t; j < 24; j += 2) {
+                if (j == 14 + t) continue;
+                if (j == 10 + t && i % 2) {
+                    assert(set_parameter(j + 1, 40) == NOJU_PARAM_INAPPLICABLE);
+                    continue;
+                }
+                live_set(j + 1, values[j] + (i / 2) % 2);
+            }
+        }
+        double us = elapsed_us(start, frequency);
+        control += us;
+        if (us > slowest) slowest = us;
+        assert(amy_global.delta_qsize == 12);
+        assert(QueryPerformanceCounter(&start));
+        unsigned level = noju_peak(1);
+        us = elapsed_us(start, frequency);
+        total += us;
+        if (us > worst) worst = us;
+        assert(level > 0 && !amy_global.delta_queue);
+        if (level > peak) peak = level;
+        assert(allocation_attempts == allocs);
+    }
+    assert(allocation_attempts == allocs);
+    noju_pedal(false);
+    render_blocks(100);
+    assert(noju_peak(2) == 0);
+    assert(recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
+    render_blocks(24);
+    assert_noju_defaults(NOJU_PRESET_INIT);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    render_blocks(1);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    printf("NOJU live edits: 96 batches, render %.2f/%.2f us, controls %.2f/%.2f us, peak %u\n",
+           total / 96, worst, control / 96, slowest, peak);
+    puts("PASS: NOJU live edits on both tones, held and sustained");
+}
+
 static uint8_t user_record[80], catalog_record[80];
 static size_t user_length, catalog_length;
 static unsigned storage_calls;
@@ -1404,6 +1692,11 @@ static void test_saved_sound(void) {
     for (int i = 23; i >= 0; --i)
         assert(set_parameter(i + 1, targets[i]) == NOJU_PARAM_OK);
     render_blocks(40);
+    noju_note(true);
+    render_blocks(5);
+    live_set(NOJU_PARAM_TONE_A_PITCH, 12);
+    render_blocks(5);
+    live_set(NOJU_PARAM_TONE_A_PITCH, 0); // save mid-glide, before convergence
     reject_commit = true;
     tulip_win_amy_control_lock();
     assert(modula_noju_save(127) == PRESET_IO && modula_noju_is_edited());
@@ -1411,6 +1704,10 @@ static void test_saved_sound(void) {
     reject_commit = false;
     assert(modula_noju_save(127) == PRESET_OK && !modula_noju_is_edited());
     tulip_win_amy_control_unlock();
+    unsigned offset = 16 + 2 * (NOJU_PARAM_TONE_A_PITCH - 1);
+    assert(!user_record[offset] && !user_record[offset+1]);
+    noju_note(false);
+    render_blocks(100);
     assert(user_length == 68 && (user_record[12] | user_record[13] << 8) == 439);
     assert((user_record[14] | user_record[15] << 8) == 442);
     unsigned calls = storage_calls;
@@ -1594,5 +1891,6 @@ int main(void) {
     test_noju_combined();
     test_saved_sound();
     test_input_bounds();
+    test_live_edits();
     return 0;
 }

@@ -68,7 +68,7 @@ static bool control_targets(const amy_voice_edit *edit, uint16_t oscs[AMY_EDIT_V
             return false;
         oscs[voice] += layout->offsets[edit->slot];
         const struct synthinfo *osc = synth[oscs[voice]];
-        if (!osc || osc->wave != edit->expected_wave) return false;
+        if (!osc || !msynth[oscs[voice]] || osc->wave != edit->expected_wave) return false;
         if ((edit->field == AMY_LPF_HZ || edit->field == AMY_LPF_Q) && osc->filter_type != FILTER_LPF)
             return false;
         if (edit->field >= AMY_ATTACK_MS &&
@@ -123,6 +123,9 @@ static void advance_ramps(void) {
             for (unsigned v = 0; v < layout->voices; ++v) {
                 delta.osc = ramp_bases[v] + offset;
                 play_delta(&delta);
+                // Triangle and pulse cache a band-limited table for the note.
+                if (slot == AMY_GLIDE_HZ && synth[delta.osc]->wave != SINE)
+                    synth[delta.osc]->lut = NULL;
             }
         }
     }
@@ -178,8 +181,7 @@ static amy_edit_result retarget(const uint16_t *oscs, const amy_voice_edit *edit
     return AMY_EDIT_OK;
 }
 
-/* The caller holds the render and queue locks. The owner has already
- * validated all lane oscillators and their existing envelope storage. */
+/* Whole-patch recall still requires both locks and a quiet instrument. */
 static bool is_idle(const uint16_t bases[AMY_EDIT_VOICES]) {
     if (amy_global.delta_queue || !modula_amy_instrument_idle(layout->channel)) return false;
     for (unsigned v = 0; v < layout->voices; ++v)
@@ -190,30 +192,96 @@ static bool is_idle(const uint16_t bases[AMY_EDIT_VOICES]) {
     return true;
 }
 
-static amy_edit_result set_idle(const uint16_t *oscs, const amy_voice_edit *edit) {
-    unsigned control = edit->field, lane = edit->slot;
-    if (!is_idle(ramp_bases)) return AMY_EDIT_BUSY;
-    struct delta delta = {0};
-    if (control == AMY_TUNE_HZ) {
-        delta.param = FREQ + COEF_CONST;
-        delta.data.f = tuning(edit);
-        ramps[AMY_GLIDE_HZ][lane].remaining = 0;
-    } else if (control == AMY_WAVE) {
-        if (ramps[AMY_GLIDE_HZ][lane].remaining || ramps[AMY_DUTY][lane].remaining)
-            return AMY_EDIT_BUSY;
-        delta.param = WAVE;
-        delta.data.i = edit->wave;
+// Retiming consumes only the unplayed fraction. Keep the native envelope
+// curve and at least one block of amplitude interpolation at an edit boundary.
+static uint32_t retime(uint32_t remaining, uint32_t old, uint32_t target) {
+    // A previous sub-block edit may have been extended to one block.
+    uint32_t samples = remaining < old ? (uint32_t)((uint64_t)remaining * target / old) : target;
+    return samples < AMY_BLOCK_SIZE ? AMY_BLOCK_SIZE : samples;
+}
+
+static void anchor(uint16_t id, unsigned stage, uint32_t now, uint32_t duration) {
+    struct synthinfo *s = synth[id];
+    s->live_from = compute_breakpoint_scale(id, 0, 0);
+    s->live_stage = stage;
+    s->live_start = now;
+    s->live_duration = duration;
+}
+
+// EG0 is attack to one, decay to sustain and release to zero. Breakpoints
+// always hold the next note's settings. A live anchor belongs to this key only.
+static void envelope_edit(uint16_t id, const amy_voice_edit *edit) {
+    struct synthinfo *s = synth[id];
+    uint32_t *times = s->breakpoint_times[0];
+    float *values = s->breakpoint_values[0];
+    unsigned field = edit->field;
+    unsigned segment = field == AMY_ATTACK_MS ? 0 : field == AMY_RELEASE_MS ? 2 : 1;
+    uint32_t target = field == AMY_SUSTAIN ? times[1] : ms_to_samples((unsigned)edit->value);
+    if (field == AMY_SUSTAIN ? values[1] == edit->value : times[segment] == target) return;
+
+    if (s->status == SYNTH_AUDIBLE && AMY_IS_SET(s->note_on_clock)) {
+        uint32_t now = amy_global.total_samples - s->note_on_clock + 1;
+        uint32_t attack = s->live_stage == LIVE_ATTACK ? s->live_start + s->live_duration : times[0];
+        bool decay = s->live_stage == LIVE_DECAY || s->live_stage == LIVE_HOLD;
+        uint32_t elapsed = now - (decay ? s->live_start : attack);
+        uint32_t duration = decay ? s->live_duration : times[1];
+        if (!decay && now < attack) {
+            if (field == AMY_ATTACK_MS)
+                anchor(id, LIVE_ATTACK, now, retime(attack - now, times[0], target));
+        } else if (field == AMY_ATTACK_MS && s->live_stage == LIVE_NATIVE) {
+            // Seal the completed attack so extending it cannot replay it.
+            s->live_stage = LIVE_ATTACK;
+            s->live_start = 0;
+            s->live_duration = attack;
+        } else if (elapsed < duration && s->live_stage != LIVE_HOLD) {
+            if (field == AMY_DECAY_MS || field == AMY_SUSTAIN)
+                anchor(id, LIVE_DECAY, now, retime(duration - elapsed, times[1], target));
+        } else if (field == AMY_SUSTAIN) {
+            anchor(id, LIVE_HOLD, now, 4 * AMY_BLOCK_SIZE);
+        } else if (field == AMY_DECAY_MS && s->live_stage != LIVE_HOLD) {
+            anchor(id, LIVE_HOLD, now, 0);
+        }
+    } else if (field == AMY_RELEASE_MS && s->status == SYNTH_AUDIBLE &&
+               AMY_IS_SET(s->note_off_clock)) {
+        uint32_t now = amy_global.total_samples - s->note_off_clock;
+        bool edited = s->live_stage == LIVE_RELEASE;
+        uint32_t elapsed = edited ? now - s->live_start : now;
+        uint32_t duration = edited ? s->live_duration : times[2];
+        anchor(id, LIVE_RELEASE, now, elapsed < duration ?
+               retime(duration - elapsed, times[2], target) : 0);
+    }
+    if (field == AMY_SUSTAIN) values[1] = edit->value;
+    else times[segment] = target;
+}
+
+static amy_edit_result apply_live(const uint16_t *oscs, const amy_voice_edit *edit) {
+    if (edit->field <= AMY_DUTY) return retarget(oscs, edit);
+    if (edit->field == AMY_TUNE_HZ) {
+        for (unsigned v = 0; v < layout->voices; ++v) {
+            if (synth[oscs[v]]->status == SYNTH_AUDIBLE) {
+                amy_voice_edit glide = *edit;
+                glide.field = AMY_GLIDE_HZ;
+                return retarget(oscs, &glide);
+            }
+        }
+        ramps[AMY_GLIDE_HZ][edit->slot].remaining = 0;
     }
     for (unsigned v = 0; v < layout->voices; ++v) {
-        delta.osc = oscs[v];
-        struct synthinfo *osc = synth[delta.osc];
-        if (control == AMY_SUSTAIN) {
-            osc->breakpoint_values[0][1] = edit->value;
-        } else if (control >= AMY_ATTACK_MS) {
-            unsigned segment = control == AMY_ATTACK_MS ? 0 : control == AMY_DECAY_MS ? 1 : 2;
-            osc->breakpoint_times[0][segment] = ms_to_samples((unsigned)edit->value);
+        uint16_t id = oscs[v];
+        struct synthinfo *s = synth[id];
+        if (edit->field == AMY_TUNE_HZ) {
+            s->logfreq_coefs[COEF_CONST] = tuning(edit);
+            s->lut = NULL;
+        } else if (edit->field == AMY_WAVE) {
+            if (s->wave == edit->wave) continue;
+            // Multiple requests before rendering keep the last audible source.
+            if (!s->fade_wave && s->status == SYNTH_AUDIBLE && msynth[id]->amp != 0)
+                s->fade_wave = s->wave + 1;
+            struct delta d = {.osc = id, .param = WAVE};
+            d.data.i = edit->wave;
+            play_delta(&d);
         } else {
-            play_delta(&delta);
+            envelope_edit(id, edit);
         }
     }
     return AMY_EDIT_OK;
@@ -224,6 +292,9 @@ amy_edit_result amy_voice_apply(const amy_voice_edit *edit) {
         return AMY_EDIT_FAILED;
     // The instrument supplies the musical range. Protect engine conversions.
     if (!isfinite(edit->value) ||
+        (edit->field == AMY_SUSTAIN && (edit->value < 0 || edit->value > 1)) ||
+        (edit->field == AMY_WAVE && edit->wave != AMY_WIRE_SINE &&
+         edit->wave != AMY_WIRE_TRIANGLE && edit->wave != AMY_WIRE_PULSE) ||
         ((edit->field == AMY_ATTACK_MS || edit->field == AMY_DECAY_MS ||
           edit->field == AMY_RELEASE_MS) &&
          (edit->value < 0 || edit->value > UINT32_MAX / AMY_SAMPLE_RATE)))
@@ -232,10 +303,10 @@ amy_edit_result amy_voice_apply(const amy_voice_edit *edit) {
     uint16_t oscs[AMY_EDIT_VOICES];
     amy_edit_result result = AMY_EDIT_FAILED;
     if (control_targets(edit, oscs)) {
-        if (edit->field <= AMY_DUTY) {
-            result = retarget(oscs, edit);
+        if (edit->field != AMY_PAN) {
+            result = apply_live(oscs, edit);
         } else if (modula_amy_try_grab_queue_lock()) {
-            result = edit->field == AMY_PAN ? queue_pan(oscs, edit->value) : set_idle(oscs, edit);
+            result = queue_pan(oscs, edit->value);
             amy_release_lock();
         } else {
             result = AMY_EDIT_BUSY;

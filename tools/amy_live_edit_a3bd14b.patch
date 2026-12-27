@@ -1,0 +1,92 @@
+--- a/amy.h
++++ b/amy.h
+@@ -844,2 +844,5 @@
+ // This is the state of each oscillator, set by the sequencer from deltas
++// Optional live EG0 segment, relative to the unchanged AMY note clock.
++enum { LIVE_NATIVE, LIVE_ATTACK, LIVE_DECAY, LIVE_HOLD, LIVE_RELEASE };
++
+ struct synthinfo {
+@@ -929,2 +932,5 @@
+     uint8_t role;  // not in event
++    uint8_t live_stage, fade_wave; // previous LUT wave + 1, zero when settled
++    uint32_t live_start, live_duration;
++    SAMPLE live_from;
+     PHASOR phase;  // not in event
+--- a/amy.c
++++ b/amy.c
+@@ -1401,2 +1401,4 @@
+     AMY_UNSET(psynth->render_clock);
++    psynth->live_stage = LIVE_NATIVE;
++    psynth->fade_wave = 0;
+     AMY_UNSET(psynth->note_on_clock);
+@@ -2355,2 +2357,4 @@
+                     // start the bp clock
++                    synth[osc]->live_stage = LIVE_NATIVE;
++                    synth[osc]->fade_wave = 0;
+                     synth[osc]->note_on_clock = amy_global.total_samples; //esp_timer_get_time() / 1000;
+@@ -2651,2 +2655,22 @@
+             if(!(msynth[osc]->amp == 0 && msynth[osc]->last_amp == 0) || AMY_WAVE_IS_PCM(synth[osc]->wave)) {
++                // The two additive LUT renders share phase and the existing buffer.
++                // Fade out the old shape, then let normal dispatch fade in the new
++                // one. Only the second phase advance survives. Filter once below.
++                if (synth[osc]->fade_wave) {
++                    int old = synth[osc]->fade_wave - 1;
++                    synth[osc]->fade_wave = 0;
++                    if (old != synth[osc]->wave && msynth[osc]->last_amp != 0) {
++                        PHASOR phase = synth[osc]->phase;
++                        float end = msynth[osc]->amp;
++                        msynth[osc]->amp = 0;
++                        synth[osc]->lut = NULL;
++                        if (old == SINE) render_sine(buf, osc);
++                        else if (old == TRIANGLE) render_triangle(buf, osc);
++                        else render_pulse(buf, osc);
++                        synth[osc]->phase = phase;
++                        synth[osc]->lut = NULL;
++                        msynth[osc]->last_amp = 0;
++                        msynth[osc]->amp = end;
++                    }
++                }
+                 if(synth[osc]->wave == NOISE) max_val = render_noise(buf, osc);
+--- a/envelope.c
++++ b/envelope.c
+@@ -106,2 +106,22 @@
+         if (bp_set == 0 && synth[osc]->dx7_eg_speed != 1.0f) elapsed = (uint32_t)(elapsed * synth[osc]->dx7_eg_speed);
++        // Keep canonical ADSR times for the next key. For an edited segment
++        // use its captured boundary level and AMY's normal interpolation.
++        if (bp_set == 0 && synth[osc]->live_stage != LIVE_NATIVE) {
++            const struct synthinfo *s = synth[osc];
++            uint32_t age = elapsed - s->live_start;
++            if (age < s->live_duration) {
++                elapsed = age;
++                t1 = s->live_duration;
++                v0 = s->live_from;
++                v1 = F2S(s->breakpoint_values[0][s->live_stage == LIVE_ATTACK ? 0 : 1]);
++                goto interpolate;
++            }
++            if (s->live_stage != LIVE_ATTACK) {
++                scale = F2S(s->breakpoint_values[0][1]);
++                goto return_label;
++            }
++            // The decay follows the edited attack, even after a future-only
++            // change to the nominal attack time.
++            elapsed = age - s->live_duration + bp_end_times[0];
++        }
+         for(uint8_t i = 0; i < bp_r; i++) {
+@@ -131,2 +151,13 @@
+         v0 = synth[osc]->last_scale[bp_set];
++        if (bp_set == 0 && synth[osc]->live_stage == LIVE_RELEASE) {
++            elapsed -= synth[osc]->live_start;
++            t1 = synth[osc]->live_duration;
++            if (elapsed >= t1) {
++                scale = 0;
++                goto return_label;
++            }
++            v0 = synth[osc]->live_from;
++            // Release target is zero.
++            goto interpolate;
++        }
+         if(elapsed > synth[osc]->breakpoint_times[bp_set][bp_r]) {
+@@ -151,2 +182,3 @@
+     scale = v0;
++interpolate:
+     if (v0 < 0 || v1 < 0) {

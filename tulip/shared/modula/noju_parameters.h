@@ -64,7 +64,7 @@ typedef struct {
 } noju_range;
 
 typedef enum {
-    NOJU_LIVE, NOJU_IDLE_ONLY, NOJU_BYPASS, NOJU_UNAVAILABLE
+    NOJU_LIVE, NOJU_BYPASS, NOJU_UNAVAILABLE
 } noju_edit_mode;
 
 const noju_range *modula_noju_range(noju_parameter_id id);
@@ -72,8 +72,8 @@ unsigned modula_noju_initial(noju_parameter_id id);
 noju_edit_mode modula_noju_mode(noju_parameter_id id, unsigned wave, unsigned cutoff);
 
 /* Serialized owner only. Readback is the last accepted target. Pitch and
- * detune are offsets from factory tuning. Idle requires released keys and
- * pedal, silent voices and an empty queue. Contention can return BUSY. */
+ * detune are offsets from factory tuning. Applicable edits work during
+ * playback. Only recall requires idle. Contention can return BUSY. */
 bool modula_noju_get_parameter(noju_parameter_id id, unsigned *value);
 bool modula_noju_is_edited(void);
 noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int64_t value);

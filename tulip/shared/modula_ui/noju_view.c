@@ -533,7 +533,7 @@ static noju_edit_mode edit_mode(unsigned slot, const noju_control_snapshot *stat
 static bool parameter_available(unsigned slot, const noju_control_snapshot *state) {
     if (state->preset == NOJU_PRESET_NONE) return false;
     noju_edit_mode mode = edit_mode(slot, state);
-    return mode == NOJU_LIVE || mode == NOJU_IDLE_ONLY;
+    return mode == NOJU_LIVE;
 }
 
 static void invalidate_recall_panels(const noju_control_snapshot *prior,
@@ -551,9 +551,9 @@ static void invalidate_recall_panels(const noju_control_snapshot *prior,
             lv_obj_invalidate(lv_obj_get_parent(view.slots[i].control));
 }
 
-static const char *parameter_status(noju_parameter_result result, bool live) {
+static const char *parameter_status(noju_parameter_result result) {
     switch (result) {
-    case NOJU_PARAM_BUSY: return live ? "Control busy. Try again." : "Release notes and sustain, then try again.";
+    case NOJU_PARAM_BUSY: return "Control busy. Try again.";
     case NOJU_PARAM_QUEUE_FULL: return "Audio queue busy. Try again.";
     case NOJU_PARAM_BYPASSED: return "Filter bypassed in this preset.";
     case NOJU_PARAM_INAPPLICABLE: return "Pulse width needs the pulse waveform.";
@@ -637,14 +637,13 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
             bool live = edit_mode(i, state) == NOJU_LIVE;
             bool transient = state->results[i] == NOJU_PARAM_BUSY || state->results[i] == NOJU_PARAM_QUEUE_FULL;
             if ((view.pending.edits & bit) || view.pending.recall) continue;
-            // Retry short render/queue contention on the GUI cadence. An
-            // idle-only edit never waits in the background for note release.
+            // Retry short render/queue contention on the GUI cadence.
             if (transient && live && view.retries[i] < 2) {
                 ++view.retries[i];
                 view.pending.edits |= bit;
                 view.pending.values[i] = view.sent.values[i];
             } else {
-                status = parameter_status(state->results[i], live);
+                status = parameter_status(state->results[i]);
             }
         }
     }

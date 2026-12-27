@@ -143,8 +143,7 @@ noju_edit_mode modula_noju_mode(noju_parameter_id id, unsigned wave, unsigned cu
     if (control >= TONE_CONTROL_COUNT) return NOJU_UNAVAILABLE;
     if ((control == TONE_CUTOFF || control == TONE_RESONANCE) && !cutoff) return NOJU_BYPASS;
     if (control == TONE_WIDTH && wave != NOJU_WAVE_PULSE) return NOJU_UNAVAILABLE;
-    if (control == TONE_DETUNE && wave != NOJU_WAVE_SINE) return NOJU_IDLE_ONLY;
-    return control <= TONE_WIDTH ? NOJU_LIVE : NOJU_IDLE_ONLY;
+    return NOJU_LIVE;
 }
 
 noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int64_t requested) {
@@ -165,7 +164,7 @@ noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int64_t re
         int detune = control == TONE_DETUNE ? value : sound.values[TONE_DETUNE][tone];
         edit.value = (float)sound.hz[tone];
         edit.cents = 100 * (pitch - NOJU_PITCH_CENTER) + detune - NOJU_DETUNE_CENTER;
-        if (mode == NOJU_IDLE_ONLY) edit.field = AMY_TUNE_HZ;
+        if (control == TONE_DETUNE && wave != NOJU_WAVE_SINE) edit.field = AMY_TUNE_HZ;
     } else if (control == TONE_WAVE) {
         edit.wave = wire_wave[value];
     } else if (range->unit == NOJU_PERCENT || range->unit == NOJU_PAN || range->unit == NOJU_Q100) {
