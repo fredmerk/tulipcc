@@ -68,6 +68,10 @@ input device or select one in the MIDI popup. The master slider controls
 AMY bus volume. Its own reset button restores 100%. Close the SDL window or press Ctrl-C in an attached
 console to exit.
 
+### Editing while playing
+
+On the [live editing branch](NOJU_LIVE_EDIT_001_RESULTS.md), hold notes or sustain them with the pedal while changing either tone. Readouts show accepted targets. Pitch glides and envelope changes take time to reach them. Attack changes during sustain apply to the next key. Pulse width needs pulse and a bypassed filter has no editable cutoff or resonance. Preset Load and Reset still require idle.
+
 ### NOJU user sounds (PRESET-001, accepted)
 
 Use the top selector for the four original sounds. The footer chooses a destination or source from User 064 through User 127. **Save** writes the accepted controls to that slot, replacing its previous contents. **Load** recalls it. **Reset** discards edits to the currently acknowledged sound regardless of the footer choice. Release keys and sustain and wait for tails before loading or resetting.
