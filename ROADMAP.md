@@ -98,7 +98,7 @@ Complete with human acceptance. Native Windows x86-64 and ESP32-S3 TULIP4_R11 bu
 ### QA validation automation
 
 - **QA-001A accepted.** [Audit and timings](docs/QA_001A_RESULTS.md).
-- **QA-001B1.** Verify test selection and evidence before adding automation profiles.
+- **QA-001B1 accepted.** [Test selection and evidence](docs/QA_001B1_RESULTS.md).
 - **QA-001B2.** Add one PowerShell entry point for Quick, Integration and Full validation.
 - **QA-001C.** Expand coverage using existing harnesses and comparable denominators.
 - **QA-001D.** Extend deterministic simulation where gaps remain.

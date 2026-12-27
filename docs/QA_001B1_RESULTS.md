@@ -4,6 +4,8 @@ Modula 0.0.0-dev · Windows x86-64, including ESP32 UI host mocks · based on ac
 
 ## Reproduction and correction
 
+The project owner accepted QA-001B1 for integration. [Review on issue #7](https://github.com/fredmerk/tulipcc/issues/7#issuecomment-8124252111).
+
 On the ordinary WinMM build from accepted main, `--unknown` and `--baseline` exited zero after running the default suite. The final default marker appeared in both logs. The latter mode requires `WIN_MIDI_BASELINE`. The corrected CLI runs the default suite only for zero arguments. Unknown modes, incorrect arity and unavailable build features return 2 before the default can execute. The physical baseline mode also rejects malformed and out-of-range indices. After the selected tests complete successfully the harness prints their scenario name.
 
 The linked NOJU launcher requires a zero exit, the scenario completion marker and the corresponding functional marker. It also rejects conflicting scenario markers. The existing coverage launcher checks the smoke test count and summary, WinMM default scenario, module case markers and checked AMY completion evidence. It records nonzero exits and evidence failures separately. Per-invocation log initialization prevents empty output from reusing evidence from an earlier invocation. The two intentional playback skips still carry an explicit reason. An absent production simulator now causes smoke setup errors and a nonzero exit instead of skipping both classes and returning success.
