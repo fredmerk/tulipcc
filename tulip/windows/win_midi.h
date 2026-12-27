@@ -46,8 +46,6 @@ bool win_midi_begin(int input, int output, bool discover, HANDLE *readiness, HAN
 bool win_midi_is_ready(void);
 /* SDL owner only. These never query a driver or wait for the worker. */
 bool win_midi_refresh_inputs(void);
-bool win_midi_read_inputs(uint32_t revision, modula_midi_inputs *inputs);
-modula_midi_input_state win_midi_input_status(int *port);
 /* One in-flight request. A port is scoped to a completed catalog revision.
  * -1 unassigns the input and needs no catalog. Read status for completion. */
 bool win_midi_request_input(uint32_t revision, int port);

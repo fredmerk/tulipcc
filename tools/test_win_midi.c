@@ -21,12 +21,15 @@ enum { OPENED_INPUT = 0x1000 };
 enum { SWITCH_HANDLE = 0x2000, PRE_ACTIVATION_NOTE = 0x00645590 };
 static bool switch_mock, switch_defer_close;
 static DWORD switch_thread;
-static volatile LONG switch_identity[2], switch_open_count, switch_live;
+static volatile LONG switch_identity[2], switch_device_count, switch_open_count, switch_live;
 static MMRESULT switch_open_result;
 static HANDLE switch_open_entered, switch_open_continue, switch_close_entered;
+#ifdef WIN_MIDI_RENDER_TEST
+static HANDLE switch_reset_entered, switch_reset_continue;
+#endif
 
 static UINT WINAPI test_input_count(void) {
-    if (switch_mock) return 2;
+    if (switch_mock) return InterlockedCompareExchange(&switch_device_count, 0, 0);
     if (!mock_discovery) return midiInGetNumDevs();
     assert(GetCurrentThreadId() != discovery_test_thread);
     if (discovery_entered) {
@@ -78,8 +81,8 @@ static MMRESULT WINAPI test_input_open(LPHMIDIIN input, UINT id, DWORD_PTR callb
             assert(WaitForSingleObject(switch_open_continue, 5000) == WAIT_OBJECT_0);
         }
         if (switch_open_result) return switch_open_result;
-        unsigned slot = InterlockedCompareExchange(&switch_live, 0, 0) & 1;
-        assert(!(InterlockedOr(&switch_live, 1 << slot) & (1 << slot)));
+        unsigned slot = id;
+        assert(InterlockedOr(&switch_live, 1 << slot) == 0);
         *input = (HMIDIIN)(UINT_PTR)(SWITCH_HANDLE + slot);
         return MMSYSERR_NOERROR;
     }
@@ -104,6 +107,12 @@ static MMRESULT WINAPI test_input_stop(HMIDIIN input) {
     return use_real_driver ? midiInStop(input) : MMSYSERR_NOERROR;
 }
 static MMRESULT WINAPI test_input_reset(HMIDIIN input) {
+#ifdef WIN_MIDI_RENDER_TEST
+    if (switch_mock && switch_reset_entered) {
+        assert(SetEvent(switch_reset_entered));
+        assert(WaitForSingleObject(switch_reset_continue, 5000) == WAIT_OBJECT_0);
+    }
+#endif
     return use_real_driver ? midiInReset(input) : MMSYSERR_NOERROR;
 }
 static MMRESULT WINAPI test_input_close(HMIDIIN input) {
@@ -295,6 +304,7 @@ static bool held_key, sustain;
 #ifdef WIN_MIDI_RENDER_TEST
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
+#include <psapi.h>
 #include "amy.h"
 #include "display.h"
 #include "modula/module.h"
@@ -803,9 +813,22 @@ static void test_late_rx_after_failed_input_close(void) {
     puts("PASS: retained input worker discards late RX without publication or routing");
 }
 
+static bool read_catalog(uint32_t revision, modula_midi_inputs *catalog) {
+    modula_midi_change_status status;
+    return win_midi_read_input_change(&status, catalog) && catalog->revision != revision;
+}
+
+static modula_midi_input_state read_assignment(int *port) {
+    modula_midi_change_status status;
+    assert(win_midi_read_input_change(&status, NULL));
+    *port = status.active_port;
+    return status.active_state;
+}
+
 static void await_catalog(uint32_t revision, modula_midi_inputs *catalog) {
     ULONGLONG start = GetTickCount64();
-    while (!win_midi_read_inputs(revision, catalog)) {
+    catalog->revision = revision;
+    while (!read_catalog(revision, catalog)) {
         assert(GetTickCount64() - start < 5000);
         Sleep(1);
     }
@@ -827,7 +850,7 @@ static void test_input_discovery(void) {
     modula_midi_inputs catalog;
     assert(win_midi_begin(-1, -1, true, &readiness, &thread));
     assert(WaitForSingleObject(readiness, 5000) == WAIT_OBJECT_0 && win_midi_is_ready());
-    assert(win_midi_input_status(&port) == MODULA_MIDI_UNASSIGNED && port == -1);
+    assert(read_assignment(&port) == MODULA_MIDI_UNASSIGNED && port == -1);
     await_catalog(0, &catalog);
     assert(catalog.total == MODULA_MIDI_INPUT_LIMIT + 1);
     assert(!strcmp(catalog.names[0], "Scan keyboard") && !catalog.names[1][0]);
@@ -861,8 +884,8 @@ static void test_input_discovery(void) {
     assert(win_midi_begin(1, -1, true, &readiness, &thread));
     assert(WaitForSingleObject(readiness, 5000) == WAIT_OBJECT_0 && win_midi_is_ready());
     assert(WaitForSingleObject(discovery_entered, 5000) == WAIT_OBJECT_0);
-    assert(win_midi_input_status(&port) == MODULA_MIDI_ACTIVE && port == 1);
-    assert(!win_midi_read_inputs(0, &catalog));
+    assert(read_assignment(&port) == MODULA_MIDI_ACTIVE && port == 1);
+    assert(!read_catalog(0, &catalog));
     assert(SetEvent(discovery_continue));
     await_catalog(0, &catalog);
     assert(!strcmp(catalog.active_name, "Opened keyboard") && !catalog.names[port][0]);
@@ -870,8 +893,8 @@ static void test_input_discovery(void) {
     InterlockedExchange(&mock_device_count, 0);
     assert(win_midi_refresh_inputs());
     assert(WaitForSingleObject(discovery_entered, 5000) == WAIT_OBJECT_0);
-    assert(!win_midi_read_inputs(catalog.revision, &catalog));
-    assert(win_midi_input_status(&port) == MODULA_MIDI_ACTIVE && port == 1);
+    assert(!read_catalog(catalog.revision, &catalog));
+    assert(read_assignment(&port) == MODULA_MIDI_ACTIVE && port == 1);
     assert(PostThreadMessage(GetThreadId(thread), MM_MIM_DATA, OPENED_INPUT, 0x00643c90));
     assert(win_midi_refresh_inputs()); // Coalesce while the driver is blocked.
     assert(SetEvent(discovery_continue));
@@ -881,7 +904,7 @@ static void test_input_discovery(void) {
     assert(win_midi_receive(&note) == WIN_MIDI_MESSAGE && note.bytes[1] == 60);
     assert(InterlockedCompareExchange(&input_closes, 0, 0) == closes);
     win_midi_quiesce();
-    assert(win_midi_input_status(&port) == MODULA_MIDI_UNAVAILABLE && port == 1);
+    assert(read_assignment(&port) == MODULA_MIDI_UNAVAILABLE && port == 1);
     assert(!win_midi_refresh_inputs());
     win_midi_stop();
     CloseHandle(discovery_entered);
@@ -915,13 +938,14 @@ static void request_input(uint32_t revision, int port) {
     }
 }
 
-static void begin_switch_session(modula_midi_inputs *catalog) {
+static void begin_switch_session(modula_midi_inputs *catalog, int output) {
     HANDLE readiness, thread;
     switch_mock = true;
     switch_open_count = 0;
+    InterlockedExchange(&switch_device_count, 2);
     InterlockedExchange(&switch_identity[0], L'A');
     InterlockedExchange(&switch_identity[1], L'B');
-    assert(win_midi_begin(-1, -1, true, &readiness, &thread));
+    assert(win_midi_begin(-1, output, true, &readiness, &thread));
     assert(WaitForSingleObject(readiness, 5000) == WAIT_OBJECT_0);
     assert(win_midi_is_ready() && win_midi_has_rx_wake());
     await_catalog(0, catalog);
@@ -942,7 +966,7 @@ static void route_held_note(HANDLE shutdown, UINT_PTR handle, unsigned pitch) {
 
 static void test_runtime_input_change(HANDLE shutdown) {
     modula_midi_inputs catalog;
-    begin_switch_session(&catalog);
+    begin_switch_session(&catalog, -1);
     request_input(catalog.revision - 1, 0);
     wait_input_change(MODULA_MIDI_CHANGE_STALE, -1);
     InterlockedExchange(&switch_identity[1], 0);
@@ -975,14 +999,18 @@ static void test_runtime_input_change(HANDLE shutdown) {
     unsigned before_release = released;
     switch_open_result = MMSYSERR_ALLOCATED;
     request_input(catalog.revision, 1);
-    wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, 0);
-    assert(read_counter(&switch_live) == 1 && held_key && sustain && released == before_release);
+    expect_rx(shutdown);
+    assert(read_counter(&switch_open_count) == 1);
+    tulip_win_midi_drain();
+    wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, -1);
+    assert(!read_counter(&switch_live) && !held_key && !sustain && released == before_release + 1);
     switch_open_result = 0;
     input_start_result = MMSYSERR_ERROR;
     request_input(catalog.revision, 1);
-    wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, 0);
-    assert(read_counter(&switch_live) == 1 && held_key && sustain && released == before_release);
+    wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, -1);
+    assert(!read_counter(&switch_live) && !held_key && !sustain && released == before_release + 1);
     input_start_result = 0;
+    await_catalog(catalog.revision, &catalog);
 
     switch_open_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
     switch_open_continue = CreateEvent(NULL, FALSE, FALSE, NULL);
@@ -991,12 +1019,16 @@ static void test_runtime_input_change(HANDLE shutdown) {
     assert(WaitForSingleObject(switch_open_entered, 5000) == WAIT_OBJECT_0);
     InterlockedExchange(&switch_identity[1], L'C');
     assert(SetEvent(switch_open_continue));
-    wait_input_change(MODULA_MIDI_CHANGE_STALE, 0);
-    assert(read_counter(&switch_live) == 1 && held_key && sustain && released == before_release);
+    wait_input_change(MODULA_MIDI_CHANGE_STALE, -1);
+    assert(!read_counter(&switch_live) && !held_key && !sustain && released == before_release + 1);
     InterlockedExchange(&switch_identity[1], L'B');
     CloseHandle(switch_open_entered);
     CloseHandle(switch_open_continue);
     switch_open_entered = switch_open_continue = NULL;
+    await_catalog(catalog.revision, &catalog);
+    request_input(catalog.revision, 0);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    await_catalog(catalog.revision, &catalog);
     route_held_note(shutdown, SWITCH_HANDLE, 61);
 
     switch_defer_close = true;
@@ -1005,11 +1037,14 @@ static void test_runtime_input_change(HANDLE shutdown) {
     unsigned before_route = routed;
     request_input(catalog.revision, 1);
     expect_rx(shutdown);
-    assert(WaitForSingleObject(switch_close_entered, 5000) == WAIT_OBJECT_0);
+    LONG opens_before_close = read_counter(&switch_open_count);
+    assert(WaitForSingleObject(switch_close_entered, 0) == WAIT_TIMEOUT);
     assert(!win_midi_request_input(0, -1));
     tulip_win_midi_drain();
-    assert(released == before_release + 1 && !held_key && !sustain && routed == before_route);
-    wait_input_change(MODULA_MIDI_CHANGE_PENDING, 0);
+    assert(WaitForSingleObject(switch_close_entered, 5000) == WAIT_OBJECT_0);
+    assert(read_counter(&switch_open_count) == opens_before_close);
+    assert(released == before_release + 2 && !held_key && !sustain && routed == before_route);
+    wait_input_change(MODULA_MIDI_CHANGE_PENDING, -1);
     assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE + 1, PRE_ACTIVATION_NOTE));
     assert(PostThreadMessage(switch_thread, MM_MIM_CLOSE, SWITCH_HANDLE, 0));
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 1);
@@ -1021,10 +1056,10 @@ static void test_runtime_input_change(HANDLE shutdown) {
 
     request_input(0, -1);
     expect_rx(shutdown);
-    wait_input_change(MODULA_MIDI_CHANGE_PENDING, 1);
+    wait_input_change(MODULA_MIDI_CHANGE_PENDING, -1);
     tulip_win_midi_drain();
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, -1);
-    assert(released == before_release + 2 && !held_key && !sustain && read_counter(&switch_live) == 0);
+    assert(released == before_release + 3 && !held_key && !sustain && read_counter(&switch_live) == 0);
     await_catalog(catalog.revision, &catalog);
     assert(!catalog.active_name[0]);
 
@@ -1045,12 +1080,12 @@ static void test_runtime_input_change(HANDLE shutdown) {
     route_held_note(shutdown, SWITCH_HANDLE, 63);
     win_midi_stop();
     assert(read_counter(&switch_live) == 0);
-    puts("PASS: all input assignments, identity rejection, rollback, release, close fence and handle reuse");
+    puts("PASS: all input assignments, identity rejection, failed assignment, release, close fence and handle reuse");
 }
 
 static void test_shutdown_during_input_open(void) {
     modula_midi_inputs catalog;
-    begin_switch_session(&catalog);
+    begin_switch_session(&catalog, -1);
     switch_open_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
     switch_open_continue = CreateEvent(NULL, FALSE, FALSE, NULL);
     assert(switch_open_entered && switch_open_continue);
@@ -1073,9 +1108,65 @@ static void test_shutdown_during_input_open(void) {
     puts("PASS: shutdown cancels a blocked input change and closes the late handle");
 }
 
+static void test_disconnect_during_notes(void) {
+    modula_midi_inputs catalog;
+    begin_switch_session(&catalog, -1);
+    HANDLE shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(shutdown);
+    request_input(catalog.revision, 0);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    await_catalog(catalog.revision, &catalog);
+    route_held_note(shutdown, SWITCH_HANDLE, 60);
+
+    // A partial identity scan does not establish that the opened source is gone.
+    InterlockedExchange(&switch_identity[0], 0);
+    InterlockedExchange(&switch_device_count, 1);
+    assert(win_midi_refresh_inputs());
+    await_catalog(catalog.revision, &catalog);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    assert(held_key && sustain && WaitForSingleObject(rx_pending, 0) == WAIT_TIMEOUT);
+
+    // A vanished and B took its ordinal. WinMM sent no close notification.
+    InterlockedExchange(&switch_identity[0], L'B');
+    assert(win_midi_refresh_inputs());
+    await_catalog(catalog.revision, &catalog);
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    wait_input_change(MODULA_MIDI_CHANGE_DISCONNECTED, -1);
+    assert(!held_key && !sustain && !read_counter(&switch_live));
+    await_catalog(catalog.revision, &catalog);
+
+    // Reappearance at another ordinal does not open anything until requested.
+    InterlockedExchange(&switch_identity[1], L'A');
+    InterlockedExchange(&switch_device_count, 2);
+    LONG opens = read_counter(&switch_open_count);
+    assert(win_midi_refresh_inputs());
+    await_catalog(catalog.revision, &catalog);
+    wait_input_change(MODULA_MIDI_CHANGE_DISCONNECTED, -1);
+    assert(read_counter(&switch_open_count) == opens);
+    request_input(catalog.revision, 1);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 1);
+    route_held_note(shutdown, SWITCH_HANDLE + 1, 62);
+
+    // If WinMM does signal a close, no manual refresh or second close is needed.
+    LONG closes = read_counter(&input_closes);
+    assert(InterlockedExchange(&switch_live, 0) == 2);
+    assert(PostThreadMessage(switch_thread, MM_MIM_CLOSE, SWITCH_HANDLE + 1, 0));
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE + 1, PRE_ACTIVATION_NOTE));
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    wait_input_change(MODULA_MIDI_CHANGE_DISCONNECTED, -1);
+    assert(!held_key && !sustain);
+    win_midi_stop();
+    assert(read_counter(&input_closes) == closes);
+    CloseHandle(shutdown);
+    switch_mock = false;
+    puts("PASS: disconnect releases held keys and sustain, manual reconnection, confirmed callback close");
+}
+
 static void test_runtime_input_close_unconfirmed(void) {
     modula_midi_inputs catalog;
-    begin_switch_session(&catalog);
+    begin_switch_session(&catalog, -1);
     HANDLE shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(shutdown);
     request_input(catalog.revision, 0);
@@ -1087,7 +1178,8 @@ static void test_runtime_input_close_unconfirmed(void) {
     expect_rx(shutdown);
     tulip_win_midi_drain();
     wait_input_change(MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED, -1);
-    assert(!held_key && !sustain && read_counter(&switch_live) == 3);
+    assert(!held_key && !sustain && read_counter(&switch_live) == 1);
+    assert(read_counter(&switch_open_count) == 1);
     assert(!win_midi_request_input(0, -1));
     retention_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(retention_entered);
@@ -1162,13 +1254,12 @@ static bool render_audible(unsigned blocks) {
     return audible;
 }
 
-static void test_runtime_input_audio(void) {
+static void start_midi_audio_test(void) {
     SDL_SetMainReady();
     assert(SDL_Init(SDL_INIT_TIMER | SDL_INIT_EVENTS) == 0);
     assert(display_init() && native_lvgl_init(false));
     lv_tick_set_cb(NULL);
     lv_indev_set_read_cb(lv_indev_get_next(NULL), read_midi_pointer);
-    lv_obj_t *screen = lv_screen_active();
 
     amy_config_t config = amy_default_config();
     config.audio = AMY_AUDIO_IS_NONE;
@@ -1181,10 +1272,24 @@ static void test_runtime_input_audio(void) {
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     assert(modula_module_activate() == MODULA_MODULE_OK);
     render_switch = true;
+}
+
+static void finish_midi_audio_test(void) {
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    lv_deinit();
+    display_teardown();
+    SDL_Quit();
+}
+
+static void test_runtime_input_audio(void) {
+    start_midi_audio_test();
+    lv_obj_t *screen = lv_screen_active();
     HANDLE shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
     assert(shutdown);
     modula_midi_inputs catalog;
-    begin_switch_session(&catalog);
+    begin_switch_session(&catalog, -1);
     lv_obj_update_layout(screen);
     click_midi_popup(575, 30);
     wait_midi_label("0  Identical controller names");
@@ -1214,29 +1319,37 @@ static void test_runtime_input_audio(void) {
     InterlockedExchange(&switch_identity[1], L'B');
     switch_open_result = MMSYSERR_ALLOCATED;
     select_midi_row(popup, "1  Identical controller names");
-    wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, 0);
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, -1);
     wait_midi_label("Could not switch MIDI input. Check that the device is available.");
-    assert(visible_midi_label(popup, "Active input 0: Identical controller names"));
+    assert(visible_midi_label(popup, "MIDI input unassigned"));
     switch_open_result = 0;
+    select_midi_row(popup, "0  Identical controller names");
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    wait_midi_label("Active input 0: Identical controller names");
+    route_held_note(shutdown, SWITCH_HANDLE, 65);
+    assert(render_audible(8));
 
     switch_open_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
     switch_open_continue = CreateEvent(NULL, FALSE, FALSE, NULL);
     assert(switch_open_entered && switch_open_continue);
     select_midi_row(popup, "1  Identical controller names");
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
     assert(WaitForSingleObject(switch_open_entered, 5000) == WAIT_OBJECT_0);
-    wait_input_change(MODULA_MIDI_CHANGE_PENDING, 0);
+    wait_input_change(MODULA_MIDI_CHANGE_PENDING, -1);
     wait_midi_label("Switching to MIDI input 1...");
-    assert(visible_midi_label(popup, "Active input 0: Identical controller names"));
+    assert(visible_midi_label(popup, "MIDI input unassigned"));
     lv_obj_t *unassigned = visible_midi_label(popup, "Unassigned");
     assert(unassigned && lv_obj_has_state(lv_obj_get_parent(unassigned), LV_STATE_DISABLED));
     click_midi_popup(575, 30);
     assert(lv_obj_has_flag(popup, LV_OBJ_FLAG_HIDDEN));
     click_midi_popup(575, 30);
     assert(visible_midi_label(popup, "Switching to MIDI input 1..."));
-    assert(render_audible(16));
+    render_audible(200);
+    assert(!render_audible(4));
     assert(SetEvent(switch_open_continue));
-    expect_rx(shutdown);
-    tulip_win_midi_drain();
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 1);
     wait_midi_label("Active input 1: Identical controller names");
     assert(!visible_midi_label(popup, "Switching to MIDI input 1..."));
@@ -1256,20 +1369,282 @@ static void test_runtime_input_audio(void) {
     CloseHandle(switch_open_entered);
     CloseHandle(switch_open_continue);
     CloseHandle(shutdown);
-    assert(modula_module_deactivate() == MODULA_MODULE_OK);
-    assert(modula_module_unload() == MODULA_MODULE_OK);
-    assert(amy_core_deinit() == AMY_OK);
-    lv_deinit();
-    display_teardown();
-    SDL_Quit();
+    finish_midi_audio_test();
     puts("PASS: MIDI popup selection, pending and active readback, rejection and failure, and PCM release");
+}
+
+static void test_loss_release_during_failed_cleanup(void) {
+    start_midi_audio_test();
+    HANDLE shutdown = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(shutdown);
+    modula_midi_inputs catalog;
+    begin_switch_session(&catalog, -1);
+    request_input(catalog.revision, 0);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    route_held_note(shutdown, SWITCH_HANDLE, 60);
+    assert(render_audible(8));
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x00003c80));
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    render_audible(200);
+    assert(render_audible(4)); // Pedal alone is holding the first note.
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x00644390));
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+
+    // The driver can fail teardown after source loss was independently confirmed.
+    switch_reset_entered = CreateEvent(NULL, FALSE, FALSE, NULL);
+    switch_reset_continue = CreateEvent(NULL, FALSE, FALSE, NULL);
+    assert(switch_reset_entered && switch_reset_continue);
+    input_close_result = MMSYSERR_ERROR;
+    InterlockedExchange(&switch_device_count, 0);
+    assert(win_midi_refresh_inputs());
+    expect_rx(shutdown);
+    wait_input_change(MODULA_MIDI_CHANGE_PENDING, -1);
+    assert(!(read_counter(&running) & INPUT_ACTIVE) && !read_counter(&release_applied));
+    assert(WaitForSingleObject(switch_reset_entered, 0) == WAIT_TIMEOUT);
+    tulip_win_midi_drain();
+    assert(WaitForSingleObject(switch_reset_entered, 5000) == WAIT_OBJECT_0);
+    assert(read_counter(&release_applied) && read_counter(&switch_live));
+    render_audible(200);
+    assert(!render_audible(4)); // PCM is silent while the worker is still inside reset.
+    assert(SetEvent(switch_reset_continue));
+    wait_input_change(MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED, -1);
+    assert(read_counter(&switch_live) && !win_midi_request_input(0, -1));
+    unsigned before = routed;
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, PRE_ACTIVATION_NOTE));
+    assert(win_midi_wait_rx(shutdown, &shutdown_flag) == WAIT_TIMEOUT);
+    assert(routed == before && !render_audible(4));
+
+    // Let the existing shutdown path retry with a recovering mock driver.
+    input_close_result = MMSYSERR_NOERROR;
+    HANDLE reset_entered = switch_reset_entered;
+    HANDLE reset_continue = switch_reset_continue;
+    switch_reset_entered = switch_reset_continue = NULL;
+    win_midi_stop();
+    assert(!read_counter(&switch_live));
+    CloseHandle(reset_entered);
+    CloseHandle(reset_continue);
+    CloseHandle(shutdown);
+    finish_midi_audio_test();
+    puts("PASS: confirmed input loss releases PCM before blocked reset or unconfirmed close");
+}
+
+extern bool modula_amy_instrument_idle(int instrument_number);
+
+typedef struct {
+    HANDLE timer;
+    int64_t frequency, started, previous_block;
+    unsigned blocks, over_period, long_gaps;
+    double max_render_us, sum_render_us, max_gap_us;
+    bool audible;
+} midi_load;
+
+static int64_t load_now(void) {
+    LARGE_INTEGER value;
+    assert(QueryPerformanceCounter(&value));
+    return value.QuadPart;
+}
+
+static uint64_t cpu_100ns(HANDLE thread) {
+    FILETIME created, exited, kernel, user;
+    if (thread) assert(GetThreadTimes(thread, &created, &exited, &kernel, &user));
+    else assert(GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user));
+    return ((uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime) +
+           ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime);
+}
+
+static SIZE_T private_bytes(void) {
+    PROCESS_MEMORY_COUNTERS_EX memory = {0};
+    assert(K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&memory, sizeof(memory)));
+    return memory.PrivateUsage;
+}
+
+static void load_blocks(midi_load *load, unsigned blocks) {
+    const double period = (double)AMY_BLOCK_SIZE / AMY_SAMPLE_RATE;
+    while (blocks--) {
+        uint64_t previous_ms = (uint64_t)load->blocks * AMY_BLOCK_SIZE * 1000 / AMY_SAMPLE_RATE;
+        uint64_t next_ms = (uint64_t)(load->blocks + 1) * AMY_BLOCK_SIZE * 1000 / AMY_SAMPLE_RATE;
+        lv_tick_inc(next_ms - previous_ms);
+        lv_timer_handler();
+        win_midi_service_channel();
+        tulip_win_midi_drain();
+
+        int64_t deadline = load->started + load->blocks * period * load->frequency;
+        int64_t remaining = deadline - load_now();
+        if (remaining > 0) {
+            LARGE_INTEGER due = { .QuadPart = -(1 + remaining * 10000000 / load->frequency) };
+            assert(SetWaitableTimer(load->timer, &due, 0, NULL, NULL, FALSE));
+            assert(WaitForSingleObject(load->timer, 1000) == WAIT_OBJECT_0);
+        }
+        int64_t start = load_now();
+        const int16_t *samples = amy_simple_fill_buffer();
+        double render_us = (load_now() - start) * 1000000.0 / load->frequency;
+        assert(samples);
+        load->sum_render_us += render_us;
+        if (render_us > load->max_render_us) load->max_render_us = render_us;
+        load->over_period += render_us > period * 1000000.0;
+        if (load->blocks) {
+            double gap = (start - load->previous_block) * 1000000.0 / load->frequency;
+            if (gap > load->max_gap_us) load->max_gap_us = gap;
+            load->long_gaps += gap > period * 1500000.0;
+        }
+        load->previous_block = start;
+        ++load->blocks;
+        load->audible = false;
+        for (unsigned i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i)
+            load->audible |= samples[i] < -8 || samples[i] > 8;
+    }
+}
+
+static void load_await_change(midi_load *load, modula_midi_change_result result, int port) {
+    for (unsigned i = 0; i < 800; ++i) {
+        modula_midi_change_status status;
+        if (win_midi_read_input_change(&status, NULL) && status.result == result) {
+            assert(status.active_port == port);
+            return;
+        }
+        load_blocks(load, 1);
+    }
+    assert(!"MIDI change did not complete during paced workload");
+}
+
+static void post_load_chord(UINT_PTR handle, unsigned channel) {
+    for (unsigned pitch = 48; pitch < 54; ++pitch)
+        assert(PostThreadMessage(switch_thread, MM_MIM_DATA, handle, 0x00640090 | channel | (pitch << 8)));
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, handle, 0x007f40b0 | channel));
+    for (unsigned pitch = 48; pitch < 51; ++pitch)
+        assert(PostThreadMessage(switch_thread, MM_MIM_DATA, handle, 0x00000080 | channel | (pitch << 8)));
+}
+
+static void test_combined_midi_load(void) {
+    enum { CYCLES = 16, CHORD_MESSAGES = 10 };
+    start_midi_audio_test();
+    HANDLE entered = CreateEvent(NULL, FALSE, FALSE, NULL);
+    HANDLE resume = CreateEvent(NULL, FALSE, FALSE, NULL);
+    midi_load load = { .timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                     TIMER_ALL_ACCESS) };
+    if (!load.timer) load.timer = CreateWaitableTimerW(NULL, FALSE, NULL);
+    assert(load.timer && entered && resume);
+    LARGE_INTEGER frequency;
+    assert(QueryPerformanceFrequency(&frequency));
+    load.frequency = frequency.QuadPart;
+    DWORD handles_before, handles_after;
+    assert(GetProcessHandleCount(GetCurrentProcess(), &handles_before));
+    modula_midi_inputs catalog;
+    begin_switch_session(&catalog, 0);
+    lv_obj_update_layout(lv_screen_active());
+    click_midi_popup(575, 30);
+    wait_midi_label("0  Identical controller names");
+    SIZE_T memory_start = private_bytes(), memory_peak = memory_start;
+    uint64_t cpu_start = cpu_100ns(NULL), worker_start = cpu_100ns(worker);
+    load.started = load_now();
+    unsigned rx_before = routed, sent = 0;
+    const uint8_t clock_message[] = {0xf8};
+    for (unsigned cycle = 0; cycle < CYCLES; ++cycle) {
+        win_midi_request_channel(1);
+        assert(win_midi_read_input_change(&(modula_midi_change_status){0}, &catalog));
+        request_input(catalog.revision, 0);
+        load_await_change(&load, MODULA_MIDI_CHANGE_APPLIED, 0);
+        post_load_chord(SWITCH_HANDLE, 0);
+        load_blocks(&load, 24);
+        assert(load.audible && !modula_amy_instrument_idle(1));
+
+        assert(win_midi_read_input_change(&(modula_midi_change_status){0}, &catalog));
+        switch_open_entered = entered;
+        switch_open_continue = resume;
+        request_input(catalog.revision, 1);
+        unsigned blocked_since = load.blocks;
+        while (WaitForSingleObject(entered, 0) == WAIT_TIMEOUT) {
+            assert(load.blocks - blocked_since < 800);
+            load_blocks(&load, 1);
+        }
+        load_blocks(&load, 4);
+        win_midi_request_channel(2);
+        sent += win_midi_send(clock_message, sizeof(clock_message));
+        load_blocks(&load, 4);
+        assert(win_midi_channel() == 2 && modula_amy_instrument_idle(1));
+        load_await_change(&load, MODULA_MIDI_CHANGE_PENDING, -1);
+        assert(SetEvent(resume));
+        load_await_change(&load, MODULA_MIDI_CHANGE_APPLIED, 1);
+        switch_open_entered = switch_open_continue = NULL;
+
+        // Reject the retired source and filter a live message on the old channel.
+        assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x00643c91));
+        assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE + 1, 0x00643c90));
+        load_blocks(&load, 4);
+        assert(modula_amy_instrument_idle(1));
+        post_load_chord(SWITCH_HANDLE + 1, 1);
+        load_blocks(&load, 24);
+        assert(load.audible && !modula_amy_instrument_idle(1));
+
+        if (cycle == CYCLES - 1) {
+            // Lose B while notes and sustain are live. Refresh from the popup.
+            InterlockedExchange(&switch_device_count, 1);
+            click_midi_popup(941, 82);
+            load_await_change(&load, MODULA_MIDI_CHANGE_DISCONNECTED, -1);
+        } else {
+            request_input(0, -1);
+            load_await_change(&load, MODULA_MIDI_CHANGE_APPLIED, -1);
+        }
+        SIZE_T sample = private_bytes();
+        if (sample > memory_peak) memory_peak = sample;
+    }
+    load_blocks(&load, 8);
+    double wall_ms = (load_now() - load.started) * 1000.0 / load.frequency;
+    uint64_t cpu_total = cpu_100ns(NULL) - cpu_start;
+    uint64_t worker_total = cpu_100ns(worker) - worker_start;
+    win_midi_stats stats = win_midi_get_stats();
+    assert(routed - rx_before == CYCLES * (CHORD_MESSAGES * 2 + 1));
+    assert(stats.input_dropped == 0 && stats.output_sent == sent && stats.driver_errors == 0);
+    assert(stats.output_sent + stats.output_dropped == CYCLES);
+    assert(modula_amy_instrument_idle(1));
+    wait_midi_label("MIDI input disconnected. Refresh after reconnecting.");
+    render_audible(200);
+    assert(!render_audible(4));
+
+    win_midi_stop();
+    assert(!read_counter(&switch_live));
+    assert(GetProcessHandleCount(GetCurrentProcess(), &handles_after));
+    SIZE_T memory_end = private_bytes();
+    begin_switch_session(&catalog, 0);
+    request_input(catalog.revision, 0);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    win_midi_stop();
+    assert(!read_counter(&switch_live) && !win_midi_has_rx_wake());
+    CloseHandle(entered);
+    CloseHandle(resume);
+    CloseHandle(load.timer);
+    finish_midi_audio_test();
+    printf("Combined MIDI workload: %u cycles, %.1f ms, %u blocks, RX %u/dropped %u, TX %u/dropped %u\n",
+           CYCLES, wall_ms, load.blocks, routed - rx_before, stats.input_dropped, stats.output_sent, stats.output_dropped);
+    printf("CPU: process %.1f ms (%.2f%% of one core), WinMM worker %.1f ms\n",
+           cpu_total / 10000.0, cpu_total / (100.0 * wall_ms), worker_total / 10000.0);
+    printf("Private KiB start / sampled peak / stopped: %zu / %zu / %zu. Process handles before / after: %lu / %lu\n",
+           memory_start / 1024, memory_peak / 1024, memory_end / 1024,
+           (unsigned long)handles_before, (unsigned long)handles_after);
+    printf("Render us mean / max: %.1f / %.1f, %u over period. Max start gap %.1f us, %u gaps over 1.5 periods\n",
+           load.sum_render_us / load.blocks, load.max_render_us, load.over_period, load.max_gap_us, load.long_gaps);
+    puts("PASS: combined port and channel changes, repeated assignments, queue continuity, disconnect and restart");
 }
 #endif
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--input-disconnect") == 0) {
+        test_disconnect_during_notes();
+        return 0;
+    }
 #ifdef WIN_MIDI_RENDER_TEST
     if (argc == 2 && strcmp(argv[1], "--input-change-audio") == 0) {
         test_runtime_input_audio();
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--combined-midi-load") == 0) {
+        test_combined_midi_load();
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--loss-release-during-failed-cleanup") == 0) {
+        test_loss_release_during_failed_cleanup();
         return 0;
     }
 #endif

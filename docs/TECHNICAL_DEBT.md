@@ -60,6 +60,16 @@ in **6.841 seconds** total with zero skips. The helper retirement received
 human acceptance. The driver stall and internal join requirements above
 remain open for release qualification.
 
+### USB audio reconnect during playback
+
+During D3B4A the operator reported that MIDI was detected after reconnecting the USB audio interface and MIDI device, while audible output did not return. The MIDI diagnostic did not record the active audio backend, endpoint, device state or render callback activity. The audio failure mechanism and recovery remain unqualified.
+
+The native owner starts AMY and a duplex Miniaudio device. The linked glue prefers DirectSound, then WASAPI, then WinMM and installs a data callback only. Miniaudio 0.11.21 documents backend-specific rerouting and a notification callback. DirectSound can reroute silently. A stopped-device notification is not a portable unplug detector. The existing readiness flag records successful startup and shutdown. It does not confirm continued playback. [Native owner](../tulip/windows/main.c) · [Pinned backend contract](../amy/src/miniaudio.h#L6750) · [Windows glue patch](../tulip/windows/win_miniaudio.patch)
+
+A future manual audio reopen could reuse the existing control wake and audio owner for a single stop/uninit, re-enumerate, init/start attempt. Keep the AMY core and instrument alive. Quiesce incoming performance events, release stale musical state, confirm old callbacks have finished and reset input/output ring cursors before admitting playback again. Resolve both duplex endpoints afresh and verify callback resumption. Driver calls can block this owner, which also services MIDI. Preserve the existing shutdown deadline and retention policy, and keep unconfirmed teardown from opening a second device. A full live restart is not qualified by the existing stub restart test. Defer until separate audio lifecycle review.
+
+**Current operator recovery.** Lower monitoring volume, release keys and pedal, close Modula normally and wait for the process to exit. Reconnect the interface, confirm the intended Windows playback and recording endpoints, and test playback in Windows. Relaunch Modula with those endpoints, reselect MIDI and verify one quiet note and its release. If owner shutdown stalls, retain the shutdown message and avoid starting a second instance. This procedure starts a fresh session and has not been physically qualified for this failure.
+
 ## Windows NOJU audio crackles
 
 The operator heard occasional minor audio crackles during physical MIDI

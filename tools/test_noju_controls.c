@@ -216,8 +216,9 @@ static void test_midi_input_view(void) {
     HANDLE ready, worker;
     assert(win_midi_begin(-1, -1, true, &ready, &worker));
     assert(WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0);
-    modula_midi_inputs actual;
-    for (unsigned i = 0; !win_midi_read_inputs(0, &actual); ++i) {
+    modula_midi_inputs actual = {0};
+    modula_midi_change_status midi_status;
+    for (unsigned i = 0; (!win_midi_read_input_change(&midi_status, &actual) || !actual.revision); ++i) {
         assert(i < 2000);
         Sleep(1);
     }
@@ -249,7 +250,8 @@ static void test_midi_input_view(void) {
     pointer_at(device, 941, 82, LV_INDEV_STATE_RELEASED);
     assert(visible_label(screen, "Refreshing"));
     assert(visible_label(screen, "Active input: Opened keyboard"));
-    for (unsigned i = 0; !win_midi_read_inputs(actual.revision, &actual); ++i) {
+    uint32_t old_revision = actual.revision;
+    for (unsigned i = 0; !win_midi_read_input_change(&midi_status, &actual) || actual.revision == old_revision; ++i) {
         assert(i < 2000);
         Sleep(1);
     }
@@ -639,8 +641,8 @@ static void test_active_sliders(void) {
     }
     const double cpu_percent = (process_ticks() - cpu) * 10.0 / elapsed_us(start_run);
     join(render_stop, thread);
-    modula_midi_inputs discovered;
-    assert(win_midi_read_inputs(0, &discovered) && discovered.revision > 1);
+    modula_midi_inputs discovered = {0};
+    assert(win_midi_read_input_change(&(modula_midi_change_status){0}, &discovered) && discovered.revision > 1);
     win_midi_request_stop();
     assert(WaitForSingleObject(midi_worker, 5000) == WAIT_OBJECT_0 && win_midi_finish_stop());
     for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {

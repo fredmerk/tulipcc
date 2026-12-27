@@ -98,6 +98,9 @@ static void show_change(modula_midi_change_result result, int port, bool oversiz
         case MODULA_MIDI_CHANGE_CANCELLED:
             lv_label_set_text_static(midi_view.feedback, "MIDI input change cancelled.");
             break;
+        case MODULA_MIDI_CHANGE_DISCONNECTED:
+            lv_label_set_text_static(midi_view.feedback, "MIDI input disconnected. Refresh after reconnecting.");
+            break;
         default:
             lv_label_set_text_static(midi_view.feedback, oversized_catalog ?
                                      "Catalog exceeds 32 MIDI inputs. Unassignment is available." : "");

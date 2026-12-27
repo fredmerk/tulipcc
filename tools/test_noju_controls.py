@@ -47,6 +47,10 @@ def run(configuration):
                     "@" + str(midi_response), "-o", str(midi_executable)], cwd=WINDOWS, env=env, check=True)
     subprocess.run([str(midi_executable), "--input-change-audio"], cwd=WINDOWS, env=env,
                    check=True, timeout=30)
+    subprocess.run([str(midi_executable), "--combined-midi-load"], cwd=WINDOWS, env=env,
+                   check=True, timeout=30)
+    subprocess.run([str(midi_executable), "--loss-release-during-failed-cleanup"],
+                   cwd=WINDOWS, env=env, check=True, timeout=30)
 
 
 if __name__ == "__main__":

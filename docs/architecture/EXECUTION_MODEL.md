@@ -245,3 +245,21 @@ Hardware implementation remains deferred.
 
 All measurements and follow-up runs remain pending. ROADMAP.md defines the
 active work order. The audit procedures remain supporting evidence.
+
+## MIDI and instrument lifecycle
+
+The following musical contract was approved after the D3B4 KeyStep failure. The implementation column describes the Windows baseline and the unintegrated D3B4 observations. Design acceptance does not qualify either target.
+
+| Operation | Approved behavior | Implemented behavior and evidence |
+| --- | --- | --- |
+| Change channel | The control owner releases previous keys and sustain, then accepts the new channel on the same port. Queued old events must respect the cutover. | The Windows bridge releases the built-in instrument and changes its filter without reopening the port. |
+| Change input | Validate the request, gate old RX, discard old queued input, have the owner release keys and sustain, retire the old port, then open, verify, start and admit the new input. A stale request can be rejected before the break. An open or start failure after the break leaves the instrument Unassigned. | D3B3A stages a candidate while the old input can still play. D3B3B displays the acknowledged assignment and transition result. Sequential switching is a future change to that accepted behavior. |
+| Lose a source | Confirmed loss immediately gates that session and wakes the owner for musical release, even during another transition or unconfirmed cleanup. Preserve other sources' claims on overlapping notes and sustain. | A D3B4 PCM test demonstrates release during a blocked reset. The blocked-switch characterization also demonstrates a path that skips release despite confirmed absence. Physical KeyStep unplug failed. |
+| PANIC | An explicit local command fences pre-command events, clears instrument key and pedal claims and promptly silences sounding voices, including release tails. Keep the preset, channel and assignment available for the next fresh Note On. | Windows has owner-side note and sustain release primitives. A transport-independent PANIC command and its audible stopping time remain to be implemented and qualified. |
+| Change preset | Sounding voices transition to the latest selected timbre while preserving held keys, velocity, sustain, envelope continuity and subsequent Note Off. Keep the six voices and 36 oscillators. | Recall currently requires an idle instrument and resets oscillators. Existing block ramps cover selected parameters. Waveform, filter topology and active envelopes require separate instrument work and listening validation. |
+
+The existing serialized control owner applies musical state changes. AMY owns voice allocation. WinMM owns its handles, callback ordering and catalog on the existing worker. Future ESP32 USB and UART adapters report source-scoped events and loss to their owner. Keep bounded queues, release acknowledgment for in-flight RX, the close fence against handle reuse, and the admission fence against early new-source events. An acknowledged release can precede the end of an envelope tail. A musically inactive source can still have a retained driver handle.
+
+The popup reports admitted assignment, pending operation and cleanup failure separately. Driver calls stay outside shared locks, rendering and UI dispatch. Shutdown retains priority and the existing bounded waits and resource-retention policy. This contract requires no new threads, frameworks or second allocator. Physical two-device qualification and all R11 activation gates remain open under the [roadmap](../../ROADMAP.md). See the [D3B4 evidence and D3B4A procedure](../NOJU_001D3B4_RESULTS.md).
+
+The D3B4B task tree gives the worker at most one owned input handle, including during retirement or failed-start cleanup. The popup consumes one authoritative assignment snapshot. The worker preserves the WinMM close and admission fences, the owner release acknowledgment and shutdown ordering. D3B4C will connect native PnP loss to musical admission and wake the existing control owner independently of driver cleanup. ESP transports require no changes for this Windows task. PANIC, live preset transitions and audio recovery have separate scopes. [D3B4B comparison and validation](../NOJU_001D3B4_RESULTS.md#d3b4b-sequential-switching)
