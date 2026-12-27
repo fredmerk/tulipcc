@@ -95,6 +95,14 @@ Complete with human acceptance. Native Windows x86-64 and ESP32-S3 TULIP4_R11 bu
 - [Technical debt register](docs/TECHNICAL_DEBT.md) records deferred native activation prerequisites and links the detailed milestone and audit evidence.
 - Review the native MIDI CC double dispatch on channels with a mapping and no instrument. Both AMY and the connector fallback currently dispatch those mappings. [M1-009B mapping evidence](docs/M1_009B_RESULTS.md#validation)
 
+### QA validation automation
+
+- **QA-001A accepted.** [Audit and timings](docs/QA_001A_RESULTS.md).
+- **QA-001B1.** Verify test selection and evidence before adding automation profiles.
+- **QA-001B2.** Add one PowerShell entry point for Quick, Integration and Full validation.
+- **QA-001C.** Expand coverage using existing harnesses and comparable denominators.
+- **QA-001D.** Extend deterministic simulation where gaps remain.
+
 ## M3 — Measured optimization (after M1 and M2)
 
 - MATH-001: profile retained audio and graphics code; identify expensive repeated operations, mathematical simplifications and block/SIMD candidates. Assess ESP-DSP and ESP32-S3 PIE/FPU and existing AMY/LVGL routines.

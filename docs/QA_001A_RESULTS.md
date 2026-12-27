@@ -4,6 +4,8 @@ Modula 0.0.0-dev · 2026-12-27 · Windows x86-64 and offline TULIP4_R11 · branc
 
 ## Findings
 
+The project owner accepted this audit for integration in [issue #7](https://github.com/fredmerk/tulipcc/issues/7).
+
 - The largest opportunity is to make the existing tests easy to select and verify. Tests already exercise actual PCM output, simulated device loss, synchronization and retained resources. No new framework is needed.
 - **Open failure on accepted main.** [check_licenses.py](../tools/audit/check_licenses.py) returned 1. Both diagnostics refer to the same tracked asset, `docs/design/noju-ui-v2.png`, introduced in `423c95ac`, blob `57ca55617db80568280c11c70f9dc46d9497eaa7`. It has no entry in [ASSET_INVENTORY.csv](audit/ASSET_INVENTORY.csv). Establish provenance, permission and reviewed status before updating the inventory. No clearance inferred and no inventory change here.
 - The unchanged Release build saved 53.18 s versus an empty Release object directory. Compiling and linking standalone mocks often costs far more than running them. Preserve correctness of build inputs before reusing any result.
