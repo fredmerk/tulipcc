@@ -68,4 +68,4 @@ The verified image bytes match both the original design commit
 
 NOJU-UI-001 established the visual direction. The [Windows view](../../tulip/shared/modula_ui/noju_view.c) now shows acknowledged controls, edits, bank actions and recovery feedback. The [MIDI popup](../../tulip/shared/modula_ui/midi_input_view.c) distinguishes pending changes from active input. Keep future preferences separate. On R11 the validation screen still needs the playable workflow and physical touch acceptance. See [dual-target checks](../../ROADMAP.md#playable-behavior-required-on-both-targets).
 
-The PNG matches the reference digest above but lacks a reviewed inventory entry. [The inventory gate remains failed](../ROBUSTNESS_001_RESULTS.md#final-verification-and-acceptance).
+The project owner approved this original Modula visual, created with ChatGPT, for redistribution under MIT and declared no third-party material. See the [owner review](https://github.com/fredmerk/tulipcc/issues/15) and [asset inventory](../audit/ASSET_INVENTORY.csv). The [previous inventory failure](../ROBUSTNESS_001_RESULTS.md#final-verification-and-acceptance) records the state before this entry was added.
