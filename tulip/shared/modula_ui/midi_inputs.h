@@ -2,6 +2,7 @@
 #ifndef MODULA_MIDI_INPUTS_H
 #define MODULA_MIDI_INPUTS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 enum { MODULA_MIDI_NAME_BYTES = 128, MODULA_MIDI_INPUT_LIMIT = 32 };
@@ -12,6 +13,20 @@ typedef enum {
     MODULA_MIDI_ACTIVE,
     MODULA_MIDI_UNAVAILABLE,
 } modula_midi_input_state;
+
+typedef enum {
+    MODULA_MIDI_CHANGE_IDLE, MODULA_MIDI_CHANGE_PENDING, MODULA_MIDI_CHANGE_APPLIED,
+    MODULA_MIDI_CHANGE_STALE, MODULA_MIDI_CHANGE_DRIVER_FAILED,
+    MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED, MODULA_MIDI_CHANGE_CANCELLED
+} modula_midi_change_result;
+
+typedef struct {
+    modula_midi_change_result result;
+    int requested_port, active_port;
+    uint32_t active_revision; /* Catalog that acknowledged the indexed selection, if known. */
+    modula_midi_input_state active_state;
+    bool ready;
+} modula_midi_change_status;
 
 /* Ordinals describe this scan only. Names are NUL-terminated UTF-8.
  * A blank name means the port could not be queried. The active name comes

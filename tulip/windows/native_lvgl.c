@@ -14,10 +14,9 @@ static modula_midi_inputs midi_inputs;
 
 static void exchange_midi_inputs(lv_timer_t *timer) {
     (void)timer;
-    win_midi_read_inputs(midi_inputs.revision, &midi_inputs);
-    int port;
-    modula_midi_input_state state = win_midi_input_status(&port);
-    modula_midi_input_view_sync(&midi_inputs, state, port, win_midi_is_ready());
+    modula_midi_change_status status;
+    if (win_midi_read_input_change(&status, &midi_inputs))
+        modula_midi_input_view_sync(&midi_inputs, &status);
 }
 
 static void exchange_controls(lv_timer_t *timer) {
@@ -52,7 +51,8 @@ bool native_lvgl_init(bool report_volume) {
     lv_obj_t *screen = lv_screen_active();
     if (!modula_noju_view_create(screen, &midi_button, &midi_channel) ||
         !modula_midi_input_view_create(screen, midi_button, midi_channel,
-                                       win_midi_refresh_inputs, win_midi_request_channel)) return false;
+                                       win_midi_refresh_inputs, win_midi_request_input,
+                                       win_midi_request_channel)) return false;
     lv_timer_t *timer = lv_timer_create(exchange_controls, 16, NULL);
     if (!timer) return false;
     lv_timer_ready(timer);
