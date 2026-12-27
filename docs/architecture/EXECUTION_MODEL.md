@@ -1,12 +1,19 @@
 # M2-001A execution model
 
+## Integrated native paths (2026-12-27)
+
+At 37ad1914 both supported targets start in C. [Windows main](../../tulip/windows/main.c) binds the store for normal playback and starts the native application. [R11 main](../../tulip/esp32s3/native_main.c) initializes the native platform, storage and UI. Audio is off by default. When enabled it binds the store before starting [the owner](../../tulip/esp32s3/native_audio.c). NOJU is the current static instrument. Host CPython is tooling only. See [current MIDI](#midi-and-instrument-lifecycle), [instrument ownership](#noju-arch-001-instrument-boundary-accepted), [storage](#preset-001-storage-and-selection-accepted) and [release dependencies](../../ROADMAP.md#release-dependencies).
+
+## Historical M2-001A snapshot (2026-12-18)
+
+Sections 1–5 below describe that revision and its proposals. “Today” and “pending” in those sections refer to that date. Later host and board results are indexed by the [roadmap](../../ROADMAP.md#milestone-history-and-supporting-evidence).
+
 Source snapshot `8a8b32eafa0620a90ef8fe5867b3dc6a2a1f3f10`, VERSION `0.0.0-dev`,
 AMY `a3bd14b6c6594ac01ee075e30e07c511bb89c471`, MicroPython
-`82e69df33e379bf491bea647e217d6d56c5b8090`. The worktree is dirty, with pre-existing MicroPython and VS Code changes.
-Targets are native Windows x86-64 and
-current ESP32-S3 `TULIP4_R11` firmware. Windows is standalone C with one
-active Juno instrument. R11 still boots MicroPython, using the native AMY
-engine and display/input drivers. The native ESP32-S3 module host is future
+`82e69df33e379bf491bea647e217d6d56c5b8090`. The snapshot recorded pre-existing MicroPython and VS Code changes.
+At that point Windows x86-64 ran standalone C with one active Juno instrument.
+TULIP4_R11 booted MicroPython, using the native AMY
+engine and display/input drivers. The native ESP32-S3 module host was future
 work.
 
 **Evidence.** Sections 1-3 describe code and configured capacities. The
@@ -50,7 +57,7 @@ multicore/multithread and use a 1 kHz FreeRTOS tick. `tasks.h` also defines
 The USB and touch callbacks run in their service tasks, while LCD registered
 callbacks run in the driver ISR. The inventory excludes an exhaustive SDK
 internal thread count. [R11 configuration](../../tulip/esp32s3/boards/TULIP4_R11/mpconfigboard.cmake),
-[tick configuration](../../tulip/esp32s3/boards/sdkconfig.tulip), [startup](../../tulip/esp32s3/main.c),
+[tick configuration](../../tulip/esp32s3/boards/sdkconfig.tulip), [startup](https://github.com/fredmerk/tulipcc/blob/8a8b32eafa0620a90ef8fe5867b3dc6a2a1f3f10/tulip/esp32s3/main.c),
 [task definitions](../../tulip/esp32s3/tasks.h), [AMY defaults](../../amy/src/api.c),
 [AMY tasks](../../amy/src/amy.h), [render](../../amy/src/i2s.c), [UART](../../amy/src/amy_midi.c).
 
@@ -134,10 +141,10 @@ callback slack requires measurement. [Panel timing](../../tulip/esp32s3/pins.h) 
 Source references include [WinMM queue](../../tulip/windows/win_midi.c), [control](../../tulip/windows/main.c),
 [AMY locks and pools](../../amy/src/amy.c), [API](../../amy/src/api.c), [sequencer](../../amy/src/sequencer.c),
 [UART and parser](../../amy/src/amy_midi.c), [USB](../../tulip/esp32s3/usb_host.c),
-[display](../../tulip/esp32s3/esp32s3_display.c), [LVGL event scheduling](../../tulip/shared/modtulip.c),
-[touch](../../tulip/esp32s3/gt911_touchscreen.c), [VM scheduler and HAL](../../micropython/py/scheduler.c),
-[VM poll config](../../tulip/esp32s3/mpconfigport.h), [connector](../../tulip/shared/amy_connector.c),
-[deferred callbacks](../../tulip/shared/tsequencer.c), [LVGL config](../../lv_binding_micropython_tulip/lv_conf.h).
+[display](../../tulip/esp32s3/esp32s3_display.c), [LVGL event scheduling](https://github.com/fredmerk/tulipcc/blob/8a8b32eafa0620a90ef8fe5867b3dc6a2a1f3f10/tulip/shared/modtulip.c),
+[touch](../../tulip/esp32s3/gt911_touchscreen.c), [VM scheduler and HAL](https://github.com/micropython/micropython/blob/82e69df33e379bf491bea647e217d6d56c5b8090/py/scheduler.c),
+[VM poll config](https://github.com/fredmerk/tulipcc/blob/8a8b32eafa0620a90ef8fe5867b3dc6a2a1f3f10/tulip/esp32s3/mpconfigport.h), [connector](../../tulip/shared/amy_connector.c),
+[deferred callbacks](https://github.com/fredmerk/tulipcc/blob/8a8b32eafa0620a90ef8fe5867b3dc6a2a1f3f10/tulip/shared/tsequencer.c), [LVGL config](../../lv_binding_micropython_tulip/lv_conf.h).
 
 ## 4. Proposed minimal execution model
 
@@ -243,19 +250,19 @@ Hardware implementation remains deferred.
 | M2-001G | Validate ESP32-S3 TX ownership and completion with submit failure, disconnect and overload. Select bounded queue policy and keep render independent of driver waits. |
 | M2-001H | Validate native ESP32-S3 readiness, stop and LVGL notification integration. Apply retained [ESP32 regressions](../audit/TEST_PLAN.md#m1-011a-retained-esp32-s3-regression-requirements). Measure DMA/render and LCD scanout timing before altering affinities, capacity or touch scheduling. |
 
-All measurements and follow-up runs remain pending. ROADMAP.md defines the
+Measurements and follow-up runs were pending at that snapshot. ROADMAP.md defines the
 active work order. The audit procedures remain supporting evidence.
 
 ## MIDI and instrument lifecycle
 
-The following musical contract was approved after the D3B4 KeyStep failure. The implementation column describes the Windows baseline and the unintegrated D3B4 observations. Design acceptance does not qualify either target.
+The following contract reflects Windows through D3B4C. The original KeyStep failure prompted the change. A supported design or host test does not qualify either physical target.
 
 | Operation | Approved behavior | Implemented behavior and evidence |
 | --- | --- | --- |
 | Change channel | The control owner releases previous keys and sustain, then accepts the new channel on the same port. Queued old events must respect the cutover. | The Windows bridge releases the built-in instrument and changes its filter without reopening the port. |
-| Change input | Validate the request, gate old RX, discard old queued input, have the owner release keys and sustain, retire the old port, then open, verify, start and admit the new input. A stale request can be rejected before the break. An open or start failure after the break leaves the instrument Unassigned. | D3B3A stages a candidate while the old input can still play. D3B3B displays the acknowledged assignment and transition result. Sequential switching is a future change to that accepted behavior. |
-| Lose a source | Confirmed loss immediately gates that session and wakes the owner for musical release, even during another transition or unconfirmed cleanup. Preserve other sources' claims on overlapping notes and sustain. | A D3B4 PCM test demonstrates release during a blocked reset. The blocked-switch characterization also demonstrates a path that skips release despite confirmed absence. Physical KeyStep unplug failed. |
-| PANIC | An explicit local command fences pre-command events, clears instrument key and pedal claims and promptly silences sounding voices, including release tails. Keep the preset, channel and assignment available for the next fresh Note On. | Windows has owner-side note and sustain release primitives. A transport-independent PANIC command and its audible stopping time remain to be implemented and qualified. |
+| Change input | Validate the request, gate old RX, discard old queued input, have the owner release keys and sustain, retire the old port, then open, verify, start and admit the new input. A stale request can be rejected before the break. An open or start failure after the break leaves the instrument Unassigned. | D3B4B replaced candidate staging. One worker owns at most one input handle. Unconfirmed retirement prevents opening a replacement. There is no rollback. |
+| Lose a source | Confirmed loss immediately gates that session and wakes the owner for musical release, even during another transition or unconfirmed cleanup. Preserve other sources' claims on overlapping notes and sustain. | Matched PnP removal gates RX and wakes the owner even if WinMM cleanup stalls. KeyStep behavior was accepted. After reconnect, Refresh updates the catalog and the musician explicitly selects the source. D3B5 would restore a unique device at startup only. |
+| PANIC (release scope undecided) | An explicit local command fences pre-command events, clears instrument key and pedal claims and promptly silences sounding voices, including release tails. Keep the preset, channel and assignment available for the next fresh Note On. | Windows has owner-side note and sustain release primitives. A transport-independent PANIC command and its audible stopping time remain to be implemented and qualified. |
 | Change preset | Sounding voices transition to the latest selected timbre while preserving held keys, velocity, sustain, envelope continuity and subsequent Note Off. Keep the six voices and 36 oscillators. | Recall currently requires an idle instrument and resets oscillators. Existing block ramps cover selected parameters. Waveform, filter topology and active envelopes require separate instrument work and listening validation. |
 
 The existing serialized control owner applies musical state changes. AMY owns voice allocation. WinMM owns its handles, callback ordering and catalog on the existing worker. Future ESP32 USB and UART adapters report source-scoped events and loss to their owner. Keep bounded queues, release acknowledgment for in-flight RX, the close fence against handle reuse, and the admission fence against early new-source events. An acknowledged release can precede the end of an envelope tail. A musically inactive source can still have a retained driver handle.
@@ -277,3 +284,5 @@ The owner checks each incoming edit batch against the instrument schema before c
 The serialized control owner owns the [bank](../../tulip/shared/modula/preset.h) and calls the instrument validator and apply callback. The UI only submits commands and consumes snapshots. Save copies accepted targets, including targets still smoothing. Load and reset still require idle AMY. Storage never runs under the engine render or queue lock. Synchronous I/O can delay owner work, including MIDI handling. Measure that delay and flash interference on R11 before qualification.
 
 One versioned catalog per instrument selects the active file copy for each user slot and the remembered startup selection. Save stages a complete inactive copy before replacing the catalog. Recall updates the startup reference after successful instrument application. Failed reference writes require an explicit warning because the running sound has changed. See [PRESET-001](../PRESET_001_RESULTS.md).
+
+Startup may repair one independent user value in memory. Reset strictly reloads the acknowledged slot. A rejected Reset leaves the sound and edit flag unchanged. [Windows Reset evidence](../ROBUSTNESS_001_RESULTS.md#reset-after-startup-recovery). Program Change and live recall remain [release work](../../ROADMAP.md#playable-behavior-required-on-both-targets).

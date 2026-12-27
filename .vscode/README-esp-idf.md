@@ -4,6 +4,8 @@ Le firmware pris en charge cible la carte ESP32-S3 TULIP4_R11. Le
 [simulateur Windows x86-64](../docs/WINDOWS.md) se compile séparément avec
 SDL2 et le toolchain MinGW du workspace.
 
+La R11 est la référence produit et temps réel. Le démarrage natif en C initialise la plateforme, le stockage et l’interface. Le profil audio lie la banque NOJU avant de lancer le service audio. Les essais applicatifs sur une carte préparée ne qualifient pas l’installation autonome exigée par [#13](https://github.com/fredmerk/tulipcc/issues/13). Respecter [B3C → B4 → B5](../ROADMAP.md#release-dependencies). Le flash et l’activation exigent deux autorisations distinctes.
+
 ## Compilation
 
 Depuis la racine du dépôt, initialiser AMY au commit enregistré puis

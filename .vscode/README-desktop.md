@@ -1,6 +1,6 @@
 # Native Windows Desktop
 
-Windows setup, build configurations, identity and tests:
+Windows x86-64 is a release target and rapid simulator. R11 sets the real-time design constraints. [Both require acceptance](../ROADMAP.md#release-contract-and-remaining-work). Find build configurations, identity and tests in
 [docs/WINDOWS.md](../docs/WINDOWS.md).
 
 Run **Tulip: simuler Windows** to build and launch, **Tulip: Build Desktop** to build only,

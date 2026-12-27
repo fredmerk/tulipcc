@@ -43,7 +43,7 @@ submodule. Host CPython remains part of the build and test tooling.
 
 ## Development status and hardware
 
-Modula is in early development for Windows and the Tulip R11 (ESP32-S3).
+[Modula 1.0.0](ROADMAP.md#release-contract-and-remaining-work) requires acceptance on both native targets. TULIP4_R11 is the product and real-time reference. Windows x86-64 is a supported release target and development simulator. Windows has a [NOJU user bank](docs/WINDOWS.md#noju-user-sounds-preset-001-accepted) and manual MIDI selection. Live recall, Program Change and persistent MIDI preferences remain release work.
 The tested R11 setup has conditional acceptance for development use. Full
 hardware qualification is still pending. Modula's R11 firmware keeps audio
 disabled by default. Audio was enabled for supervised testing.
@@ -74,13 +74,15 @@ apply.
 NOJU is the provisional name of Modula's first native instrument. Modula
 develops its own instrument identity and sounds on the Tulip and AMY
 foundation. Its releases are intended to carry original or expressly licensed
-assets with their attribution. The native builds stage an original
-initialization sound and exclude the inherited Juno factory bank. Verification
+assets with their attribution. The native builds include four original sounds
+and exclude the inherited Juno factory bank. Verification
 of the final source and binary packages remains a release prerequisite.
 [Preset contribution policy](CONTRIBUTING.md) ·
 [Preset provenance and validation](docs/NOJU_001B1_RESULTS.md)
 
 ## Installation and risks
+
+Current app-only board tests use a prepared lab device. [Standalone installation](https://github.com/fredmerk/tulipcc/issues/13) and verified recovery remain required before release.
 
 Firmware flashing can erase user data or leave the device unable to boot.
 Development flashing requires a verified backup, a compatible R11 and a

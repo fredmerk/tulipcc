@@ -66,5 +66,6 @@ The verified image bytes match both the original design commit
 `8fdf9b82c20af2509edff26e879bd6d9feca8ac8`. SHA-256
 `491ddb4a0c0cf92418b38ebf4bb6e4349dd11f23a58c907234338765b46b2264`.
 
-NOJU-UI-001 records the graphic principles only. UI implementation,
-font imports and hardware activation remain outside this task.
+NOJU-UI-001 established the visual direction. The [Windows view](../../tulip/shared/modula_ui/noju_view.c) now shows acknowledged controls, edits, bank actions and recovery feedback. The [MIDI popup](../../tulip/shared/modula_ui/midi_input_view.c) distinguishes pending changes from active input. Keep future preferences separate. On R11 the validation screen still needs the playable workflow and physical touch acceptance. See [dual-target checks](../../ROADMAP.md#playable-behavior-required-on-both-targets).
+
+The PNG matches the reference digest above but lacks a reviewed inventory entry. [The inventory gate remains failed](../ROBUSTNESS_001_RESULTS.md#final-verification-and-acceptance).

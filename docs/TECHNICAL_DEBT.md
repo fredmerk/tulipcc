@@ -1,7 +1,6 @@
 # Modula technical debt
 
-This register records known deferred issues that constrain activation of the
-native ESP32-S3 path. [ROADMAP.md](../ROADMAP.md) remains the active engineering
+This register tracks risks and remaining evidence for both native targets. [ROADMAP.md](../ROADMAP.md) remains the active engineering
 plan. The linked audit findings and milestone results contain the detailed
 evidence; this register records activation prerequisites and current mitigation.
 
@@ -18,10 +17,16 @@ evidence; this register records activation prerequisites and current mitigation.
 | ESP-IDF migration and backport retirement | The project currently uses v5.4.1 with two targeted I2S corrections. | Preserve the SDK pin and build-local corrections through Modula 1.0.0 stabilization. | Evaluate ESP-IDF 6.1 after stabilization. Compare API and application compatibility, scheduling/audio/display timing, heap and flash resource consumption, and the ability to retire the I2S patches. Obtain approval before upgrading dependencies. | [M1-012B3B1 results](M1_012B3B1_RESULTS.md), [roadmap](../ROADMAP.md). |
 | Native LVGL allocation and lifecycle | PSRAM exhaustion or fragmentation can trigger the pinned engine's allocation assertion and reboot during startup or UI operation. Partial initialization or premature shared-buffer teardown can retain allocations or leave scanout referencing released storage. | The native PSRAM profile uses the SDK abort path for internal assertions. M1-012B2 initiates the display on its existing owner task, bounds startup and shutdown waits, and releases buffers only after successful LCD deletion and consumer quiescence. R11 development validation exercised startup, successful cleanup, and retained resources when panel deletion was refused. | Resolve production runtime UI failure reporting and disposition. Establish physical scanout and audio deadlines, including the timing tails, and qualify the supported workload envelope. | [M1-011F1 allocator](M1_011F1_RESULTS.md#native-configuration-and-allocator), [M1-011F2 lifecycle](M1_011F2_RESULTS.md#initialization-readiness-and-shutdown), [M1-012B2 results](M1_012B2_RESULTS.md), [execution model](architecture/EXECUTION_MODEL.md), [M1-011E readiness gate](M1_011E_RESULTS.md). |
 | Native touch backlog and controller failure | A delayed display owner can exhaust the bounded touch FIFO. Failed GT911 startup can encounter pinned driver early GPIO-error returns that bypass controller cleanup. | Native touch publication preserves ordered samples, fails the UI explicitly on overflow, reports controller initialization and acknowledges wrapper-owned resource release. M1-012B2 starts GT911 after UI readiness and waits for its release during failed startup. R11 development runs observed controller readiness and slider tracking. | Test physical rapid transitions, I2C failure/retry/timeout and controller cleanup, and establish latency and queue capacity under audio/display load. Reuse the existing audit timing evidence. | [M1-011F2 touch publication](M1_011F2_RESULTS.md#touch-publication), [M1-012B2 results](M1_012B2_RESULTS.md), [GFX-003 and T-UI](audit/FINDINGS.md). |
-| Native USB host integration | The existing host delivers keyboard and mouse events through VM callbacks and notifies the VM task on MIDI TX completion. Direct MIDI parser ingress also needs explicit ownership and loss handling. | M1-012B1 starts the native platform and storage. The USB host task remains inactive and the compositor has zero-initialized pointer coordinates. | Reuse the USB host driver with native input and MIDI completion ownership, preserve the existing task placement, and report actual host/client readiness to the startup gate. Resolve parser/file-message gating, RX/TX failure and loss recovery in M1-012B4 and the existing M2-001F/G work before service activation. | [M1-012B1 results](M1_012B1_RESULTS.md), [M1-012A results](M1_012A_RESULTS.md), [M1-011E startup checks](M1_011E_RESULTS.md#native-platform-implementation), [execution model](architecture/EXECUTION_MODEL.md). |
+| Native USB host integration | The inherited USB host relied on VM callbacks and VM task notification. Native boot has no VM. Direct MIDI parser ingress also needs explicit ownership and loss handling. | M1-012B1 starts the native platform and storage. The USB host task remains inactive and the compositor has zero-initialized pointer coordinates. | Reuse the USB host driver with native input and MIDI completion ownership, preserve the existing task placement, and report actual host/client readiness to the startup gate. Resolve parser/file-message gating, RX/TX failure and loss recovery in M1-012B4 using the host-tested M2-001F/G paths before service activation. | [M1-012B1 results](M1_012B1_RESULTS.md), [M1-012A results](M1_012A_RESULTS.md), [M1-011E startup checks](M1_011E_RESULTS.md#native-platform-implementation), [execution model](architecture/EXECUTION_MODEL.md). |
 
 These issues remain deferred. Existing audit IDs and historical findings are
 retained in [FINDINGS.md](audit/FINDINGS.md) and the linked reports.
+
+## Sound storage and release evidence
+
+The [bank and synchronous timing results](PRESET_001_RESULTS.md) show a Windows save peak of 139 ms. Qualify continued editing, note release, audio and acknowledged storage outcomes under slow I/O and interrupted writes on both targets. [#12](https://github.com/fredmerk/tulipcc/issues/12) remains deferred. Startup repair never commits data. [Strict Reset evidence](ROBUSTNESS_001_RESULTS.md#reset-after-startup-recovery).
+
+[Final Full](ROBUSTNESS_001_RESULTS.md#final-verification-and-acceptance) failed the PNG inventory check. Review the reference asset and its provenance before distribution. Successful R11 builds do not resolve the [Xtensa incidents](#xtensa-compiler-crashes-unresolved).
 
 ## Windows Miniaudio lifecycle
 
@@ -112,6 +117,8 @@ The operator confirmed that both remaining Windows Release playback tests,
 `test_midi_with_native_lvgl` and `test_mouse_controls_and_close_during_note`,
 passed. The WinMM software lifecycle correction received human acceptance.
 
+[D3B4B/C](NOJU_001D3B4_RESULTS.md#d3b4c-native-removal-handling) superseded candidate staging and the initial disconnect failure. Physical switching between two distinct inputs still needs evidence. Verify stale-event isolation, note and pedal release, failed replacement, reconnect and explicit reassignment with both devices.
+
 Modula 1.0.0 release qualification still requires supported WinMM devices in
 input-only, output-only, and duplex operation. Verify physical note and sustain
 input, outbound bytes at a receiver or loopback, close during live traffic,
@@ -122,6 +129,8 @@ scripted notes. Synchronous WinMM calls and the separate Miniaudio driver-stall
 limits remain open.
 
 ## R11 host lifecycle startup assertion
+
+**Current disposition.** STABILITY-001B corrected the reproducible polling race in the Windows mock. The original assertion reports below lack definitive attribution. Neither those reports nor the mock correction establish production timing. Qualify the actual R11 owner and retain the Windows bounded acquisition risk.
 
 The C1 full host suite once failed the synthetic instrument's startup
 assertion before fault injection. The full-suite rerun passed. The exact
@@ -225,6 +234,8 @@ retention cases. The probe-free combined owner response remains a production
 audio activation blocker.
 
 ## End-user installation and recovery
+
+[R11-NATIVE-001 #13](https://github.com/fredmerk/tulipcc/issues/13) is required for 1.0.0 and awaits separate scheduling. Prove standalone installation without a preinstalled Tulip application or filesystem image. Retain supported ROM, bootloader and OTA infrastructure and verify recovery independently of successful Modula boot.
 
 The [B3C-2c lab workflow](M1_012B3C2C_VALIDATION.md) uses a known R11 and
 verified local backups. End-user installation remains deferred during

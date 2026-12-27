@@ -64,13 +64,15 @@ its data in `build-standard/native/data`. Preserve existing user data.
 and resolution of the audit gates.
 
 The LVGL screen starts by default. Use `--midi-in N` to play from a WinMM
-input device. The slider controls AMY's master bus volume, and the button
-restores it to 100%. Close the SDL window or press Ctrl-C in an attached
+input device or select one in the MIDI popup. The master slider controls
+AMY bus volume. Its own reset button restores 100%. Close the SDL window or press Ctrl-C in an attached
 console to exit.
 
 ### NOJU user sounds (PRESET-001, accepted)
 
 Use the top selector for the four original sounds. The footer chooses a destination or source from User 064 through User 127. **Save** writes the accepted controls to that slot, replacing its previous contents. **Load** recalls it. **Reset** discards edits to the currently acknowledged sound regardless of the footer choice. Release keys and sustain and wait for tails before loading or resetting.
+
+A recovered value exists only in memory. **Reset** strictly rereads the active slot. If the record is invalid, the current values and edited indication survive. Restart repeats recovery until an explicit successful Save replaces the bad sound. [Verified behavior](ROBUSTNESS_001_RESULTS.md#reset-after-startup-recovery).
 
 Normal startup recalls the last successfully remembered selection. Unsaved edits are lost on exit. First boot uses Init. If recovery fails, check the status and preserve the data directory for diagnosis. Close Modula before copying the entire directory and use only one running writer per directory. See [format and failure semantics](PRESET_001_RESULTS.md).
 
@@ -118,8 +120,7 @@ when full. TX send uses try-lock acquisition and drops on producer contention.
 RX and TX each use a manual-reset event for pending work. The worker and
 single audio-control consumer can wait for the short queue locks. Queued
 messages remain in FIFO order.
-Quiesce producers before switching ports when their events belong to the
-old session.
+Runtime input selection validates identity and closes old RX admission. The owner releases notes and sustain before the worker retires the one input handle. A failed new open leaves Unassigned. Unconfirmed closure prevents replacement. Matched removal triggers musical release independently of cleanup. Refresh updates the list only. [D3B5](../ROADMAP.md#additional-modula-100-requirements) is future startup behavior.
 
 To run the MIDI queue tests without audio or physical MIDI hardware, add the
 workspace GCC directory to the current process PATH and run from the root:
@@ -147,6 +148,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValid
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Integration
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Full
 ```
+
+Use Quick during development, Integration for autonomous pre-merge checks and Full for broad qualification or a requested final run. Reuse applicable evidence for unchanged inputs. Documentation-only changes normally need reference and diff checks. Extending test scenarios does not reopen the accepted coverage tooling.
 
 All three profiles build and run the standalone C preset contract.
 Quick runs the Debug build, WinMM selection and evidence checks, Miniaudio
@@ -207,9 +210,11 @@ R11 counterparts. Compiled first-party files with executable lines and zero
 hits can still appear at 0% in the HTML report. At least 80% line coverage of
 first-party testable native code remains a long-term, non-blocking objective.
 
+The following pilot counts and Juno file names are historical. The [ROBUSTNESS-001 campaign](ROBUSTNESS_001_RESULTS.md#final-verification-and-acceptance) measured 2,381/3,561 lines on the later NOJU scope.
+
 The recorded baseline at `99329fde` (`0.0.0-dev`, dirty, `windows-x86_64`,
 GCC/gcov 15.2.0, gcovr 8.6) is **33.2% lines (677/2,039)** and **27.6% branches
-(421/1,525)**. The Windows measured scope contains these 15 source files:
+(421/1,525)**. That Windows pilot measured these 15 source files.
 
 - `tulip/windows/`: `main.c`, `native_lvgl.c`, `native_storage.c`,
   `win_console.c`, `win_midi.c`, `win_midi_bridge.c`

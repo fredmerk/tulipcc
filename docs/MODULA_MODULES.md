@@ -1,7 +1,7 @@
 # Static instrument module API
 
 Define an immutable `modula_module_descriptor` for each instrument, add its
-source to the native Windows Makefile, and add the descriptor's address to the
+source to the [Windows Makefile](../tulip/windows/Makefile) and [R11 native build](../tulip/esp32s3/native.cmake), and add the descriptor's address to the
 registry in `tulip/shared/modula/module_registry.c`. Descriptors
 carry a stable identifier, display name, version string, state requirements and
 four callbacks. The registry owns the table for the lifetime of the process.
@@ -35,3 +35,7 @@ Two 16-byte canaries border the module's requested state range. The framework
 checks them before and after callbacks. A changed canary latches
 `MODULA_MODULE_CORRUPT` for all subsequent lifecycle calls and stops further
 callback dispatch until process restart.
+
+If deactivation fails, the [host](../tulip/shared/modula/module.c) keeps the module active. Retain the AMY binding until close succeeds. Never unload live resources. Check startup selection separately on both targets.
+
+Follow the [instrument guide](INSTRUMENTS.md) for stable IDs, per-instrument bank identity, validated edits, startup recovery and tests. Use standard C and existing bounded services. The owner serializes edits and publishes accepted state. Instruments use [public AMY voice operations](../tulip/shared/amy_voice_control.h). AMY alone owns voice allocation and engine-private state.
