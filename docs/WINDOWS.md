@@ -131,6 +131,40 @@ installations. The checkout generates its own AMY data.
 See [M1-010B results](M1_010B_RESULTS.md) for independent validation and
 [M1-011A results](M1_011A_RESULTS.md) for the legacy cleanup.
 
+## Validation profiles
+
+From the repository root, run one profile with Windows PowerShell 5.1 and the
+existing local toolchains.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Quick
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Integration
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Full
+```
+
+Quick runs the Debug build, WinMM selection and evidence checks, Miniaudio
+stubs and offline AMY. Integration adds Release, linked Debug and Release
+controls, shutdown, Windows coverage, ESP32-S3 host checks and the license
+inventory. Coverage supplies the Windows smoke, default WinMM, module and
+AMY checks in Integration and Full. Full adds the synthetic MIDI benchmark,
+legacy DMA host configuration, NOJU gain analysis and two offline R11 builds.
+See [profile membership and observed times](QA_001B2_RESULTS.md).
+
+Integration and Full use the default desktop audio endpoints for the
+automated playback smoke cases. Where those endpoints are unavailable,
+append `-SkipAudioReason 'No usable audio endpoint in this session'`.
+The result records the two omitted cases as an explicit skip. An otherwise
+successful run with skipped playback reports INCOMPLETE and exits zero.
+A required failure, including the open license inventory finding, exits nonzero.
+Use normal Python mode so test assertions run.
+
+Each invocation prints its own log and JSON summary location under
+`.idf/validation/`. Logs can contain local paths. Profiles run sequentially
+and use a checkout-local lock. Run standalone build, coverage and validation
+commands separately from the profiles because they share generated outputs.
+Physical MIDI and audio behavior, listening and on-board R11 qualification
+use their existing operator procedures.
+
 ## Windows measured-scope coverage pilot
 
 From the repository root, use the documented Windows toolchain and have the

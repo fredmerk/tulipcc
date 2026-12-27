@@ -45,10 +45,16 @@ class WinMmCliTests(unittest.TestCase):
                 self.assertEqual(result.stdout, b"")
                 self.assertRegex(result.stderr, rb"^(Unsupported WinMM test mode|Invalid WinMM baseline device index)")
 
-    def test_default_and_standalone_opt_in(self):
-        for args, scenario in (([], "default"), (["--input-disconnect"], "--input-disconnect")):
+    def test_default(self):
+        result = self.invoke(self.ordinary)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(result.stdout.splitlines()[-1], b"PASS: WinMM scenario default")
+
+    def test_standalone_opt_in(self):
+        for scenario in ("--input-disconnect", "--input-change-unconfirmed",
+                         "--retained-close", "--late-rx-retained-input"):
             with self.subTest(scenario=scenario):
-                result = self.invoke(self.ordinary, *args)
+                result = self.invoke(self.ordinary, scenario)
                 self.assertEqual(result.returncode, 0, result)
                 self.assertEqual(result.stdout.splitlines()[-1], f"PASS: WinMM scenario {scenario}".encode())
 
@@ -59,6 +65,8 @@ class WinMmCliTests(unittest.TestCase):
             self.assertEqual(sum(line.startswith(case + b" seconds=")
                                  for line in result.stdout.splitlines()), 1)
         self.assertEqual(result.stdout.splitlines()[-1], b"PASS: WinMM scenario --baseline")
+        # Preserve the benchmark counters when this case runs inside a profile.
+        print(result.stdout.decode("ascii", errors="replace"), end="", flush=True)
 
 
 class LauncherEvidenceTests(unittest.TestCase):
