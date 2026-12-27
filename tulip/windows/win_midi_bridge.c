@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "win_midi.h"
+#include "win_noju.h"
 #include "../shared/modula/midi_short.h"
 #include "amy.h"
 #include "amy_midi.h"
@@ -16,7 +17,7 @@ static volatile LONG active_channel = MODULA_MIDI_DEFAULT_CHANNEL;
 /* AMY addresses the built-in instrument on channel 1. Track the physical
  * sources separately so an Omni note-off cannot release another key. */
 static uint16_t key_sources[128];
-static uint16_t pedal_sources;
+static uint16_t pedal_sources, bank_msb, bank_lsb;
 
 void tulip_win_amy_control_lock(void) {
     AcquireSRWLockExclusive(&amy_control);
@@ -54,7 +55,7 @@ static void release_channel(unsigned channel) {
 
 static void clear_sources(void) {
     memset(key_sources, 0, sizeof(key_sources));
-    pedal_sources = 0;
+    pedal_sources = bank_msb = bank_lsb = 0;
 }
 
 void tulip_win_midi_release_notes(void) {
@@ -116,10 +117,17 @@ static void route_voice_message(uint8_t *bytes, uint8_t length) {
     unsigned origin = (bytes[0] & 0xf) + 1;
     uint8_t selected = win_midi_channel();
     if (selected != MODULA_MIDI_OMNI && selected != origin) return;
-    if (status == 0xc0 ||
-        (status == 0xb0 && (bytes[1] == 0 || bytes[1] == 32))) return;
-
     uint16_t source = UINT16_C(1) << (origin - 1);
+    if (status == 0xb0 && (bytes[1] == 0 || bytes[1] == 32)) {
+        uint16_t *bank = bytes[1] ? &bank_lsb : &bank_msb;
+        if (bytes[2]) *bank |= source;
+        else *bank &= ~source;
+        return;
+    }
+    if (status == 0xc0) {
+        if (!((bank_msb | bank_lsb) & source)) win_noju_program(bytes[1]);
+        return;
+    }
     uint8_t routed[3] = {status | (BUILTIN_INSTRUMENT_CHANNEL - 1), bytes[1], length == 3 ? bytes[2] : 0};
     if (status == 0x90 || status == 0x80) {
         bool on = status == 0x90 && routed[2];

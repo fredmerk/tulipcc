@@ -31,6 +31,10 @@ typedef struct {
     preset_result (*apply)(const uint8_t *data);
     const preset_store *store; // NULL for factory-only offline use
     unsigned selected; // initialize to PRESET_NONE
+    // Optional additive record upgrade. Keep the original catalog header.
+    uint8_t legacy_size;
+    uint16_t legacy_schema;
+    bool (*upgrade)(unsigned slot, uint8_t *record);
 } preset_bank;
 
 preset_result preset_get(const preset_bank *bank, unsigned slot, void *data, size_t size);

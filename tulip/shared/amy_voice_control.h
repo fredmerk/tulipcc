@@ -51,7 +51,15 @@ typedef struct {
  * Apply is zero-wait and allocation-free for validated instrument values.
  * Failed close retains ownership for retry. */
 bool amy_voice_open(const amy_voice_layout *layout, amy_voice_patch *patch);
-amy_edit_result amy_voice_recall(amy_voice_patch *patch);
+// Complete targets in engine units, one per owned lane.
+typedef struct {
+    amy_wire_wave wave;
+    int cents;
+    float gain, hz, duty, pan, cutoff, q, attack, decay, sustain, release;
+    bool filter;
+} amy_voice_target;
+amy_edit_result amy_voice_recall(amy_voice_patch *patch, const amy_voice_target targets[AMY_EDIT_SLOTS]);
+amy_edit_result amy_voice_filter(unsigned lane, bool enabled);
 amy_edit_result amy_voice_apply(const amy_voice_edit *edit);
 bool amy_voice_close(void);
 

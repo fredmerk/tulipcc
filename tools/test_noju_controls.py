@@ -48,6 +48,7 @@ def run(configuration):
     subprocess.run([*compile_command, str(ROOT / "tools/test_noju_controls.c"),
                     "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)
     run_with_evidence([str(executable)], (
+        b"PASS: unified selector, named Save and MIDI programs",
         b"PASS: user preset save, reset, selection and Windows storage",
         b"PASS: MIDI popup, active and unavailable status, and pointer refresh",
         b"PASS: MIDI channels 1-16, Omni, acknowledgement, rapid changes, held notes and sustain cleanup",

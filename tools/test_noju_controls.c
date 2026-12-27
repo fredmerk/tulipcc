@@ -10,6 +10,7 @@
 #include "modula_ui/midi_input_view.h"
 #include "win_midi.h"
 #include "win_noju.h"
+#include "modula_ui/noju_view.h"
 #include "native_storage.h"
 
 extern bool native_lvgl_init(bool report_volume);
@@ -97,6 +98,7 @@ static void frame(void) {
 }
 
 static lv_obj_t *find_widget(lv_obj_t *parent, const lv_obj_class_t *type, int x, int y) {
+    if (lv_obj_has_flag(parent, LV_OBJ_FLAG_HIDDEN)) return NULL;
     if (lv_obj_check_type(parent, type)) {
         lv_area_t a;
         lv_obj_get_coords(parent, &a);
@@ -390,6 +392,13 @@ static void test_midi_channels(void) {
     await_channel(selector, MODULA_MIDI_OMNI);
     assert(instrument_idle());
 
+    uint8_t omni[] = {0xcf, 3};
+    tulip_win_midi_route(omni, 2);
+    assert(snapshot().preset == NOJU_PRESET_PAD);
+    omni[1] = 0;
+    tulip_win_midi_route(omni, 2);
+    assert(snapshot().preset == NOJU_PRESET_INIT);
+    frame();
     // The same pitch on two physical channels remains held until both release.
     send_midi(0x90, 2, 65, 100);
     send_midi(0x90, 16, 65, 100);
@@ -462,27 +471,9 @@ static void check_readback(const noju_control_snapshot *state) {
     tulip_win_amy_control_unlock();
 
     for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
-        unsigned tone = i % 2;
         int value = state->values[i];
         bool disabled = false;
         switch (i + 1) {
-        case NOJU_PARAM_TONE_A_CUTOFF_HZ:
-        case NOJU_PARAM_TONE_B_CUTOFF_HZ:
-            disabled = value == 0;
-            if (disabled) {
-                lv_obj_t *readout = lv_obj_get_sibling(control_widget(i + 1), -1);
-                assert(!strcmp(lv_label_get_text(readout), "Bypass"));
-                value = 100; // The slider rests at its minimum while bypassed.
-            }
-            break;
-        case NOJU_PARAM_TONE_A_RESONANCE_Q100:
-        case NOJU_PARAM_TONE_B_RESONANCE_Q100:
-            disabled = state->values[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1 + tone] == 0;
-            break;
-        case NOJU_PARAM_TONE_A_PULSE_WIDTH:
-        case NOJU_PARAM_TONE_B_PULSE_WIDTH:
-            disabled = state->values[NOJU_PARAM_TONE_A_WAVEFORM - 1 + tone] != NOJU_WAVE_PULSE;
-            break;
         case NOJU_PARAM_TONE_A_DETUNE:
         case NOJU_PARAM_TONE_B_DETUNE: value -= NOJU_DETUNE_CENTER; break;
         case NOJU_PARAM_TONE_A_PITCH:
@@ -547,10 +538,8 @@ static void test_active_sliders(void) {
     assert(held.values[NOJU_PARAM_TONE_B_WAVEFORM - 1] == NOJU_WAVE_PULSE);
     chord(true);
     render(140);
-    noju_control_snapshot rejected = pick_preset(NOJU_PRESET_PLUCK);
-    assert(rejected.preset == NOJU_PRESET_PAD && rejected.recall_result == NOJU_RECALL_BUSY);
-    assert(rejected.edited && !memcmp(held.values, rejected.values, sizeof(held.values)));
-    assert(has_label("Release notes and sustain before recalling a preset."));
+    held = pick_preset(NOJU_PRESET_PLUCK);
+    assert(held.preset == NOJU_PRESET_PLUCK && !held.edited && held.recall_result == NOJU_RECALL_OK);
 
     uint8_t pedal[] = {0xb0, 64, 127};
     tulip_win_midi_route(pedal, sizeof(pedal));
@@ -565,10 +554,9 @@ static void test_active_sliders(void) {
         onset[v] = osc->note_on_clock;
         assert(AMY_IS_SET(onset[v]) && osc->status == SYNTH_AUDIBLE);
     }
-    rejected = pick_preset(NOJU_PRESET_BASS);
-    assert(rejected.preset == NOJU_PRESET_PAD && rejected.recall_result == NOJU_RECALL_BUSY);
-    assert(rejected.edited && !memcmp(held.values, rejected.values, sizeof(held.values)));
-    assert(has_label("Release notes and sustain before recalling a preset."));
+    held = pick_preset(NOJU_PRESET_BASS);
+    assert(held.preset == NOJU_PRESET_BASS && !held.edited && held.recall_result == NOJU_RECALL_OK);
+    assert(pick_preset(NOJU_PRESET_PAD).preset == NOJU_PRESET_PAD);
     edit(NOJU_PARAM_TONE_A_ATTACK_MS, 1);
     held = accept_batch();
     assert(held.results[NOJU_PARAM_TONE_A_ATTACK_MS - 1] == NOJU_PARAM_OK);
@@ -577,7 +565,7 @@ static void test_active_sliders(void) {
     edit(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_TRIANGLE);
     held = accept_batch();
     assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_PULSE_WIDTH), LV_STATE_DISABLED));
-    assert(lv_obj_has_state(control_widget(NOJU_PARAM_TONE_B_PULSE_WIDTH), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_B_PULSE_WIDTH), LV_STATE_DISABLED));
     edit(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_PULSE);
     held = accept_batch();
     assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_B_PULSE_WIDTH), LV_STATE_DISABLED));
@@ -605,7 +593,7 @@ static void test_active_sliders(void) {
     render(24);
     edit(NOJU_PARAM_TONE_A_WAVEFORM, NOJU_WAVE_SINE);
     held = accept_batch();
-    assert(lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_PULSE_WIDTH), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_PULSE_WIDTH), LV_STATE_DISABLED));
     puts("PASS: live pitch, waveform dependencies and ADSR on sustained voices");
 
     memset(&render_cost, 0, sizeof(render_cost));
@@ -702,28 +690,218 @@ static noju_control_snapshot press_action(int x) {
     return accept_batch();
 }
 
+static void capture(const char *name) {
+    const char *dir = getenv("MODULA_CAPTURE");
+    if (!dir) return;
+    lv_refr_now(NULL);
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s/%s.rgb332", dir, name);
+    FILE *file = fopen(path, "wb");
+    assert(file && fwrite(bg, 1, H_RES * V_RES, file) == H_RES * V_RES);
+    fclose(file);
+}
+
+static void click_at(int x, int y) {
+    lv_obj_update_layout(lv_screen_active());
+    lv_obj_t *button = find_widget(lv_screen_active(), &lv_button_class, x, y);
+    assert(button && !lv_obj_has_state(button, LV_STATE_DISABLED));
+    lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+}
+
+static void program(unsigned slot) {
+    uint8_t bytes[] = {0xc0, slot};
+    tulip_win_midi_route(bytes, sizeof(bytes));
+    frame();
+}
+
+static const preset_store *disk;
+static bool fail_read, fail_catalog;
+static double read_us, write_us;
+static unsigned reads, writes;
+
+static preset_result timed_read(const char *key, uint8_t *p, size_t cap, size_t *size) {
+    if (fail_read) return PRESET_IO;
+    LARGE_INTEGER start = now();
+    preset_result result = disk->read(key, p, cap, size);
+    read_us += elapsed_us(start);
+    ++reads;
+    return result;
+}
+
+static bool timed_write(const char *key, const uint8_t *p, size_t n) {
+    if (fail_catalog && strstr(key, "-128")) return false;
+    LARGE_INTEGER start = now();
+    bool result = disk->replace(key, p, n);
+    write_us += elapsed_us(start);
+    ++writes;
+    return result;
+}
+
 static void test_user_presets(void) {
-    lv_obj_t *user = find_widget(lv_screen_active(), &lv_dropdown_class, 500, 580);
-    assert(user && lv_dropdown_get_option_count(user) == 64);
-    lv_dropdown_set_selected(user, 63);
-    noju_control_snapshot state = press_action(620);
-    assert(state.preset == NOJU_PRESET_INIT && state.recall_result == NOJU_RECALL_EMPTY);
-    assert(has_label("Empty user slot."));
+    lv_obj_t *save = find_widget(lv_screen_active(), &lv_button_class, 800, 580);
+    assert(save && lv_obj_has_state(save, LV_STATE_DISABLED));
+    assert(modula_noju_name_valid("123456789012") && !modula_noju_name_valid("1234567890123"));
+    assert(!modula_noju_name_valid("") && !modula_noju_name_valid(" ") && !modula_noju_name_valid("a\nb"));
+    capture("clean");
     edit(NOJU_PARAM_TONE_A_SUSTAIN, 100);
+    assert(accept_batch().edited && !lv_obj_has_state(save, LV_STATE_DISABLED));
+    capture("edited");
+    click_at(800, 580);
+    assert(modula_noju_view_key("Cancel", 0));
+    click_at(780, 52);
+    assert(snapshot().edited);
+    for (unsigned i = 0; i < 2; ++i) {
+        click_at(800, 580);
+        lv_obj_update_layout(lv_screen_active());
+        lv_obj_t *user = find_widget(lv_screen_active(), &lv_dropdown_class, 105, 180);
+        assert(user && lv_dropdown_get_option_count(user) == 64);
+        lv_dropdown_set_selected(user, i ? 63 : 0);
+        assert(modula_noju_view_key(i ? "Nightfall" : "Warm Keys", 0));
+        if (i) capture("save");
+        click_at(925, 52);
+        noju_control_snapshot state = accept_batch();
+        assert(state.storage_result == PRESET_OK && state.preset == (i ? 127 : 64) && !state.edited);
+        assert(!strcmp(state.name, i ? "Nightfall" : "Warm Keys"));
+        assert(has_label("Preset saved.") && lv_obj_has_state(save, LV_STATE_DISABLED));
+        edit(NOJU_PARAM_TONE_A_SUSTAIN, i ? 30 : 80);
+        assert(accept_batch().edited);
+    }
+    click_at(800, 580);
+    assert(modula_noju_view_key("Replace", 0));
+    click_at(925, 52);
+    assert(visible_label(lv_screen_active(), "Overwrite?"));
+    click_at(780, 52);
+    click_at(800, 580);
+    assert(modula_noju_view_key("Failed", 0));
+    click_at(925, 52);
+    fail_catalog = true;
+    click_at(925, 52);
+    noju_control_snapshot failed = accept_batch();
+    assert(failed.storage_result == PRESET_IO && failed.edited && failed.values[20] == 30);
+    assert(!strcmp(failed.name, "Nightfall"));
+    fail_catalog = false;
+    noju_control_snapshot state = press_action(715);
+    assert(state.preset == 127 && !state.edited && state.values[20] == 80 && !strcmp(state.name, "Nightfall"));
+    click_at(545, 97);
+    assert(accept_batch().filters == 1);
+    click_at(800, 580);
+    assert(modula_noju_view_key("Midnight", 0));
+    click_at(925, 52);
+    click_at(925, 52);
+    state = accept_batch();
+    assert(state.preset == 127 && !state.edited && !strcmp(state.name, "Midnight"));
+    lv_obj_t *selector = find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30);
+    assert(lv_dropdown_get_option_count(selector) == 6);
+    lv_dropdown_open(selector);
+    capture("dropdown");
+    lv_dropdown_close(selector);
+    click_at(143, 30);
+    assert(accept_batch().preset == 64);
+    click_at(143, 30);
+    assert(accept_batch().preset == NOJU_PRESET_PAD);
+    click_at(426, 30);
+    assert(accept_batch().preset == 64);
+    click_at(426, 30);
+    assert(accept_batch().preset == 127);
+    program(0);
+    assert(snapshot().preset == NOJU_PRESET_INIT);
+    edit(NOJU_PARAM_TONE_A_LEVEL, 22);
     assert(accept_batch().edited);
-    state = press_action(710);
-    assert(state.storage_result == PRESET_OK && state.preset == 127 && !state.edited);
-    assert(has_label("Preset saved."));
-    edit(NOJU_PARAM_TONE_A_SUSTAIN, 20);
-    assert(accept_batch().edited);
-    state = press_action(790);
-    assert(state.preset == 127 && !state.edited && state.values[NOJU_PARAM_TONE_A_SUSTAIN - 1] == 100);
-    check_readback(&state);
-    assert(pick_preset(NOJU_PRESET_BASS).preset == NOJU_PRESET_BASS);
-    state = press_action(620);
-    assert(state.preset == 127 && !state.edited && state.values[NOJU_PARAM_TONE_A_SUSTAIN - 1] == 100);
-    check_readback(&state);
-    assert(pick_preset(NOJU_PRESET_INIT).preset == NOJU_PRESET_INIT);
+    click_at(800, 580);
+    assert(modula_noju_view_key("Stale", 0));
+    noju_control_request stale = {.operation = NOJU_SAVE, .recall = 64, .overwrite = true,
+        .name = "Stale", .generation = snapshot().generation, .source_revision = snapshot().revision};
+    program(3);
+    uint32_t revision = snapshot().revision;
+    win_noju_submit(&stale);
+    assert(await_owner(revision).invalid_request);
+    frame();
+    assert(!modula_noju_view_key("x", 0));
+    assert(snapshot().preset == NOJU_PRESET_PAD);
+    fail_read = true;
+    program(64);
+    assert(snapshot().recall_result == NOJU_RECALL_STORAGE && snapshot().preset == NOJU_PRESET_PAD);
+    fail_read = false;
+    fail_catalog = true;
+    program(64);
+    assert(snapshot().recall_result == NOJU_RECALL_NOT_REMEMBERED && snapshot().preset == 64);
+    fail_catalog = false;
+    program(3);
+    unsigned invalid[] = {4,15,16,63,65};
+    for (unsigned i = 0; i < 5; ++i) {
+        program(invalid[i]);
+        assert(snapshot().preset == NOJU_PRESET_PAD && snapshot().recall_result != NOJU_RECALL_OK);
+    }
+    uint8_t wrong[] = {0xc1,0}, bank[] = {0xb0,32,1};
+    tulip_win_midi_route(wrong, 2);
+    tulip_win_midi_route(bank, 3);
+    program(0);
+    assert(snapshot().preset == NOJU_PRESET_PAD);
+    bank[2] = 0;
+    tulip_win_midi_route(bank, 3);
+    program(127);
+    assert(snapshot().preset == 127 && !strcmp(snapshot().name, "Midnight") && snapshot().filters == 1);
+    program(64);
+    assert(snapshot().preset == 64 && !strcmp(snapshot().name, "Warm Keys"));
+    program(0);
+    assert(snapshot().preset == NOJU_PRESET_INIT);
+    uint8_t malformed[] = {0xc0,3,0};
+    tulip_win_midi_route(malformed, 3);
+    assert(snapshot().preset == NOJU_PRESET_INIT);
+    const unsigned slots[] = {0, 1, 2, 3, 64, 127};
+    chord(true);
+    render(8);
+    for (unsigned k = 0; k < 6; ++k) {
+        program(slots[k]);
+        noju_control_snapshot before = snapshot();
+        assert(before.preset == (slots[k] < 4 ? slots[k]+1 : slots[k]));
+        check_readback(&before);
+        for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
+            const noju_range *range = modula_noju_range(i + 1);
+            int desired = before.values[i] == range->min ? range->max : range->min;
+            edit(i + 1, desired - range->center);
+        }
+        noju_control_snapshot after = accept_batch();
+        for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
+            assert(after.results[i] == NOJU_PARAM_OK && after.values[i] != before.values[i]);
+        check_readback(&after);
+        render(2);
+        program(slots[k]);
+        assert(!snapshot().edited);
+    }
+    program(0);
+    click_at(545, 97);
+    assert(accept_batch().filters == 1);
+    render(2);
+    click_at(545, 97);
+    assert(!accept_batch().filters && !snapshot().edited);
+    render(2);
+    double maximum[2] = {0}, total[2] = {0};
+    for (unsigned kind = 0; kind < 2; ++kind) {
+        program(64);
+        read_us = write_us = 0;
+        reads = writes = 0;
+        for (unsigned i = 0; i < 20; ++i) {
+            uint8_t bytes[] = {0xc0, kind && !(i & 1) ? 127 : 64};
+            LARGE_INTEGER start = now();
+            tulip_win_midi_route(bytes, 2);
+            double cost = elapsed_us(start);
+            total[kind] += cost;
+            if (cost > maximum[kind]) maximum[kind] = cost;
+            assert(snapshot().preset == bytes[1] && snapshot().recall_result == NOJU_RECALL_OK);
+            render(1);
+        }
+        assert(reads == 40 && writes == kind * 20);
+        printf("Storage %u: %u reads %.2f us total, %u writes %.2f us total\n",
+               kind, reads, read_us, writes, write_us);
+    }
+    printf("Live user recall us mean/max: same %.2f/%.2f alternating %.2f/%.2f\n",
+           total[0]/20, maximum[0], total[1]/20, maximum[1]);
+    chord(false);
+    render(230);
+    assert(!audible_block());
+    program(0);
+    puts("PASS: unified selector, named Save and MIDI programs");
     puts("PASS: user preset save, reset, selection and Windows storage");
 }
 
@@ -739,7 +917,7 @@ static void test_invalid_requests(void) {
         {.recall = NOJU_PRESET_PAD, .edits = 1, .values = {37}},
         {.edits = 5, .values = {37, 0, 65536 + 20}},
         {.edits = 5, .values = {INT32_MIN, 0, 32}},
-        {.edits = (1u << 14) | (1u << 10), .values = {[14] = NOJU_WAVE_SINE, [10] = 50}}
+        {.edits = (1u << 14) | (1u << 10), .values = {[14] = NOJU_WAVE_SINE, [10] = 91}}
     };
     win_noju_submit(NULL);
     assert(!win_noju_read(0, NULL));
@@ -789,7 +967,9 @@ int main(void) {
     assert(n && n < MAX_PATH - 40);
     swprintf(directory, MAX_PATH, L"%lsmodula-presets-%lu-%llu", temp, GetCurrentProcessId(), GetTickCount64());
     assert(CreateDirectoryW(directory, NULL));
-    modula_noju_storage(native_preset_store(directory));
+    disk = native_preset_store(directory);
+    static const preset_store timed = {timed_read, timed_write};
+    modula_noju_storage(&timed);
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     assert(modula_module_activate() == MODULA_MODULE_OK);
     owner_wake = CreateEvent(NULL, FALSE, FALSE, NULL);
@@ -807,7 +987,7 @@ int main(void) {
     for (unsigned i = 0; i < 32 && lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_LEVEL),
                                                         LV_STATE_DISABLED); ++i) frame();
     assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_LEVEL), LV_STATE_DISABLED));
-    assert(!lv_obj_has_state(preset, LV_STATE_DISABLED) && lv_dropdown_get_text(preset) == NULL);
+    assert(!lv_obj_has_state(preset, LV_STATE_DISABLED) && !strcmp(lv_dropdown_get_text(preset), ""));
     assert(visible_value(NOJU_PARAM_TONE_A_LEVEL) == 30);
     lv_indev_t *device = lv_indev_get_next(NULL);
     lv_indev_set_read_cb(device, pointer_read);
@@ -854,16 +1034,16 @@ int main(void) {
     assert(accept_batch().master == 100);
     render(1);
 
-    assert(lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_CUTOFF_HZ), LV_STATE_DISABLED));
-    assert(lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_PULSE_WIDTH), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_CUTOFF_HZ), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(control_widget(NOJU_PARAM_TONE_A_PULSE_WIDTH), LV_STATE_DISABLED));
     edit(NOJU_PARAM_TONE_A_CUTOFF_HZ, 2000);
     edit(NOJU_PARAM_TONE_A_PULSE_WIDTH, 32);
     edit(NOJU_PARAM_TONE_A_LEVEL, 31);
     state = accept_batch();
     assert(state.results[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1] == NOJU_PARAM_OK);
     assert(state.results[NOJU_PARAM_TONE_A_PULSE_WIDTH - 1] == NOJU_PARAM_OK);
-    assert(state.values[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1] == 0);
-    assert(state.values[NOJU_PARAM_TONE_A_PULSE_WIDTH - 1] == 50);
+    assert(state.values[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1] == 2000);
+    assert(state.values[NOJU_PARAM_TONE_A_PULSE_WIDTH - 1] == 32);
     assert(state.edited && has_label("Preset edited"));
     state = pick_preset(NOJU_PRESET_INIT); // Re-selecting the current preset clears edits.
     assert(state.preset == NOJU_PRESET_INIT && state.recall_result == NOJU_RECALL_OK && !state.edited);
@@ -906,7 +1086,7 @@ int main(void) {
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
     assert(modula_module_unload() == MODULA_MODULE_OK);
     assert(amy_core_deinit() == AMY_OK);
-    for (unsigned key = 127; key <= 128; ++key) {
+    for (unsigned key = 1; key <= 128; key = key == 1 ? 126 : key + 1) {
         wchar_t path[MAX_PATH];
         swprintf(path, MAX_PATH, L"%ls\\p4e4f4a55-%03u", directory, key);
         assert(DeleteFileW(path));

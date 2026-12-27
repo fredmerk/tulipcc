@@ -12,6 +12,7 @@ bool win_noju_read(uint32_t revision, noju_control_snapshot *state);
 
 /* Existing audio control thread only. */
 void win_noju_started(void);
+void win_noju_program(unsigned slot);
 void win_noju_service(void);
 
 #endif

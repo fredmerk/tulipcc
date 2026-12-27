@@ -411,6 +411,10 @@ static void handle_lvgl_mouse(const SDL_Event *event) {
 }
 #endif
 
+#ifdef MODULA_NATIVE_LVGL
+#include "modula_ui/noju_view.h"
+#endif
+
 void check_key() {
 #ifndef MONITOR_APPLE
     SDL_Event e;
@@ -422,6 +426,12 @@ void check_key() {
             unix_display_flag = -1; // tell main to quit
 #ifdef MODULA_NATIVE_LVGL
             return;
+        }
+        if (e.type == SDL_TEXTINPUT) modula_noju_view_key(e.text.text, 0);
+        if (e.type == SDL_KEYDOWN) {
+            if (e.key.keysym.sym == SDLK_BACKSPACE) modula_noju_view_key(NULL, LV_KEY_BACKSPACE);
+            if (e.key.keysym.sym == SDLK_RETURN) modula_noju_view_key(NULL, LV_KEY_ENTER);
+            if (e.key.keysym.sym == SDLK_ESCAPE) modula_noju_view_key(NULL, LV_KEY_ESC);
         }
         handle_lvgl_mouse(&e);
 #else

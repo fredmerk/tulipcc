@@ -13,7 +13,10 @@ _Static_assert(NOJU_CONTROL_COUNT < 32, "Master requires a distinct edit bit");
 /* Slots are stable parameter IDs minus one. Requests contain the latest
  * desired value per slot. Only the instrument owner publishes readback. */
 typedef struct {
-    uint32_t edits;
+    uint32_t edits, token, generation, source_revision;
+    char name[NOJU_NAME + 1];
+    uint8_t filter_mask, filters;
+    bool overwrite;
     int32_t values[NOJU_CONTROL_COUNT];
     noju_preset_id recall; // target ID, NONE means no preset operation
     enum { NOJU_LOAD, NOJU_SAVE, NOJU_RESET } operation;
@@ -21,7 +24,11 @@ typedef struct {
 } noju_control_request;
 
 typedef struct {
-    uint32_t revision;
+    uint32_t revision, acknowledged, generation;
+    noju_entry users[PRESET_COUNT - PRESET_USER];
+    char name[NOJU_NAME + 1];
+    uint8_t filters;
+    bool recovered, midi, filter_failed;
     uint16_t values[NOJU_CONTROL_COUNT];
     uint8_t results[NOJU_CONTROL_COUNT];
     noju_preset_id preset;

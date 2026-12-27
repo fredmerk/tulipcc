@@ -356,6 +356,7 @@ static bool held_key, sustain;
 #include "amy.h"
 #include "display.h"
 #include "modula/module.h"
+#include "modula/noju_presets.h"
 #undef tulip_win_midi_route
 #undef tulip_win_midi_release_notes
 void tulip_win_midi_route(uint8_t *bytes, size_t length);
@@ -1488,6 +1489,12 @@ static void test_loss_release_during_failed_cleanup(void) {
     assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x00644390));
     expect_rx(shutdown);
     tulip_win_midi_drain();
+
+    assert(PostThreadMessage(switch_thread, MM_MIM_DATA, SWITCH_HANDLE, 0x000001c0));
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    assert(modula_noju_current_preset() == NOJU_PRESET_BASS);
+    assert(render_audible(1)); // Confirm loss during the active transition.
 
     // Hold the existing worker inside a driver count call before the loss.
     discovery_entered = CreateEvent(NULL, FALSE, FALSE, NULL);

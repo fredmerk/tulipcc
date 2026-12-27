@@ -46,6 +46,7 @@ bool native_lvgl_init(bool report_volume) {
     lv_tick_set_cb(SDL_GetTicks);
     if (!display_create_lvgl() || !unix_display_create_lvgl_pointer()) return false;
 
+    SDL_StartTextInput();
     tfb_active = 0;
     lv_obj_t *midi_button, *midi_channel;
     lv_obj_t *screen = lv_screen_active();

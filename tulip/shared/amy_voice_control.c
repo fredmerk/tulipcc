@@ -69,8 +69,6 @@ static bool control_targets(const amy_voice_edit *edit, uint16_t oscs[AMY_EDIT_V
         oscs[voice] += layout->offsets[edit->slot];
         const struct synthinfo *osc = synth[oscs[voice]];
         if (!osc || !msynth[oscs[voice]] || osc->wave != edit->expected_wave) return false;
-        if ((edit->field == AMY_LPF_HZ || edit->field == AMY_LPF_Q) && osc->filter_type != FILTER_LPF)
-            return false;
         if (edit->field >= AMY_ATTACK_MS &&
             (osc->max_num_breakpoints[0] < 4 || !osc->breakpoint_times[0] || !osc->breakpoint_values[0] ||
              !AMY_IS_SET(osc->breakpoint_times[0][2]) || AMY_IS_SET(osc->breakpoint_times[0][3]) ||
@@ -181,7 +179,7 @@ static amy_edit_result retarget(const uint16_t *oscs, const amy_voice_edit *edit
     return AMY_EDIT_OK;
 }
 
-/* Whole-patch recall still requires both locks and a quiet instrument. */
+/* Destructive replay is reserved for a quiet instrument. */
 static bool is_idle(const uint16_t bases[AMY_EDIT_VOICES]) {
     if (amy_global.delta_queue || !modula_amy_instrument_idle(layout->channel)) return false;
     for (unsigned v = 0; v < layout->voices; ++v)
@@ -419,10 +417,82 @@ failed:
     return AMY_EDIT_LOST;
 }
 
-amy_edit_result amy_voice_recall(amy_voice_patch *patch) {
-    if (!layout || !patch) return AMY_EDIT_FAILED;
+static void filter_target(unsigned id, bool enabled) {
+    struct synthinfo *s = synth[id];
+    bool wet = s->filter_fade ? s->filter_fade < 0 : s->filter_type == FILTER_LPF;
+    bool fade = wet != enabled && s->status == SYNTH_AUDIBLE && msynth[id]->amp != 0;
+    s->filter_fade = fade ? (enabled ? 1 : -1) : 0;
+    unsigned type = enabled || fade ? FILTER_LPF : FILTER_NONE;
+    if (type != s->filter_type) {
+        struct delta d = {.osc = id, .param = FILTER_TYPE};
+        d.data.i = type;
+        play_delta(&d);
+    }
+}
+
+amy_edit_result amy_voice_filter(unsigned lane, bool enabled) {
+    if (!layout || lane >= AMY_EDIT_SLOTS) return AMY_EDIT_FAILED;
+    if (!amy_try_grab_render_lock(0)) return AMY_EDIT_BUSY;
+    uint16_t ids[AMY_EDIT_VOICES];
+    bool valid = voice_bases(ids);
+    for (unsigned v = 0; valid && v < layout->voices; ++v) {
+        unsigned id = ids[v] + layout->offsets[lane];
+        valid = ids[v] == ramp_bases[v] && synth[id] && msynth[id];
+    }
+    if (valid)
+        for (unsigned v = 0; v < layout->voices; ++v)
+            filter_target(ids[v] + layout->offsets[lane], enabled);
+    amy_release_render_lock();
+    return valid ? AMY_EDIT_OK : AMY_EDIT_FAILED;
+}
+
+// Both locks held. Preflight every operation that can reject before touching
+// either lane. No delta reservation, voice reset or event dispatch here.
+static amy_edit_result transition(const amy_voice_target *targets) {
+    uint16_t ids[AMY_EDIT_SLOTS][AMY_EDIT_VOICES];
+    for (unsigned lane = 0; lane < AMY_EDIT_SLOTS; ++lane) {
+        unsigned first = ramp_bases[0] + layout->offsets[lane];
+        if (!synth[first]) return AMY_EDIT_FAILED;
+        amy_voice_edit check = {.field = AMY_ATTACK_MS, .slot = lane, .expected_wave = synth[first]->wave};
+        if (!control_targets(&check, ids[lane])) return AMY_EDIT_FAILED;
+        for (unsigned field = AMY_GAIN; field <= AMY_DUTY; ++field)
+            for (unsigned v = 1; v < layout->voices; ++v)
+                if (applied(field, synth[ids[lane][v]]) != applied(field, synth[first]))
+                    return AMY_EDIT_FAILED;
+    }
+    for (unsigned lane = 0; lane < AMY_EDIT_SLOTS; ++lane) {
+        const amy_voice_target *t = &targets[lane];
+        float values[] = {[AMY_GAIN] = t->gain, [AMY_LPF_HZ] = t->cutoff, [AMY_LPF_Q] = t->q,
+            [AMY_GLIDE_HZ] = t->hz, [AMY_DUTY] = t->duty, [AMY_ATTACK_MS] = t->attack,
+            [AMY_DECAY_MS] = t->decay, [AMY_SUSTAIN] = t->sustain, [AMY_RELEASE_MS] = t->release};
+        for (unsigned field = AMY_GAIN; field <= AMY_RELEASE_MS; ++field) {
+            if (field == AMY_PAN || field == AMY_TUNE_HZ) continue;
+            amy_voice_edit edit = {.slot = lane, .field = field, .wave = t->wave,
+                                   .value = values[field], .cents = t->cents};
+            apply_live(ids[lane], &edit);
+        }
+        for (unsigned v = 0; v < layout->voices; ++v) {
+            unsigned id = ids[lane][v];
+            filter_target(id, t->filter);
+            synth[id]->pan_coefs[COEF_CONST] = t->pan;
+            // Supersede already queued pan edits without reordering MIDI.
+            for (struct delta *d = amy_global.delta_queue; d; d = d->next)
+                if (d->osc == id && d->param == PAN + COEF_CONST) d->data.f = t->pan;
+        }
+    }
+    return AMY_EDIT_OK;
+}
+
+amy_edit_result amy_voice_recall(amy_voice_patch *patch, const amy_voice_target targets[AMY_EDIT_SLOTS]) {
+    if (!layout || !patch || !targets) return AMY_EDIT_FAILED;
     if (!amy_try_grab_render_lock(LOCK_TIMEOUT_MS)) return AMY_EDIT_BUSY;
-    amy_edit_result result = replay(patch, false);
+    amy_edit_result result = AMY_EDIT_BUSY;
+    if (modula_amy_try_grab_queue_lock()) {
+        bool idle = is_idle(ramp_bases);
+        if (!idle) result = transition(targets);
+        amy_release_lock();
+        if (idle) result = replay(patch, false);
+    }
     amy_release_render_lock();
     return result;
 }

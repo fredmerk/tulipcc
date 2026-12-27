@@ -52,7 +52,7 @@ typedef enum {
 } noju_parameter_result;
 
 /* Immutable musical schema. UI reads this with its own acknowledged
- * waveform and cutoff snapshot. Zero cutoff denotes factory bypass. */
+ * waveform and filter snapshot. Bypass is independent of cutoff. */
 typedef enum {
     NOJU_PERCENT, NOJU_PAN, NOJU_HZ, NOJU_Q100, NOJU_CENTS, NOJU_SEMITONES,
     NOJU_WAVE_ID, NOJU_MS
@@ -73,7 +73,7 @@ noju_edit_mode modula_noju_mode(noju_parameter_id id, unsigned wave, unsigned cu
 
 /* Serialized owner only. Readback is the last accepted target. Pitch and
  * detune are offsets from factory tuning. Applicable edits work during
- * playback. Only recall requires idle. Contention can return BUSY. */
+ * playback. Recall preserves held voices. Contention can return BUSY. */
 bool modula_noju_get_parameter(noju_parameter_id id, unsigned *value);
 bool modula_noju_is_edited(void);
 noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int64_t value);

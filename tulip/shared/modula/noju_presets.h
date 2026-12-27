@@ -4,7 +4,19 @@
 
 #include "preset.h"
 
-enum { NOJU_VOICE_COUNT = 6 };
+enum { NOJU_VOICE_COUNT = 6, NOJU_NAME = 12 };
+typedef struct {
+    char name[NOJU_NAME + 1];
+    preset_result status;
+} noju_entry;
+void modula_noju_entry(unsigned slot, noju_entry *entry);
+const char *modula_noju_name(void);
+bool modula_noju_name_valid(const char *name);
+preset_result modula_noju_save_named(unsigned slot, const char *name);
+bool modula_noju_filter(unsigned lane, bool enabled);
+unsigned modula_noju_filters(void);
+bool modula_noju_recovered(void);
+
 
 /* Public catalog IDs are independent of AMY's temporary patch slots. */
 typedef enum {
@@ -36,6 +48,7 @@ const char *modula_noju_preset_name(noju_preset_id id);
  * AMY control lock, just as when routing MIDI. Never call from render or UI. */
 noju_preset_id modula_noju_current_preset(void);
 preset_result modula_noju_save(unsigned slot);
+noju_recall_result modula_noju_program(unsigned slot);
 noju_recall_result modula_noju_reset(void);
 noju_recall_result modula_noju_recall(noju_preset_id id);
 

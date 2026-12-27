@@ -47,11 +47,13 @@ static void setup(const char *mode, unsigned cutoff) {
     for (unsigned tone = 0; tone < 2; ++tone) {
         unsigned initial_cutoff;
         assert(modula_noju_get_parameter(NOJU_PARAM_TONE_A_CUTOFF_HZ + tone, &initial_cutoff));
-        if (initial_cutoff) {
+        assert(initial_cutoff >= 100 && initial_cutoff <= 8000);
+        if (modula_noju_filters() & (1u << tone)) {
             if (cutoff) set_checked(NOJU_PARAM_TONE_A_CUTOFF_HZ + tone, cutoff);
             set_checked(NOJU_PARAM_TONE_A_RESONANCE_Q100 + tone, 120);
         } else {
-            assert(set_parameter(NOJU_PARAM_TONE_A_RESONANCE_Q100 + tone, 120) == NOJU_PARAM_BYPASSED);
+            set_checked(NOJU_PARAM_TONE_A_RESONANCE_Q100 + tone, 120);
+            assert(!(modula_noju_filters() & (1u << tone)));
         }
         if (!strcmp(mode, "maxq")) continue;
         bool sine = !strcmp(mode, "sine");

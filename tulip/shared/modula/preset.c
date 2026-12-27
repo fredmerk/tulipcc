@@ -9,6 +9,7 @@ enum { COPY = 8, LAST = 16, CATALOG = 17, HEADER = 12, CHECK = 4, NAME = 16 };
 
 static bool configured(const preset_bank *b) {
     return b && b->identity && b->schema && b->size && b->size <= PRESET_MAX &&
+           (!b->legacy_size || (b->upgrade && b->legacy_schema && b->legacy_size < b->size)) &&
            b->factory && b->valid && b->apply &&
            (!b->store || (b->store->read && b->store->replace));
 }
@@ -30,6 +31,11 @@ static void header(const preset_bank *b, unsigned key, uint8_t *p, char *name) {
     p[8] = (uint8_t)b->schema;
     p[9] = (uint8_t)(b->schema >> 8);
     p[10] = (uint8_t)b->size;
+    if (key == PRESET_COUNT && b->legacy_size) {
+        p[8] = (uint8_t)b->legacy_schema;
+        p[9] = (uint8_t)(b->legacy_schema >> 8);
+        p[10] = b->legacy_size;
+    }
     p[11] = key == PRESET_COUNT ? CATALOG : (uint8_t)b->size;
 }
 
@@ -41,11 +47,19 @@ static preset_result read_file(const preset_bank *b, unsigned key, uint8_t *data
     preset_result r = b->store->read(name, bytes, sizeof(bytes), &n);
     if (r != PRESET_OK) return r;
     if (n < HEADER + CHECK || n > sizeof(bytes) - 1) return PRESET_CORRUPT;
+    bool legacy = key != PRESET_COUNT && b->legacy_size && bytes[10] == b->legacy_size;
+    if (legacy) {
+        expected[8] = (uint8_t)b->legacy_schema;
+        expected[9] = (uint8_t)(b->legacy_schema >> 8);
+        expected[10] = expected[11] = b->legacy_size;
+    }
     if (memcmp(expected, bytes, HEADER)) return PRESET_INCOMPATIBLE;
     if (n != (size_t)HEADER + expected[11] + CHECK) return PRESET_CORRUPT;
     put32(check, checksum(bytes, n - CHECK));
     if (memcmp(check, bytes + n - CHECK, CHECK)) return PRESET_CORRUPT;
+    if (legacy) memset(data, 0, b->size);
     memcpy(data, bytes + HEADER, expected[11]);
+    if (legacy && !b->upgrade(PRESET_USER + key / 2, data)) return PRESET_CORRUPT;
     return PRESET_OK;
 }
 
