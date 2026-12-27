@@ -68,7 +68,7 @@ input device. The slider controls AMY's master bus volume, and the button
 restores it to 100%. Close the SDL window or press Ctrl-C in an attached
 console to exit.
 
-### NOJU user sounds (PRESET-001, under review)
+### NOJU user sounds (PRESET-001, accepted)
 
 Use the top selector for the four original sounds. The footer chooses a destination or source from User 064 through User 127. **Save** writes the accepted controls to that slot, replacing its previous contents. **Load** recalls it. **Reset** discards edits to the currently acknowledged sound regardless of the footer choice. Release keys and sustain and wait for tails before loading or resetting.
 

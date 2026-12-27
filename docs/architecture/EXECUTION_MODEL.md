@@ -270,7 +270,7 @@ The Modula control owner serializes MIDI, parameter edits and recall. The UI use
 
 Edits try the render lock with zero wait, then try the queue lock only for pan or idle changes. The pre-render callback completes all active ramp steps under the render lock before either core starts oscillator work. Keep the binding and pin if close times out. See [NOJU-ARCH-001 evidence and extension rules](../NOJU_ARCH_001_RESULTS.md).
 
-## PRESET-001 storage and selection (under review)
+## PRESET-001 storage and selection (accepted)
 
 The serialized control owner owns the [bank](../../tulip/shared/modula/preset.h) and calls the instrument validator and apply callback. The UI only submits commands and consumes snapshots. Save copies accepted targets, including targets still smoothing. Load and reset still require idle AMY. Storage never runs under the engine render or queue lock. Synchronous I/O can delay owner work, including MIDI handling. Measure that delay and flash interference on R11 before qualification.
 

@@ -1,6 +1,6 @@
 # PRESET-001 | Instrument banks and NOJU user sounds
 
-[Issue #10 and supplemental criteria](https://github.com/fredmerk/tulipcc/issues/10) · 2026-12-27 · pending human review
+[Issue #10 and supplemental criteria](https://github.com/fredmerk/tulipcc/issues/10) · 2026-12-27 · accepted by the owner at 675b73a2 with documentation completion. See the [review](https://github.com/fredmerk/tulipcc/issues/10#issuecomment-8125928639) and [instrument guide](INSTRUMENTS.md).
 
 Modula 0.0.0-dev, Windows x86-64 and TULIP4_R11 offline, ESP-IDF 5.4.1. Base `d359c67c8ba2ed696d5f57578b0665907b5cdc7a`, dirty with task changes during testing. [Accepted comparison](NOJU_ARCH_001_RESULTS.md). No AMY pin, original sound, attribution, dependency, hardware activation or qualification changes.
 
