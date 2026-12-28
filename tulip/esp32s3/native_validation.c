@@ -301,6 +301,7 @@ void native_validation_before_recovery(void) {
 
 #ifdef MODULA_NATIVE_QUALIFICATION
 void native_validation_play(char command) {
+    if (native_audio_get_state() != NATIVE_AUDIO_RUNNING) return;
     if (command == 'N' && !amy_voice_panic_pending()) {
         native_validation_note();
         return;
@@ -316,7 +317,7 @@ void native_validation_play(char command) {
 #endif
 
 void native_validation_note(void) {
-    if (amy_esp_audio_status() != AMY_OK) return;
+    if (native_audio_get_state() != NATIVE_AUDIO_RUNNING) return;
     // The startup owner queues the same isolated NOJU note as the standalone test.
     amy_event note = amy_default_event();
     note.synth = 1;

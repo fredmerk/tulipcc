@@ -52,9 +52,9 @@ static const TickType_t audio_healthy_wait = pdMS_TO_TICKS(5000);
 static const TickType_t audio_healthy_wait = portMAX_DELAY;
 #endif
 
-// Releases a failed startup without restarting. False retains everything.
+// Failed startup or terminal UI. Share the outstanding release budget.
 static bool release_audio(amy_err_t result) {
-    for (unsigned attempt = 0; attempt < NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS; ++attempt) {
+    for (unsigned attempt = native_audio_release_attempts(); attempt < NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS; ++attempt) {
         if (result == AMY_ESP_ERR_DRIVER_STATE) return false;
         if (attempt) vTaskDelay(pdMS_TO_TICKS(AUDIO_RETRY_MS));
         result = native_audio_stop();
@@ -63,12 +63,42 @@ static bool release_audio(amy_err_t result) {
     return false;
 }
 
-// Returns only after the service's recovery budget is exhausted.
+#endif
+
+// No independent user controls on R11 yet. A terminal UI fault takes
+// priority over a simultaneous audio restart. Never restart the panel.
+static void terminal_ui(void) {
+    esp_err_t cause = native_ui_fault();
+    (void)modula_platform_report_startup(MODULA_STARTUP_DISPLAY, cause);
+    bool audio_released = true;
+    int audio_fault = 0;
+#ifdef MODULA_NATIVE_AUDIO
+    audio_fault = native_audio_first_fault();
+    audio_released = release_audio(amy_esp_audio_fault());
+#endif
+    bool released = audio_released && native_ui_shutdown();
+    native_ui_status ui = native_ui_get_status();
+    printf("Native UI terminal cause=%d audio_fault=%d audio_released=%d panel=%d touch=%d released=%d\n",
+           cause, audio_fault, audio_released, ui.display_released, ui.touch_released, released);
+    if (released && unmount_storage(MODULA_STORAGE_USER, "vfs") &&
+        unmount_storage(MODULA_STORAGE_SYSTEM, "system"))
+        (void)modula_platform_cleanup_failed_startup();
+}
+
+#ifdef MODULA_NATIVE_AUDIO
 static void own_audio(void) {
     TickType_t wait = audio_healthy_wait;
     for (;;) {
+        if (native_ui_fault() != ESP_OK) {
+            terminal_ui();
+            return;
+        }
         uint32_t events = 0;
         BaseType_t notified = xTaskNotifyWait(0, AUDIO_FAULT_BIT, &events, wait);
+        if (native_ui_fault() != ESP_OK) {
+            terminal_ui();
+            return;
+        }
         if (notified == pdTRUE && !(events & AUDIO_FAULT_BIT)) continue;
 #ifdef MODULA_NATIVE_VALIDATION
         if (notified != pdTRUE && wait == audio_healthy_wait &&
@@ -78,6 +108,8 @@ static void own_audio(void) {
             if (native_qualification_poll()) {
                 amy_err_t audio = native_audio_stop();
                 bool ui_released = audio == AMY_OK && native_ui_shutdown();
+                if (native_ui_fault() != ESP_OK)
+                    printf("Native UI fault during stop cause=%d\n", native_ui_fault());
                 printf("B3C qualification stop audio=%d ui_released=%d\n", audio, ui_released);
                 if (ui_released && unmount_storage(MODULA_STORAGE_USER, "vfs") &&
                     unmount_storage(MODULA_STORAGE_SYSTEM, "system")) {
@@ -102,10 +134,15 @@ static void own_audio(void) {
 #endif
         amy_err_t result = native_audio_recover();
 #ifdef MODULA_NATIVE_QUALIFICATION
+        native_qualification_after_recovery();
         printf("B3C qualification recovery result=%d state=%d first_fault=%d elapsed_us=%u\n",
                result, (int)native_audio_get_state(), native_audio_first_fault(),
                (unsigned)esp_timer_get_time() - recovery_start);
 #endif
+        if (native_ui_fault() != ESP_OK) {
+            terminal_ui();
+            return;
+        }
         if (result == NATIVE_AUDIO_ERR_TERMINAL || result == AMY_ESP_ERR_DRIVER_STATE) break;
         wait = result == AMY_OK ? audio_healthy_wait : pdMS_TO_TICKS(AUDIO_RETRY_MS);
     }
@@ -132,7 +169,7 @@ static esp_err_t start_native(void) {
         err = native_ui_startup(&quiesced);
     }
 #ifdef MODULA_NATIVE_AUDIO
-    if (err == ESP_OK) {
+    if (err == ESP_OK && native_ui_fault() == ESP_OK) {
 #ifdef MODULA_NATIVE_VALIDATION
         native_validation_heap("platform-storage-display-touch-ready");
 #endif
@@ -183,7 +220,9 @@ void app_main(void) {
     native_validation_heap("boot");
 #endif
     esp_err_t result = start_native();
-    if (result == ESP_OK) {
+    if (result == ESP_OK && native_ui_fault() != ESP_OK) {
+        terminal_ui();
+    } else if (result == ESP_OK) {
 #ifdef MODULA_NATIVE_AUDIO
         puts("Modula platform, storage, display, touch and audio ready. Remaining startup pending.");
 #ifdef MODULA_NATIVE_VALIDATION
@@ -195,6 +234,8 @@ void app_main(void) {
         own_audio();
 #else
         puts("Modula platform, storage, display and touch ready. Remaining startup pending.");
+        while (native_ui_fault() == ESP_OK) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        terminal_ui();
 #endif
     } else {
         printf("Modula startup failed (%d)\n", result);

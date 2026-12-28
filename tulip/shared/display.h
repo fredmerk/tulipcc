@@ -97,7 +97,7 @@ uint8_t rgb565to332(uint16_t rgb565);
 void display_teardown(void);
 #ifdef MODULA_DIRECT_PSRAM
 bool display_bind_scanout_buffer(uint8_t *framebuffer);
-bool display_scanout_failed(void);
+int display_scanout_failed(void);
 #endif
 
 uint8_t check_dim_xy(uint16_t x, uint16_t y);

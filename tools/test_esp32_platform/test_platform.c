@@ -220,7 +220,19 @@ static jmp_buf parked;
 static int system_result, user_result, unmount_result;
 static bool mounted[2];
 static esp_err_t ui_startup_result;
-static bool retain_ui_resources;
+static bool retain_ui_resources, runtime, failed_ui;
+#include "native_ui.h"
+esp_err_t native_ui_fault(void) { return failed_ui ? ESP_FAIL : ESP_OK; }
+native_ui_status native_ui_get_status(void) {
+    return (native_ui_status){.display_released=true, .touch_released=true};
+}
+bool native_ui_shutdown(void) { assert(failed_ui); return true; }
+uint32_t ulTaskNotifyTake(int clear, uint32_t ticks) {
+    assert(clear && ticks == portMAX_DELAY);
+    if (!runtime) vTaskSuspend(NULL);
+    failed_ui = true;
+    return 2;
+}
 
 void app_main(void);
 
@@ -309,6 +321,10 @@ static void test_startup(const char *scenario) {
         nvs_cleanup_result = ESP_ERR_INVALID_STATE;
         expected = event_result;
         expected_trace = "PNEnW";
+    } else if (strcmp(scenario, "ui-runtime") == 0) {
+        runtime = true;
+        expected = ESP_FAIL;
+        expected_trace = "PNESUusenW";
     } else if (strcmp(scenario, "ui-failure-released") == 0) {
         ui_startup_result = ESP_FAIL;
         expected = ESP_FAIL;

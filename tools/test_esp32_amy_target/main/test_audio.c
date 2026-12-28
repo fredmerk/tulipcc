@@ -17,6 +17,9 @@
 #include "freertos/task.h"
 #include "i2s_private.h"
 #include "native_audio.h"
+#include "native_ui.h"
+// Standalone audio fixture has no display.
+esp_err_t native_ui_fault(void) { return ESP_OK; }
 #include "pins.h"
 
 #if !CONFIG_PM_ENABLE || defined(NDEBUG)

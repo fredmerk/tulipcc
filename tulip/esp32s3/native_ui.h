@@ -40,9 +40,10 @@ esp_err_t native_ui_prepare(void);
 /* The startup owner calls this only if display task creation failed and
  * no task can enter native_ui_run. Publishes a terminal failure. */
 esp_err_t native_ui_start_failed(esp_err_t error);
-/* Only the display task calls this. Signals startup_task once when ready or
- * when startup has failed and cleanup completed. That task must stay alive
- * until the notification. Returns after LVGL and panel shutdown. */
+/* First runtime failure, sticky until reboot. Release flags are separate. */
+esp_err_t native_ui_fault(void);
+/* Display task only. The main task remains alive for startup, terminal
+ * fault and release notifications. Counts are hints, status is authoritative. */
 esp_err_t native_ui_run(TaskHandle_t startup_task);
 native_ui_status native_ui_get_status(void);
 /* Task context only. Stop is asynchronous; wait for a terminal status and

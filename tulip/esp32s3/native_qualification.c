@@ -81,15 +81,21 @@ static void arm_request(uint32_t *request) {
 }
 
 // UART0 is the existing lab console. Only a complete !<letter> line arms an action.
+static unsigned length;
+static bool discard_commands, stop_pending;
 static char next_command(void) {
     static char line[2];
-    static unsigned length;
     char c;
-    for (unsigned i = 0; i < 32 && read(STDIN_FILENO, &c, 1) == 1; ++i) {
+    for (unsigned i = 0; i < 32; ++i) {
+        if (read(STDIN_FILENO, &c, 1) != 1) {
+            if (discard_commands) length = 0;
+            discard_commands = false;
+            break;
+        }
         if (c == '\r' || c == '\n') {
             char command = length == 2 && line[0] == '!' ? line[1] : 0;
             length = 0;
-            if (command) return command;
+            if (command && (!discard_commands || command == 'T')) return command;
         } else if (length < sizeof(line)) {
             line[length++] = c;
         } else {
@@ -161,7 +167,14 @@ static int scratch_roundtrip(void) {
     return modula_storage_remove(MODULA_STORAGE_USER, path);
 }
 
+// Drain only a bounded nonblocking slice. Keep discarding until an empty
+// read separates old input from new commands. Never discard a shutdown.
+void native_qualification_after_recovery(void) {
+    if (commands_ready && discard_commands && next_command() == 'T') stop_pending = true;
+}
+
 bool native_qualification_poll(void) {
+    if (stop_pending) return true;
     if (!commands_ready) return false;
     char command = next_command();
     if (!command) return false;
@@ -216,6 +229,8 @@ void native_qualification_audio_stack(unsigned core, unsigned now_us) {
 }
 
 void native_qualification_before_recovery(unsigned last_submit_us, unsigned last_failure_us) {
+    length = 0;
+    discard_commands = true;
     if (drain_before_recovery) {
         drain_before_recovery = false;
         printf("B3C qualification DMA drain submit_low_us=%u failed_write_low_us=%u\n",

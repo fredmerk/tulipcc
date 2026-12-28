@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 void native_qualification_boot(void);
+void native_qualification_after_recovery(void);
 bool native_qualification_poll(void);
 bool native_qualification_full_redraw(void);
 bool native_qualification_fail_writeback(void);

@@ -154,7 +154,7 @@ try {
         'WinMmCliTests.test_rejects_invalid_invocations', 'WinMmCliTests.test_standalone_opt_in')
     if ($Profile -eq 'Quick') {
         Invoke-ValidationStep $run 'midi-cli' $python ($cli + 'WinMmCliTests.test_default') @('^Ran 6 tests in ', '^OK$')
-        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$', '^PASS: ROBUSTNESS-001 boundaries and recovery$', '^PASS: NOJU live edits on both tones, held and sustained$', '^PASS: PANIC PCM, contention, saturation, tails and fresh notes$', '^PASS: 16 live factory pairs, pedal, tails and rapid recall$') -Requires $debugBuild
+        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^PASS: overload cold recovery ', '^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$', '^PASS: ROBUSTNESS-001 boundaries and recovery$', '^PASS: NOJU live edits on both tones, held and sustained$', '^PASS: PANIC PCM, contention, saturation, tails and fresh notes$', '^PASS: 16 live factory pairs, pedal, tails and rapid recall$') -Requires $debugBuild
     } else {
         Invoke-ValidationStep $run 'result-contract' $ps ($psFlags + 'tools/Test-ModulaValidation.ps1') @(
             '^Validation result contract passed\.$')
@@ -191,6 +191,9 @@ try {
             '^Ran 7 tests in ', $smoke, '^PASS: WinMM scenario default$', '^Report: '
         ) -Requires $releaseBuild -AllowedSkip $SkipAudioReason -IdentityPath 'tulip/windows/build-coverage/native/build_identity.json' -Configuration Coverage
         Invoke-ValidationStep $run 'esp-host-audio' $python @('tools/test_esp32_amy.py') @(
+            '^PASS: 45 UI and audio-off owner cases$', '^Owner overload via fill task: two restarts and terminal stop passed$',
+            '^Owner terminal UI: cooperative stop, retention=0 passed$', '^Owner terminal UI: cooperative stop, retention=1 passed$',
+            '^Owner UI stall retained until explicit release passed$', '^Owner shutdown during recovery suppressed restart$',
             '^Main failed restart retried within the restart budget$')
         Invoke-ValidationStep $run 'esp-host-i2s' $python @('tools/test_idf_i2s_backport.py') @(
             '^14 DMA allocation failures, independent NULL cleanup, retry and teardown passed$',

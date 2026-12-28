@@ -1113,7 +1113,7 @@ enum {
 _Static_assert(CONFIG_ESP32S3_DATA_CACHE_LINE_SIZE == SCANOUT_CACHE_LINE &&
                H_RES % SCANOUT_CACHE_LINE == 0 && BYTES_PER_PIXEL == 1,
                "Direct RGB332 scanout requires aligned rows in the R11 cache profile");
-static bool scanout_failed;
+static int scanout_failed;
 
 static bool writeback_span(uint8_t *start, size_t bytes) {
     while (bytes) {
@@ -1134,7 +1134,7 @@ static bool writeback_span(uint8_t *start, size_t bytes) {
         native_validation_writeback((unsigned)esp_timer_get_time() - before, result == ESP_OK);
 #endif
         if (result != ESP_OK) {
-            scanout_failed = true;
+            scanout_failed = result;
             return false;
         }
         start += length;
@@ -1151,7 +1151,7 @@ bool display_bind_scanout_buffer(uint8_t *framebuffer) {
     return writeback_span(bg, H_RES * V_RES);
 }
 
-bool display_scanout_failed(void) {
+int display_scanout_failed(void) {
     return scanout_failed;
 }
 
@@ -1174,7 +1174,7 @@ void lv_flush_cb_8b(lv_display_t * display, const lv_area_t * area, unsigned cha
 #ifdef MODULA_DIRECT_PSRAM
     if (scanout_failed || !bg || area->x1 < 0 || area->y1 < 0 || area->x2 >= H_RES || area->y2 >= V_RES ||
         area->x2 < area->x1 || area->y2 < area->y1) {
-        scanout_failed = true;
+        if (!scanout_failed) scanout_failed = ESP_FAIL;
         lv_display_flush_ready(display);
         return;
     }

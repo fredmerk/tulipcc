@@ -83,6 +83,13 @@ static noju_sound sound, saved;
 static preset_bank bank;
 static preset_result restore_status;
 static bool recovered;
+static unsigned resume_slot = PRESET_NONE;
+
+// Owner only. Sound, saved reference, filters and latent values already
+// survive unload. Retain just the selection across checked core replacement.
+void modula_noju_resume_on_activation(bool retain) {
+    resume_slot = retain ? bank.selected : PRESET_NONE;
+}
 
 bool modula_noju_filter(unsigned lane, bool enabled) {
     if (bank.selected == PRESET_NONE || amy_voice_filter(lane, enabled) != AMY_EDIT_OK) return false;
@@ -449,6 +456,13 @@ static bool noju_init(unsigned char *state) {
 
 static bool noju_activate(unsigned char *state) {
     (void)state;
+    if (resume_slot != PRESET_NONE) {
+        amy_voice_patch patch;
+        if (!format_patch(&sound, &patch) || !amy_voice_open(&layout, &patch)) return false;
+        bank.selected = resume_slot;
+        resume_slot = PRESET_NONE;
+        return true;
+    }
     restore_status = preset_restore(&bank, 0, recover_sound);
     recovered = restore_status == PRESET_RECOVERED;
     if (restore_status == PRESET_OK || restore_status == PRESET_RECOVERED) return true;

@@ -16,7 +16,20 @@ typedef struct {
 
 static StaticSemaphore_t mutex_storage;
 static SemaphoreHandle_t mutex;
-static TaskHandle_t owner;
+static TaskHandle_t owner, supervisor;
+static esp_err_t fault;
+
+esp_err_t native_ui_fault(void) {
+    return __atomic_load_n(&fault, __ATOMIC_ACQUIRE);
+}
+
+// UI mutex held. Publish before any synchronous LVGL/panel cleanup.
+static void report_fault(esp_err_t error) {
+    if (error != ESP_OK && native_ui_fault() == ESP_OK) {
+        __atomic_store_n(&fault, error, __ATOMIC_RELEASE);
+        xTaskNotifyGive(supervisor);
+    }
+}
 static native_ui_status status;
 static touch_sample samples[TOUCH_CAPACITY];
 static unsigned head, count;
@@ -84,6 +97,7 @@ void native_ui_report_touch(esp_err_t result) {
 void native_ui_touch_released(void) {
     if (!mutex) return;
     xSemaphoreTake(mutex, portMAX_DELAY);
+    if (!status.touch_released && native_ui_fault() != ESP_OK) xTaskNotifyGive(supervisor);
     status.touch_released = true;
     xSemaphoreGive(mutex);
 }
@@ -98,6 +112,8 @@ esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed) {
                (pressed && (x != published.x || y != published.y))) {
         if (count == TOUCH_CAPACITY) {
             status.error = result = ESP_ERR_NO_MEM;
+            count = 0;
+            report_fault(result);
             status.state = NATIVE_UI_STOPPING;
         } else {
             published = (touch_sample) { x, y, pressed };
@@ -143,6 +159,7 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
         xSemaphoreGive(mutex);
         return ESP_ERR_INVALID_STATE;
     }
+    supervisor = startup_task;
     owner = xTaskGetCurrentTaskHandle();
     bool start = status.state == NATIVE_UI_STARTING;
     xSemaphoreGive(mutex);
@@ -197,8 +214,8 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
             native_validation_display_handler_done(handler_start_us);
 #endif
 #ifdef MODULA_DIRECT_PSRAM
-            if (display_scanout_failed()) {
-                result = ESP_FAIL;
+            result = display_scanout_failed();
+            if (result != ESP_OK) {
                 break;
             }
 #endif
@@ -221,6 +238,8 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
     xSemaphoreTake(mutex, portMAX_DELAY);
     status.state = NATIVE_UI_STOPPING;
     if (status.error != ESP_OK) result = status.error;
+    status.error = result;
+    if (startup_notified) report_fault(result);
     count = 0;
     xSemaphoreGive(mutex);
     if (lvgl_started) lv_deinit();
@@ -232,7 +251,8 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
     status.error = result;
     status.display_released = panel_result == ESP_OK;
     status.state = result == ESP_OK ? NATIVE_UI_STOPPED : NATIVE_UI_FAILED;
-    if (!startup_notified) xTaskNotifyGive(startup_task);
+    if (startup_notified) report_fault(result);
+    if (!startup_notified || result != ESP_OK) xTaskNotifyGive(startup_task);
     xSemaphoreGive(mutex);
     return result;
 }

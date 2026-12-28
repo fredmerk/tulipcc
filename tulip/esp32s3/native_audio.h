@@ -22,7 +22,8 @@ enum {
 typedef enum {
     NATIVE_AUDIO_STOPPED,   /* no backend, no instrument, core released */
     NATIVE_AUDIO_RUNNING,   /* first block submitted, instrument active */
-    NATIVE_AUDIO_RETAINED,  /* quiescence unconfirmed; resources kept, DMA output silent */
+    NATIVE_AUDIO_RETAINED,  /* quiescence unconfirmed; resources kept */
+    NATIVE_AUDIO_FAULTED,   /* admission closed, owner release pending */
 } native_audio_state;
 
 /* Starts the backend and activates the registered NOJU instrument. An audio
@@ -37,6 +38,8 @@ amy_err_t native_audio_recover(void);
 
 /* Owner shutdown: deactivate, stop and unload, retaining on failure. */
 amy_err_t native_audio_stop(void);
+/* Outstanding release attempts in this fault episode. */
+unsigned native_audio_release_attempts(void);
 
 native_audio_state native_audio_get_state(void);
 

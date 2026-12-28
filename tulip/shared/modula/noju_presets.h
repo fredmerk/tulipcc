@@ -18,6 +18,9 @@ preset_result modula_noju_save_named(unsigned slot, const char *name);
 bool modula_noju_filter(unsigned lane, bool enabled);
 unsigned modula_noju_filters(void);
 bool modula_noju_recovered(void);
+/* Serialized owner only, before fault release. Retry the same RAM sound
+ * until successful activation or explicit cancellation on stop. */
+void modula_noju_resume_on_activation(bool retain);
 
 
 /* Public catalog IDs are independent of AMY's temporary patch slots. */

@@ -66,7 +66,7 @@ uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks) {
 static void check_owner(void) { assert(current == &ui); }
 #ifdef MODULA_DIRECT_PSRAM
 static bool scanout_error;
-bool display_scanout_failed(void) { check_owner(); return scanout_error; }
+int display_scanout_failed(void) { check_owner(); return scanout_error ? ESP_FAIL : ESP_OK; }
 #endif
 esp_err_t native_display_start(void) {
     check_owner();
@@ -179,7 +179,7 @@ static bool supported_scenario(const char *name) {
         "overflow", "panel-error", "display-error", "input-error", "stop-error",
         "early-stop", "task-create-error", "touch-error",
 #ifdef MODULA_DIRECT_PSRAM
-        "writeback-error", "writeback-stop-error",
+        "writeback-error", "writeback-stop-error", "runtime-panel",
 #endif
     };
     for (size_t i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); ++i) {
@@ -256,6 +256,28 @@ int main(int argc, char **argv) {
         assert(native_ui_start_failed(ESP_ERR_NO_MEM) == ESP_ERR_INVALID_STATE);
         assert(native_ui_run(&startup) == ESP_ERR_INVALID_STATE);
         await_count(&waits, 1);
+#ifdef MODULA_DIRECT_PSRAM
+        if (!strcmp(test, "runtime-panel")) {
+            ResetEvent(cleanup_gate);
+            stop_error = ESP_ERR_NO_MEM;
+            scanout_error = true;
+            publish(50, true);
+            assert(ulTaskNotifyTake(pdTRUE, 2000) == 1);
+            assert(native_ui_fault() == ESP_FAIL);
+            assert(WaitForSingleObject(cleanup_entered, 2000) == WAIT_OBJECT_0);
+            assert(!native_ui_get_status().display_released);
+            assert(native_ui_publish_touch(9, 8, true) == ESP_ERR_INVALID_STATE);
+            native_ui_report_touch(ESP_OK);
+            SetEvent(cleanup_gate);
+            finish(thread, ESP_FAIL, false);
+            assert(native_ui_fault() == ESP_FAIL && startup.pending == 1);
+            native_ui_touch_released();
+            native_ui_touch_released();
+            assert(startup.pending == 2 && native_ui_get_status().touch_released);
+            puts("Runtime panel first cause, delayed cleanup and retention passed");
+            return 0;
+        }
+#endif
         if (first_delay != LV_NO_TIMER_READY) {
             await_count(&waits, 2);
             assert(first_wait == (first_delay ? first_delay : 1));
@@ -300,6 +322,9 @@ int main(int argc, char **argv) {
             assert(native_ui_get_status().state == NATIVE_UI_STOPPING);
             SetEvent(wait_gate);
             finish(thread, ESP_ERR_NO_MEM, true);
+            assert(startup.pending == 2 && native_ui_fault() == ESP_ERR_NO_MEM);
+            native_ui_report_touch(ESP_OK);
+            assert(native_ui_fault() == ESP_ERR_NO_MEM);
             puts(test);
             return 0;
         }

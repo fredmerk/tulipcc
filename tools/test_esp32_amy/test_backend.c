@@ -37,7 +37,7 @@ static volatile LONG request_self_stop, self_stop_rejected;
 static volatile LONG expected_capture;
 static volatile LONG legacy;
 static HANDLE fault_event;
-static volatile LONG fault_bits, fault_notifications;
+static volatile LONG fault_bits, fault_notifications, trip_overload;
 static volatile LONG instrument_active, fail_instrument_activate;
 
 static LONG read_long(volatile LONG *value) {
@@ -395,6 +395,11 @@ int16_t *amy_fill_buffer(void) {
     assert(read_long(&rendered_cores) == (amy_global.config.platform.multicore ? 3 : 1));
     if (amy_global.config.amy_external_pre_render_hook)
         assert(InterlockedCompareExchange(&pre_render_phase, 0, 2) == 2);
+    if (InterlockedExchange(&trip_overload, 0)) {
+        amy_global.overload_threshold_us = 1;
+        amy_global.render_us = 32000;
+        amy_global.overload_blocks = 0;
+    }
     InterlockedIncrement(&mixes);
     return output_block;
 }
@@ -463,7 +468,10 @@ static bool test_instrument_activate(unsigned char *state) {
     InterlockedExchange(&instrument_active, 1);
     return true;
 }
+static esp_err_t ui_fault;
+static bool lose_ui_on_release;
 static bool test_instrument_deactivate(unsigned char *state) {
+    if (lose_ui_on_release) ui_fault = ESP_ERR_NO_MEM;
     assert(state[0] == 1);
     if (!amy_try_grab_render_lock(INSTRUMENT_LOCK_MS)) return false;
     assert(read_long(&core_allocated));
@@ -1063,6 +1071,16 @@ static int run_tests(int argc, char **argv) {
     if (argc == 2 && !strncmp(argv[1], "main-", 5)) {
         InterlockedExchange(&expected_capture, 0);
         if (!strcmp(argv[1], "main-runtime")) test_main_runtime();
+        else if (!strcmp(argv[1], "main-ui-stall")) {
+            ui_stall = true;
+            test_runtime_faults(false, false);
+        } else if (!strcmp(argv[1], "main-ui-recovery")) {
+            lose_ui_on_release = true;
+            test_runtime_faults(false, false);
+        }
+        else if (!strcmp(argv[1], "main-overload")) test_runtime_faults(true, false);
+        else if (!strcmp(argv[1], "main-ui")) test_runtime_faults(false, false);
+        else if (!strcmp(argv[1], "main-ui-retain")) test_runtime_faults(false, true);
         else if (!strcmp(argv[1], "main-start-failure")) test_main_start_failure();
         else if (!strcmp(argv[1], "main-start-retained")) test_main_start_retained();
         else if (!strcmp(argv[1], "main-start-ambiguous")) test_main_start_ambiguous();

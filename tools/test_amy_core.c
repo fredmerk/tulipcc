@@ -2030,6 +2030,94 @@ static void test_saved_sound(void) {
     puts("PASS: NOJU complete saved sound, PCM, rejection, reset and restart");
 }
 
+static void test_runtime_reset(void) {
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    noju_pedal(true);
+    play_pan_chord(true);
+    render_blocks(40);
+    LARGE_INTEGER freq, a, b, c;
+    QueryPerformanceFrequency(&freq);
+    long long control = 0, render = 0, peak = 0;
+    unsigned depth = 0;
+    size_t attempts = allocation_attempts;
+    for (unsigned i = 0; i < 256; ++i) {
+        QueryPerformanceCounter(&a);
+        assert(set_parameter(NOJU_PARAM_TONE_A_PAN, 21 + i % 40) == NOJU_PARAM_OK);
+        QueryPerformanceCounter(&b);
+        if (amy_global.delta_qsize > depth) depth = amy_global.delta_qsize;
+        render_blocks(1);
+        QueryPerformanceCounter(&c);
+        control += b.QuadPart - a.QuadPart;
+        render += c.QuadPart - b.QuadPart;
+        if (peak < c.QuadPart - b.QuadPart) peak = c.QuadPart - b.QuadPart;
+    }
+    double us = 1e6 / freq.QuadPart;
+    printf("Runtime healthy 256 render mean %.2f peak %.2f control %.2f us depth %u heap %zu allocations %zu\n",
+           render*us/256, peak*us, control*us/256, depth, live_bytes, allocation_attempts-attempts);
+    assert(attempts == allocation_attempts);
+    amy_event pending = amy_default_event();
+    pending.synth = 1;
+    pending.midi_note = 80;
+    pending.velocity = 0.7f;
+    pending.time = amy_sysclock() + 100;
+    amy_add_event(&pending);
+    assert(set_parameter(NOJU_PARAM_TONE_A_PAN, 17) == NOJU_PARAM_OK);
+    assert(set_parameter(NOJU_PARAM_TONE_B_PULSE_WIDTH, 37) == NOJU_PARAM_OK);
+    assert(amy_global.delta_queue);
+    QueryPerformanceCounter(&a);
+    amy_overload_failsafe();
+    render_blocks(2);
+    QueryPerformanceCounter(&b);
+    printf("Runtime legacy reset %.2f us instrument=%d preset=%d dirty=%d\n",
+           (b.QuadPart-a.QuadPart)*us, instrument_number_exists(1, NULL),
+           modula_noju_current_preset(), modula_noju_is_edited());
+    assert(!instrument_number_exists(1, NULL));
+    assert(modula_noju_current_preset() == NOJU_PRESET_INIT);
+    unsigned calls = storage_calls;
+    QueryPerformanceCounter(&a);
+    modula_noju_resume_on_activation(true);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    fail_amy_malloc_countdown = 4;
+    assert(modula_module_activate() == MODULA_MODULE_ACTIVATE_FAILED);
+    assert(!instrument_number_exists(1, NULL) && !modula_noju_current_preset());
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_INACTIVE);
+    assert(set_parameter(NOJU_PARAM_TONE_A_PAN, 90) == NOJU_PARAM_INACTIVE);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    QueryPerformanceCounter(&b);
+    assert(modula_noju_current_preset() == NOJU_PRESET_INIT && modula_noju_is_edited());
+    assert_parameter_target(NOJU_PARAM_TONE_A_PAN, 17);
+    assert_parameter_target(NOJU_PARAM_TONE_B_PULSE_WIDTH, 37);
+    assert(storage_calls == calls);
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+    assert(instrument_get_num_voices(1, voices) == NOJU_VOICE_COUNT);
+    for (unsigned i = 0; i < NOJU_VOICE_COUNT; ++i)
+        for (unsigned j = 0; j < 6; ++j)
+            assert(osc_to_voice[voice_to_base_osc[voices[i]] + j] == voices[i]);
+    for (unsigned i = 0; i < 128; ++i) {
+        const int16_t *pcm = amy_simple_fill_buffer();
+        for (unsigned j = 0; j < AMY_BLOCK_SIZE * AMY_NCHANS; ++j) assert(!pcm[j]);
+    }
+    assert(!amy_global.delta_queue);
+    uint64_t hash = noju_signature();
+    const int16_t *tail = amy_simple_fill_buffer();
+    for (unsigned j = 0; j < AMY_BLOCK_SIZE * AMY_NCHANS; ++j) assert(!tail[j]);
+    printf("PASS: overload cold recovery %.2f us with failed activation, heap %zu, fresh PCM %llu\n",
+           (b.QuadPart-a.QuadPart)*us, live_bytes, (unsigned long long)hash);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+}
+
 static void test_input_bounds(void) {
     begin(0, 0);
     assert(amy_core_init(offline_config()) == AMY_OK);
@@ -2140,6 +2228,7 @@ int main(void) {
     test_noju_live_tone_controls();
     test_noju_oscillators_and_envelopes();
     test_noju_combined();
+    test_runtime_reset();
     test_saved_sound();
     test_input_bounds();
     test_live_edits();

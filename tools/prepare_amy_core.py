@@ -117,6 +117,17 @@ def add_native_render_boundary(stage):
     hook = (b"    if (amy_global.config.amy_external_pre_render_hook)\n"
             b"        amy_global.config.amy_external_pre_render_hook();\n")
     edits = (
+        # Only the supervised ESP owner substitutes a checked cold reset for
+        # the asynchronous reset event, stderr and queued warning tones.
+        ("amy.h", b"#define AMY_ESP_ERR_DRIVER_STATE (-17)\n",
+         b"#define AMY_ESP_ERR_OVERLOAD (-18)\nvoid amy_esp_audio_overload(float load);\n"),
+        ("i2s.c", b"amy_err_t amy_esp_audio_set_fault_notifier(amy_esp_audio_fault_fn fn, void *context) {\n",
+         b"void amy_esp_audio_overload(float load) {\n"
+         b"    (void)load;\n    backend_fail(AMY_ESP_ERR_OVERLOAD);\n}\n\n"),
+        ("api.c", b'    fprintf(stderr, "AMY: CPU overload (render %" PRIu32 " us > %" PRIu32 " threshold), resetting synth\\n", amy_global.render_us, amy_global.overload_threshold_us);\n',
+         b"#ifdef ESP_PLATFORM\n"
+         b"    if (amy_global.config.amy_external_overload_hook == amy_esp_audio_overload) {\n"
+         b"        amy_esp_audio_overload(amy_get_render_load());\n        return;\n    }\n#endif\n"),
         ("amy.h", b"    void (*amy_external_block_done_hook)(void);\n",
          b"    /* Once per native block, with the render lock held, before oscillator work. */\n"
          b"    void (*amy_external_pre_render_hook)(void);\n"),

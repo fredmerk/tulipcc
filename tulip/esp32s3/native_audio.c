@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "modula/module.h"
+#include "modula/noju_presets.h"
+#include "native_ui.h"
 #include "pins.h"
 
 _Static_assert(CONFIG_I2S_LRCLK >= 0 && CONFIG_I2S_BCLK >= 0 && CONFIG_I2S_DOUT >= 0,
@@ -30,6 +32,7 @@ static void notify_owner(amy_err_t fault, void *context) {
 
 static amy_config_t native_config(void) {
     amy_config_t config = amy_default_config();
+    config.amy_external_overload_hook = amy_esp_audio_overload;
     config.audio = AMY_AUDIO_IS_I2S;
     config.midi = AMY_MIDI_IS_NONE;
     config.platform.multicore = 1;
@@ -111,15 +114,18 @@ static amy_err_t start_once(void) {
         state = cleanup == AMY_OK ? NATIVE_AUDIO_STOPPED : NATIVE_AUDIO_RETAINED;
         return cleanup == AMY_OK ? NATIVE_AUDIO_ERR_MODULE : cleanup;
     }
+    // A fault may have arrived while the control owner was activating.
     state = NATIVE_AUDIO_RUNNING;
-    return AMY_OK;
+    return native_ui_fault() == ESP_OK ? amy_esp_audio_status() : NATIVE_AUDIO_ERR_TERMINAL;
 }
 
 amy_err_t native_audio_start(TaskHandle_t owner, uint32_t fault_bits) {
     if (state != NATIVE_AUDIO_STOPPED) return AMY_CORE_ERR_BUSY;
+    if (native_ui_fault() != ESP_OK) return NATIVE_AUDIO_ERR_TERMINAL;
     if (!owner || !fault_bits) return AMY_ESP_ERR_CONFIG;
     fault_target.task = owner;
     fault_target.bits = fault_bits;
+    modula_noju_resume_on_activation(false);
     want_running = true;
     terminal = false;
     first_fault = AMY_OK;
@@ -132,11 +138,13 @@ amy_err_t native_audio_recover(void) {
     if (!want_running) return AMY_OK;
     if (terminal) return NATIVE_AUDIO_ERR_TERMINAL;
     amy_err_t fault = amy_esp_audio_fault();
-    if (state == NATIVE_AUDIO_RUNNING && fault == AMY_OK) return AMY_OK;  // Stale wake.
+    if (state == NATIVE_AUDIO_RUNNING && fault == AMY_OK && native_ui_fault() == ESP_OK) return AMY_OK;  // Stale wake.
     if (first_fault == AMY_OK && fault != AMY_OK) {
         first_fault = fault;
         printf("Native audio fault %d; releasing audio\n", fault);
     }
+    if (state == NATIVE_AUDIO_RUNNING && module_active && fault == AMY_ESP_ERR_OVERLOAD)
+        modula_noju_resume_on_activation(true);
     if (state != NATIVE_AUDIO_STOPPED) {
         if (release_attempts >= NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS) {
             terminal = true;
@@ -151,7 +159,7 @@ amy_err_t native_audio_recover(void) {
         state = NATIVE_AUDIO_STOPPED;
         release_attempts = 0;
     }
-    if (restarts >= NATIVE_AUDIO_MAX_RESTARTS) {
+    if (native_ui_fault() != ESP_OK || restarts >= NATIVE_AUDIO_MAX_RESTARTS) {
         terminal = true;
         return NATIVE_AUDIO_ERR_TERMINAL;
     }
@@ -159,8 +167,14 @@ amy_err_t native_audio_recover(void) {
     return start_once();
 }
 
+unsigned native_audio_release_attempts(void) {
+    return release_attempts;
+}
+
 amy_err_t native_audio_stop(void) {
+    if (state == NATIVE_AUDIO_RUNNING && first_fault == AMY_OK) first_fault = amy_esp_audio_fault();
     want_running = false;
+    modula_noju_resume_on_activation(false);
     if (state == NATIVE_AUDIO_STOPPED) return AMY_OK;
     amy_err_t result = release_all();
     state = result == AMY_OK ? NATIVE_AUDIO_STOPPED : NATIVE_AUDIO_RETAINED;
@@ -168,9 +182,11 @@ amy_err_t native_audio_stop(void) {
 }
 
 native_audio_state native_audio_get_state(void) {
+    if (state == NATIVE_AUDIO_RUNNING && (amy_esp_audio_status() != AMY_OK || native_ui_fault() != ESP_OK))
+        return NATIVE_AUDIO_FAULTED;
     return state;
 }
 
 amy_err_t native_audio_first_fault(void) {
-    return first_fault;
+    return first_fault == AMY_OK && state == NATIVE_AUDIO_RUNNING ? amy_esp_audio_fault() : first_fault;
 }

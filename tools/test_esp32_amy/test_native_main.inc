@@ -25,6 +25,14 @@ static unsigned passed_checks, mounted_volumes, platform_cleanups, ui_shutdowns;
 static bool platform_failed, ui_running;
 static unsigned owner_step;
 static bool retain_runtime, fail_restart;
+static bool ui_stall;
+static bool panel_retained, keep_sound, runtime_ui, runtime_overload, simultaneous;
+esp_err_t native_ui_fault(void) { return ui_fault; }
+native_ui_status native_ui_get_status(void) {
+    return (native_ui_status){.state=NATIVE_UI_FAILED, .error=ui_fault,
+                              .touch_released=true, .display_released=!panel_retained};
+}
+void modula_noju_resume_on_activation(bool retain) { keep_sound = retain; }
 
 esp_err_t modula_platform_init(void) { return ESP_OK; }
 
@@ -72,8 +80,9 @@ bool native_ui_shutdown(void) {
     // Audio is fully released before any earlier stage is unwound.
     assert(platform_failed && ui_running);
     assert(native_audio_get_state() == NATIVE_AUDIO_STOPPED && !amy_esp_platform_owned());
-    ui_running = false;
     ++ui_shutdowns;
+    if (panel_retained) return false;
+    ui_running = false;
     return true;
 }
 
@@ -126,6 +135,30 @@ BaseType_t xTaskNotifyWait(uint32_t clear_entry, uint32_t clear_exit, uint32_t *
                            TickType_t ticks) {
     assert(xTaskGetCurrentTaskHandle() == &owner);
     assert(!clear_entry && clear_exit == MAIN_FAULT_BIT);
+    if (runtime_ui || runtime_overload) {
+        assert(owner_step++ < 3);
+        expect_audio_running();
+        assert(ticks == portMAX_DELAY);
+        if (runtime_overload) {
+            if (owner_step > 1) {
+                assert(keep_sound && native_audio_first_fault() == AMY_ESP_ERR_OVERLOAD);
+                assert(native_audio_recover() == AMY_OK); // stale wake
+            }
+            reset_fault_notifications();
+            InterlockedExchange(&trip_overload, 1);
+            wait_event(fault_event);
+            assert(amy_esp_audio_fault() == AMY_ESP_ERR_OVERLOAD);
+            assert(native_audio_get_state() == NATIVE_AUDIO_FAULTED);
+            return deliver_fault(value);
+        }
+        if (ui_stall) stall_render_and_wait_fault();
+        else if (simultaneous || lose_ui_on_release) inject_write_fault();
+        if (lose_ui_on_release) return deliver_fault(value);
+        ui_fault = ESP_ERR_NO_MEM;
+        assert(native_audio_get_state() == NATIVE_AUDIO_FAULTED);
+        *value = simultaneous ? MAIN_FAULT_BIT | 2 : 1;
+        return pdTRUE;
+    }
     switch (owner_step++) {
     case 0:  // A counting UI notification is not a fault.
         expect_audio_running();
@@ -181,6 +214,39 @@ BaseType_t xTaskNotifyWait(uint32_t clear_entry, uint32_t clear_exit, uint32_t *
     default:
         assert(!"Owner waited after the terminal result");
         return pdFALSE;
+    }
+}
+
+static void test_runtime_faults(bool overload, bool retain) {
+    reset_main_mocks();
+    runtime_overload = overload;
+    runtime_ui = !overload;
+    panel_retained = simultaneous = retain;
+    run_app_main();
+    if (ui_stall) {
+        assert(platform_failed && owner_step == 1 && !ui_shutdowns && mounted_volumes);
+        expect_retained_instrument();
+        release_gate(render_gate, &hold_render);
+        assert(native_audio_stop() == AMY_OK && native_audio_recover() == AMY_OK);
+        check_released();
+        puts("Owner UI stall retained until explicit release passed");
+        return;
+    }
+    assert(platform_failed && native_audio_get_state() == NATIVE_AUDIO_STOPPED);
+    check_released();
+    if (overload) {
+        assert(owner_step == 3 && !ui_shutdowns && ui_running && mounted_volumes);
+        assert(native_audio_first_fault() == AMY_ESP_ERR_OVERLOAD);
+        puts("Owner overload via fill task: two restarts and terminal stop passed");
+    } else {
+        assert(owner_step == 1 && ui_shutdowns == 1);
+        assert(!!mounted_volumes == retain && !!platform_cleanups == !retain);
+        assert(ui_fault == ESP_ERR_NO_MEM);
+        if (lose_ui_on_release) {
+            assert(native_audio_first_fault() == AMY_ESP_ERR_IO);
+            puts("Owner shutdown during recovery suppressed restart");
+        }
+        printf("Owner terminal UI: cooperative stop, retention=%d passed\n", retain);
     }
 }
 
