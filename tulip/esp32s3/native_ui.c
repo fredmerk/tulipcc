@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "native_ui.h"
+#ifdef MODULA_PLAYABLE
+#include "native_play.h"
+#endif
 #include "display.h"
 #include "polyfills.h"
 #include "freertos/semphr.h"
@@ -184,6 +187,9 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
                 lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
                 lv_indev_set_display(input, display);
                 lv_indev_set_read_cb(input, read_touch);
+#ifdef MODULA_PLAYABLE
+                if (!play_create_ui()) result = ESP_ERR_NO_MEM;
+#endif
 #ifdef MODULA_NATIVE_VALIDATION
                 native_validation_create_ui(display);
 #endif

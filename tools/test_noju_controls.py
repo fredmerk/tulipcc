@@ -45,6 +45,17 @@ def run(configuration):
         "-I" + str(obj / "amy_core"), "-I" + str(sdl / "include/SDL2"),
         "-I" + str(lvgl), "-I" + str(lvgl / "lvgl/src"),
     ]
+    if configuration == "debug":
+        for mode in ("VOLATILE", "WRITES"):
+            play = obj / f"test_play_{mode}.exe"
+            subprocess.run([*compile_command, "-DMODULA_PLAY_" + mode,
+                            "-I../../tools/test_esp32_midi", "-I../../tools/test_esp32_platform",
+                            "-I../esp32s3", "../../tools/test_esp32_midi/test_play.c",
+                            "../esp32s3/native_midi_ingress.c", "@" + str(response), "-o", str(play)],
+                           cwd=WINDOWS, env=env, check=True)
+            run_with_evidence([str(play)], (
+                b"PASS: R11 USB, bounded owner, PCM fences, storage and retained cleanup",
+            ), cwd=WINDOWS, env=env)
     subprocess.run([*compile_command, str(ROOT / "tools/test_noju_controls.c"),
                     "-Wl,--wrap=malloc,--wrap=lv_malloc_core,--wrap=lv_realloc_core,--wrap=lv_free_core",
                     "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)

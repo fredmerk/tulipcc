@@ -32,6 +32,9 @@ set(SDKCONFIG ${CMAKE_BINARY_DIR}/sdkconfig)
 # - IDF_TARGET
 include(${MICROPY_BOARD_DIR}/mpconfigboard.cmake)
 list(APPEND SDKCONFIG_DEFAULTS boards/TULIP4_R11/sdkconfig.native)
+if(MODULA_PLAYABLE)
+    list(APPEND SDKCONFIG_DEFAULTS boards/TULIP4_R11/sdkconfig.playable)
+endif()
 
 # Concatenate all sdkconfig files into a combined one for the IDF to use.
 file(WRITE ${CMAKE_BINARY_DIR}/sdkconfig.combined.in "")

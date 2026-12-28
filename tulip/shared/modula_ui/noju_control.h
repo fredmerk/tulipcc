@@ -36,7 +36,7 @@ typedef struct {
     preset_result storage_result;
     uint32_t save_completed;
     preset_result save_result;
-    bool saving, remember_failed;
+    bool saving, remember_failed, read_only;
     uint8_t master;
     bool edited, invalid_request;
 } noju_control_snapshot;

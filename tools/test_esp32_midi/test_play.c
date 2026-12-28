@@ -1,0 +1,283 @@
+/* SPDX-License-Identifier: MIT */
+/* Link the actual R11 adapter, owner, ingress and shared views to the
+ * Windows renderer. Drive host event boundaries without wall-clock USB. */
+#include <assert.h>
+#include <stdio.h>
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "modula/module.h"
+
+static HANDLE wake_event, blocked, resume;
+#define xTaskGetCurrentTaskHandle() wake_event
+#define portTICK_PERIOD_MS 1
+#define pdMS_TO_TICKS(t) (t)
+#define pdPASS 1
+#define xTaskNotify(t, n, a) SetEvent(t)
+#define xTaskGetTickCount() GetTickCount()
+#define vTaskDelay(t) Sleep(t)
+#define native_preset_store memory_store
+#define xSemaphoreCreateMutexStatic(s) ((s)->pending = TRUE, (s))
+SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *s) { return s; }
+int xSemaphoreGive(SemaphoreHandle_t s) { return s->pending = TRUE; }
+int xSemaphoreTake(SemaphoreHandle_t s, TickType_t ticks) {
+    if (ticks) assert(s->pending);
+    int result = s->pending;
+    s->pending = FALSE;
+    return result;
+}
+
+#include "native_play.c"
+#include "native_usb_midi.c"
+
+static esp_err_t ui_fault;
+esp_err_t native_ui_fault(void) { return ui_fault; }
+
+esp_err_t modula_platform_report_startup(modula_startup_check check, esp_err_t result) {
+    assert(check && result == ESP_OK);
+    return result;
+}
+
+static struct { char key[24]; uint8_t bytes[128]; size_t size; } records[6];
+static bool fail_write;
+
+static preset_result read_file(const char *key, uint8_t *bytes, size_t cap, size_t *n) {
+    for (unsigned i = 0; i < 6; ++i) {
+        if (strcmp(records[i].key, key)) continue;
+        assert(records[i].size <= cap);
+        memcpy(bytes, records[i].bytes, *n = records[i].size);
+        return PRESET_OK;
+    }
+    return PRESET_EMPTY;
+}
+
+static bool write_file(const char *key, const uint8_t *bytes, size_t size) {
+    if (key[0] == 'p' && blocked) {
+        SetEvent(blocked);
+        assert(WaitForSingleObject(resume, 8000) == WAIT_OBJECT_0);
+    }
+    if (fail_write) return false;
+    for (unsigned i = 0; i < 6; ++i) {
+        if (records[i].key[0] && strcmp(records[i].key, key)) continue;
+        assert(size <= sizeof(records[i].bytes) && strlen(key) < sizeof(records[i].key));
+        strcpy(records[i].key, key);
+        memcpy(records[i].bytes, bytes, records[i].size = size);
+        return true;
+    }
+    abort();
+}
+const preset_store memory_store = {read_file, write_file};
+
+static void cycle(void) {
+    for (int i = 0; play_service(); ++i) assert(i < 16);
+    assert(service(play_usb_command()));
+}
+static void packet(int status_byte, int a, int b) {
+    assert(in_flight);
+    uint8_t bytes[] = {status_byte >> 4, status_byte, a, b};
+    memcpy(buffer.data_buffer, bytes, 4);
+    buffer.actual_num_bytes = 4;
+    buffer.callback(&buffer);
+    assert(service(play_usb_command()));
+}
+static bool audible(void) {
+    const int16_t *pcm = amy_simple_fill_buffer();
+    assert(pcm);
+    for (unsigned i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i)
+        if (pcm[i] < -8 || pcm[i] > 8) return true;
+    return false;
+}
+static void assign(void) {
+    event(&(usb_host_client_event_msg_t){.event = USB_HOST_CLIENT_EVENT_NEW_DEV, .new_dev.address = 3}, NULL);
+    cycle();
+    assert(present && !assigned && !submitted);
+    assert(!select_input(scan - 1, 0) && select_input(scan, 0));
+    cycle();
+    assert(flushing);
+    packet(0x90, 64, 120);
+    assert(!audible() && submitted && status.active_state == MODULA_MIDI_ACTIVE);
+}
+static void edit_level(unsigned value) {
+    owner_submit(&(noju_control_request){.token = 13, .edits = 4, .values = {[2] = value}});
+    cycle();
+    assert(published.edited);
+}
+static void save(unsigned token) {
+    owner_submit(&(noju_control_request){.token = token, .operation = NOJU_SAVE, .recall = 64,
+        .name = "R11", .overwrite = true, .generation = generation, .source_revision = published.revision});
+    cycle();
+}
+
+int main(void) {
+    midi_endpoint found;
+    for (unsigned n = 0; n < sizeof(descriptor); ++n)
+        assert(!midi_descriptor(descriptor, n, &found));
+    assert(midi_descriptor(descriptor, sizeof(descriptor), &found));
+    for (unsigned i = 9; i < sizeof(descriptor); ++i) {
+        uint8_t bad[sizeof(descriptor)];
+        memcpy(bad, descriptor, sizeof(bad));
+        bad[i] = 255;
+        if (i == 9 || (i >= 12 && i <= 16) || (i >= 18 && i <= 23))
+            assert(!midi_descriptor(bad, sizeof(bad), &found));
+    }
+    uint8_t duplicate[32];
+    memcpy(duplicate, descriptor, sizeof(descriptor));
+    memcpy(duplicate + 25, descriptor + 18, 7);
+    duplicate[2] = sizeof(duplicate);
+    duplicate[13] = 2;
+    assert(!midi_descriptor(duplicate, sizeof(duplicate), &found));
+    duplicate[9] = 0;
+    assert(!midi_descriptor(duplicate, sizeof(duplicate), &found));
+    assert(!midi_packet((uint8_t[]){4,240,1,2}));
+    assert(!midi_packet((uint8_t[]){15,248,0,0}));
+    assert(!midi_packet((uint8_t[]){25,144,60,120}));
+    assert(midi_packet((uint8_t[]){9,128,64,10}) < 0);
+    assert(midi_packet((uint8_t[]){12,192,64,1}) < 0);
+    assert(midi_packet((uint8_t[]){8,128,128,0}) < 0);
+    wake_event = CreateEvent(NULL, FALSE, FALSE, NULL);
+    amy_config_t config = amy_default_config();
+    config.audio = AMY_AUDIO_IS_NONE;
+    config.midi = AMY_MIDI_IS_NONE;
+    config.platform.multicore = config.platform.multithread = 0;
+    config.features.default_synths = config.features.startup_bleep = 0;
+    assert(amy_core_init(config) == AMY_OK);
+    play_init();
+    assert(modula_module_load(0) == MODULA_MODULE_OK && modula_module_activate() == MODULA_MODULE_OK);
+    assert(play_start());
+    cycle();
+    assert(!present && !audible());
+    assign();
+    buffer.actual_num_bytes = 65;
+    receive(&buffer);
+    cycle();
+    assert(counts.rx_errors == 1 && !audible());
+    buffer.actual_num_bytes = 3;
+    receive(&buffer);
+    cycle();
+    assert(counts.rx_errors == 2 && !audible());
+    packet(0x9f, 60, 100);
+    cycle();
+    assert(!audible());
+    select_channel(0);
+    cycle();
+    packet(0x90, 64, 100); // callback from the previous channel
+    cycle();
+    assert(!audible());
+    packet(0xb0, 0, 1);
+    packet(0xc0, 3, 0);
+    cycle();
+    assert(published.preset == NOJU_PRESET_INIT);
+    packet(0xb0, 0, 0);
+    packet(0xc0, 3, 0);
+    cycle();
+    assert(published.preset == NOJU_PRESET_PAD);
+    packet(0xc0, 0, 0);
+    cycle();
+    assert(published.preset == NOJU_PRESET_INIT);
+    for (int i = 0; i < 6; ++i) packet(0x9f, 55+i, 100);
+    packet(0xbf, 64, 127);
+    for (int i = 0; i < 6; ++i) packet(0x8f, 55+i, 0);
+    edit_level(31);
+    for (int i = 0; i < 8; ++i) audible();
+    assert(audible());
+#ifdef MODULA_PLAY_WRITES
+    for (unsigned i = 0; writing_midi || storage.active; ++i) {
+        assert(i < 100);
+        Sleep(1);
+        cycle();
+    }
+    blocked = CreateEvent(NULL, TRUE, FALSE, NULL);
+    resume = CreateEvent(NULL, TRUE, FALSE, NULL);
+    save(14);
+    assert(WaitForSingleObject(blocked, 1000) == WAIT_OBJECT_0 && published.saving && !published.save_completed);
+    edit_level(32);
+#else
+    save(14);
+    assert(published.storage_result == PRESET_IO && !published.save_completed && !records[0].size);
+#endif
+    for (int i = 0; i < 30; ++i) packet(0xb0, 32, 0);
+    assert(play_service()); // 64 byte budget, coalesced wakes
+    assert(!play_service());
+    uint32_t old = submitted;
+    packet(0x90, 70, 100);
+    panic();
+    cycle();
+    assert(!audible() && flushing);
+    packet(0x90, 71, 100);
+    cycle();
+    assert(submitted != old && !audible());
+    packet(0x90, 72, 100);
+    cycle();
+    audible();
+    assert(audible());
+    for (int i = 0; i < 43; ++i) packet(0x90, 60, 100);
+    cycle();
+    assert(counts.rx_dropped && !audible());
+    packet(0x90, 65, 100);
+    cycle();
+    audible();
+    assert(audible());
+    event(&(usb_host_client_event_msg_t){.event = USB_HOST_CLIENT_EVENT_DEV_GONE, .dev_gone.dev_hdl = device}, NULL);
+    assert(service(play_usb_command()) && !freed);
+    cycle();
+    assert(!audible() && !freed && !assigned);
+    packet(0x90, 65, 100);
+    assert(freed == 1);
+    assign();
+    packet(0x90, 65, 100);
+    cycle();
+    audible();
+    assert(audible());
+#ifdef MODULA_PLAY_WRITES
+    assert(play_quiesce(false) && !audible() && !play_drain() && attached);
+    assert(modula_module_deactivate() == MODULA_MODULE_DEACTIVATE_FAILED);
+    SetEvent(resume);
+    assert(play_drain() && save_completed == 14 && save_result == PRESET_OK);
+    assert(modula_noju_is_edited());
+    assert(modula_module_deactivate() == MODULA_MODULE_OK && modula_module_activate() == MODULA_MODULE_OK);
+    assert(play_start());
+    cycle();
+    assert(published.preset == 64 && published.values[2] == 31 && !assigned && !audible());
+    fail_write = true;
+    edit_level(33);
+    save(15);
+    for (int i = 0; published.saving; ++i) { assert(i < 100); Sleep(1); cycle(); }
+    assert(save_completed == 15 && save_result == PRESET_IO && published.edited);
+    assert(modula_noju_reset() == NOJU_RECALL_OK);
+    unsigned level;
+    assert(modula_noju_get_parameter(3, &level) && level == 31);
+    fail_write = false;
+    assert(service(play_usb_command()));
+    if (flushing) packet(0x90, 63, 100);
+    assert(select_input(scan, 0));
+    cycle();
+    packet(0x90, 63, 100);
+    packet(0x90, 64, 100);
+    cycle();
+    audible();
+    assert(audible());
+    ResetEvent(blocked);
+    ResetEvent(resume);
+    edit_level(34);
+    save(16);
+    for (unsigned i = 0; WaitForSingleObject(blocked, 1) != WAIT_OBJECT_0; ++i) {
+        assert(i < 500);
+        cycle();
+    }
+    ui_fault = ESP_FAIL;
+    packet(0x90, 67, 100);
+    assert(play_service());
+    assert(play_quiesce(true) && !audible() && !play_drain() && attached);
+    SetEvent(resume);
+    assert(play_drain() && save_completed == 16 && save_result == PRESET_OK);
+#endif
+    ui_fault = ESP_FAIL;
+    if (flushing) packet(0x90, 63, 100);
+    assert(play_quiesce(true) && !audible() && play_drain());
+    assert(service(play_usb_command()) && in_flight);
+    fail_release = true;
+    receive(&buffer);
+    assert(!service(play_usb_command()) && claimed && device && !transfer);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK && modula_module_unload() == MODULA_MODULE_OK);
+    puts("PASS: R11 USB, bounded owner, PCM fences, storage and retained cleanup");
+    return 0;
+}

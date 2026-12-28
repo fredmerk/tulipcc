@@ -201,6 +201,16 @@ try {
             '^14 DMA allocation failures, independent NULL cleanup, retry and teardown passed$',
             '^PM allocation failure returns OOM ')
         $gcc = Join-Path $toolchain 'gcc.exe'
+        $storage = Join-Path $run.directory 'play-storage.exe'
+        $lfs = 'tulip/esp32s3/third_party/littlefs'
+        Invoke-ValidationStep $run 'play-storage-build' $gcc @(
+            '-std=c11', '-O0', '-Wall', '-Wextra', '-Werror', '-DLFS2_MULTIVERSION', '-DLFS2_NO_MALLOC',
+            '-DLFS2_NO_DEBUG', '-DMODULA_PLAY_WRITES', '-Itulip/esp32s3', '-Itools/test_esp32_storage',
+            "-I$lfs", 'tools/test_esp32_storage/test_storage.c', 'tulip/esp32s3/native_storage.c',
+            'tulip/shared/modula/midi_settings.c', "$lfs/lfs2.c", "$lfs/lfs2_util.c", '-o', $storage)
+        Invoke-ValidationStep $run 'play-storage' $storage @() @(
+            '^PASS: playable foreign file, temp and preference protection$', '^Native storage tests passed$'
+        ) -Requires 'play-storage-build'
         foreach ($mode in 'ingress', 'tx') {
             $exe = Join-Path $run.directory "esp-midi-$mode.exe"
             $compile = "esp-midi-$mode-build"

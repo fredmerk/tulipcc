@@ -334,7 +334,7 @@ static void update_selector(bool directory_changed) {
         lv_label_set_text(view.bar.bold[i], view.title);
         lv_obj_align(view.bar.bold[i], LV_ALIGN_CENTER, i, 0);
     }
-    lv_obj_set_state(view.bar.save, LV_STATE_DISABLED, !view.state.edited || view.state.saving);
+    lv_obj_set_state(view.bar.save, LV_STATE_DISABLED, view.state.read_only || !view.state.edited || view.state.saving);
 }
 
 static void close_dialog(void) {
@@ -684,6 +684,8 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     bool ack = view.sent.token && state->acknowledged == view.sent.token;
     bool changed = prior.generation != state->generation;
     bool completed = state->save_completed && state->save_completed != prior.save_completed;
+    if (ack && view.sent.operation == NOJU_SAVE && state->save_completed != view.sent.token)
+        completed = false;
     bool saved_here = completed && state->save_result == PRESET_OK && prior.preset != state->preset;
     if (ack) view.save_failed = false;
     if (completed) view.save_failed = state->save_result != PRESET_OK;

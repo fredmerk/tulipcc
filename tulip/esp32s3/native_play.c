@@ -1,0 +1,362 @@
+/* SPDX-License-Identifier: MIT */
+
+#include "native_play.h"
+#include "native_midi_ingress.h"
+#include "native_platform.h"
+#include "native_ui.h"
+#include "modula/midi_short.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "amy_voice_control.h"
+#include "modula/midi_settings.h"
+#include "modula_ui/midi_route.h"
+#include "modula_ui/header.h"
+#include "modula_ui/midi_input_view.h"
+#include "modula_ui/noju_view.h"
+
+extern const preset_store native_preset_store;
+static const preset_store *settings;
+static midi_preferences preferences;
+static StaticSemaphore_t lock_storage;
+static SemaphoreHandle_t lock;
+static void mailbox_enter(void) { xSemaphoreTake(lock, portMAX_DELAY); }
+static void mailbox_leave(void) { xSemaphoreGive(lock); }
+static void owner_signal(void *task) { xTaskNotify((TaskHandle_t)task, 0, eNoAction); }
+static uint32_t owner_ms(void) { return xTaskGetTickCount() * portTICK_PERIOD_MS; }
+// Main is the only producer of AMY commands.
+static void control_lock(void) {}
+static void control_unlock(void) {}
+static bool owner_midi_settings_enabled(void) { return settings != NULL; }
+static bool owner_midi_stage_settings(void) { return midi_preferences_stage(&preferences); }
+static void owner_midi_write_settings(void) {
+    preferences.ok = midi_settings_write(settings, &preferences.snapshot);
+}
+static void owner_midi_finish_settings(void) { midi_preferences_complete(&preferences); }
+#include "modula_ui/noju_owner.h"
+
+/* The mailbox protects small snapshots and admission only. Never call
+ * the host driver, engine, worker or LVGL with the mailbox locked. */
+static play_command command;
+static bool running, stopping, present, assigned, host_started, ingress;
+static uint8_t channel, desired;
+static uint32_t scan = 1;
+static modula_midi_change_status status = {.active_port = -1};
+static modula_midi_counters counts;
+static lv_obj_t *stop_label;
+static const char *mode = "RAM";
+
+void play_init(void) {
+    lock = xSemaphoreCreateMutexStatic(&lock_storage);
+    owner_bind_wake(xTaskGetCurrentTaskHandle());
+#ifdef MODULA_PLAY_WRITES
+    modula_noju_storage(&native_preset_store);
+    preset_result r = midi_settings_load(&native_preset_store, &preferences.current);
+    if ((r == PRESET_OK || r == PRESET_EMPTY) && !preferences.current.id[0])
+        settings = &native_preset_store;
+    else {
+        preferences.failed = true; // Preserve foreign or damaged records.
+        preferences.current.channel = MODULA_MIDI_DEFAULT_CHANNEL;
+    }
+    mode = "Disk";
+#else
+    modula_noju_storage(NULL);
+    preferences.current.channel = MODULA_MIDI_DEFAULT_CHANNEL;
+#endif
+    channel = desired = preferences.current.channel;
+}
+
+static void fence(void) {
+    command.token = 0;
+    command.hold = true;
+}
+
+void play_usb_wake(void) { owner_signal(wake); }
+
+play_command play_usb_command(void) {
+    mailbox_enter();
+    play_command result = command;
+    mailbox_leave();
+    return result;
+}
+
+void play_usb_present(bool connected, bool failed) {
+    mailbox_enter();
+    if (failed) status.ready = false;
+    if (connected) {
+        status.active_state = MODULA_MIDI_UNASSIGNED;
+        status.active_port = -1;
+    } else {
+        if (present) ++counts.disconnects;
+        if (running && assigned) fence();
+        assigned = false;
+        status.active_state = MODULA_MIDI_UNAVAILABLE;
+        status.result = failed ? MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED : MODULA_MIDI_CHANGE_DISCONNECTED;
+    }
+    present = connected;
+    ++scan;
+    mailbox_leave();
+    play_usb_wake();
+}
+
+void play_usb_armed(uint32_t token) {
+    mailbox_enter();
+    if (token && command.token == token) {
+        status.active_state = MODULA_MIDI_ACTIVE;
+        status.active_port = 0;
+        status.active_revision = scan;
+        status.result = MODULA_MIDI_CHANGE_APPLIED;
+    }
+    mailbox_leave();
+}
+
+void play_usb_loss(uint32_t token, bool overflow) {
+    mailbox_enter();
+    if (token && token == command.token) {
+        if (overflow) ++counts.rx_dropped;
+        else ++counts.rx_errors;
+        fence();
+    }
+    mailbox_leave();
+    play_usb_wake();
+}
+
+static bool refresh(void) {
+    mailbox_enter();
+    ++scan;
+    if (assigned) status.active_revision = scan;
+    mailbox_leave();
+    return true;
+}
+
+static bool select_input(uint32_t revision, int port) {
+    mailbox_enter();
+    bool ok = running && !stopping && status.ready && revision == scan &&
+              (port == -1 || (port == 0 && present));
+    if (ok) {
+        assigned = port == 0;
+        status.requested_port = port;
+        status.result = MODULA_MIDI_CHANGE_PENDING;
+        fence();
+    }
+    mailbox_leave();
+    if (ok) play_usb_wake();
+    return ok;
+}
+
+static void select_channel(unsigned next) {
+    if (next > MODULA_MIDI_LAST_CHANNEL) return;
+    mailbox_enter();
+    if (running && desired != next) {
+        desired = next;
+        fence();
+    }
+    mailbox_leave();
+    play_usb_wake();
+}
+
+static void panic(void) {
+    mailbox_enter();
+    if (running) fence();
+    mailbox_leave();
+    play_usb_wake();
+}
+
+static void stop(lv_event_t *event) {
+    (void)event;
+    mailbox_enter();
+    stopping = true;
+    fence();
+    mailbox_leave();
+    play_usb_wake();
+    lv_label_set_text_static(stop_label, "Stopping...");
+}
+
+bool play_stopping(void) {
+    mailbox_enter();
+    bool result = stopping;
+    mailbox_leave();
+    return result;
+}
+
+static void exchange(lv_timer_t *timer) {
+    (void)timer;
+    static modula_midi_inputs inputs;
+    if (!inputs.revision) {
+        strcpy(inputs.names[0], "USB MIDI");
+        strcpy(inputs.active_name, "USB MIDI");
+    }
+    static noju_control_snapshot state;
+    mailbox_enter();
+    bool enabled = running && !stopping;
+    uint8_t selected = channel;
+    modula_midi_change_status change = status;
+    modula_midi_counters stats = counts;
+    inputs.revision = scan;
+    inputs.total = present;
+    const char *label = mode;
+    mailbox_leave();
+    if (!enabled) return;
+    modula_midi_input_view_sync(&inputs, &change);
+    modula_midi_channel_view_sync(selected);
+    modula_header_midi(change.active_state, stats, lv_tick_get());
+    static const char *shown;
+    if (owner_read(state.revision, &state)) modula_noju_view_sync(&state);
+    if (shown != label) {
+        shown = label;
+        lv_label_set_text_fmt(stop_label, "%s | Hold STOP", label);
+    }
+    noju_control_request request;
+    if (modula_noju_view_take_request(&request)) owner_submit(&request);
+}
+
+bool play_create_ui(void) {
+    lv_obj_t *screen = lv_screen_active(), *button, *selector;
+    if (!modula_noju_view_create(screen, &button, &selector, panic) ||
+        !modula_midi_input_view_create(screen, button, selector, refresh, select_input, select_channel))
+        return false;
+    stop_label = header_label(screen, "Starting...", 674, 570, &lv_font_montserrat_18, AMBER);
+    if (!stop_label) return false;
+    lv_obj_add_flag(stop_label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(stop_label, 8);
+    lv_obj_add_event_cb(stop_label, stop, LV_EVENT_LONG_PRESSED, NULL);
+    return lv_timer_create(exchange, 16, NULL) != NULL;
+}
+
+static void message(void *ctx, modula_midi_source src, const uint8_t *data, size_t length) {
+    (void)ctx;
+    (void)src;
+    mailbox_enter();
+    bool accept = command.token != 0;
+    if (accept) ++counts.received;
+    mailbox_leave();
+    if (accept && native_ui_fault() == ESP_OK && modula_midi_short_valid(data, length))
+        route_voice_message(data, length, channel, owner_program);
+}
+
+static void notice(void *ctx, modula_midi_source src, unsigned flags) {
+    (void)ctx;
+    (void)src;
+    play_usb_loss(play_usb_command().token, flags & MODULA_MIDI_RX_FULL);
+}
+
+static bool open_ingress(void) {
+    ingress = modula_midi_ingress_start(message, notice, NULL);
+    return ingress;
+}
+
+static bool discard_input(void) {
+    if (ingress) {
+        modula_midi_ingress_request_stop();
+        if (modula_midi_ingress_process(0) != MODULA_MIDI_STOPPED) return false;
+        ingress = false;
+    }
+    clear_sources();
+    return true;
+}
+
+bool play_start(void) {
+    if (!owner_started(host_started)) {
+        // No worker. Never fall back to synchronous writes.
+        settings = NULL;
+        modula_noju_storage(NULL);
+        mailbox_enter();
+        mode = "RAM";
+        mailbox_leave();
+        if (!owner_started(host_started)) return false;
+    }
+    if (!open_ingress()) return false;
+    if (!host_started) {
+        host_started = true;
+        mailbox_enter();
+        status.ready = true;
+        mailbox_leave();
+        bool ready = usb_midi_start();
+        if (!ready) play_usb_present(false, true);
+        modula_platform_report_startup(MODULA_STARTUP_USB_HOST, ready ? ESP_OK : ESP_FAIL);
+        modula_platform_report_startup(MODULA_STARTUP_MIDI, ESP_OK);
+        modula_platform_report_startup(MODULA_STARTUP_APPLICATION, ESP_OK);
+    }
+    mailbox_enter();
+    running = true;
+    command.hold = true;
+    mailbox_leave();
+    return true;
+}
+
+/* A sticky fence outranks normal work. Return true to revisit a full
+ * ingress budget or a contended panic without relying on another wake. */
+bool play_service(void) {
+    if (play_usb_command().hold) {
+        amy_voice_request_panic();
+        if (!amy_voice_service_panic()) {
+            vTaskDelay(1);
+            return true;
+        }
+        if (!discard_input() || !open_ingress()) return true;
+        mailbox_enter();
+        if (stopping) {
+            mailbox_leave();
+            return true;
+        }
+        if (channel != desired) {
+            channel = desired;
+            preferences.current.channel = channel;
+            preferences.pending = settings != NULL;
+        }
+        if (assigned) {
+            command.token = modula_midi_ingress_open(MODULA_MIDI_USB);
+            if (!command.token) {
+                assigned = false;
+                status.result = MODULA_MIDI_CHANGE_DRIVER_FAILED;
+            }
+        }
+        if (!assigned && status.result == MODULA_MIDI_CHANGE_PENDING) {
+            status.active_state = MODULA_MIDI_UNASSIGNED;
+            status.active_port = -1;
+            status.result = MODULA_MIDI_CHANGE_APPLIED;
+        }
+        command.hold = false;
+        mailbox_leave();
+    }
+    bool more = modula_midi_ingress_process(0) == MODULA_MIDI_MORE;
+    if (play_usb_command().hold || native_ui_fault() != ESP_OK) return true;
+    owner_service();
+    mailbox_enter();
+    status.settings_failed = preferences.failed;
+    mailbox_leave();
+    return more;
+}
+
+bool play_quiesce(bool terminal) {
+    mailbox_enter();
+    bool silent = !running && !ingress && !worker_active;
+    running = false;
+    assigned = false;
+    status.active_port = -1;
+    status.active_state = MODULA_MIDI_UNASSIGNED;
+    status.result = MODULA_MIDI_CHANGE_CANCELLED;
+    fence();
+    mailbox_leave();
+    if (!silent) amy_voice_request_panic();
+    if (!discard_input()) return false;
+    for (unsigned i = 0; !silent && !amy_voice_service_panic(); ++i) {
+        if (i == 500) return false;
+        vTaskDelay(1);
+    }
+    mailbox_enter();
+    command.stop = terminal;
+    command.hold = false;
+    mailbox_leave();
+    return true;
+}
+
+bool play_drain(void) {
+    if (!owner_stop(500)) return false;
+    mailbox_enter();
+    modula_midi_counters stats = counts;
+    mailbox_leave();
+    printf("Play MIDI messages=%u overflows=%u errors=%u disconnects=%u\n",
+           (unsigned)stats.received, (unsigned)stats.rx_dropped,
+           (unsigned)stats.rx_errors, (unsigned)stats.disconnects);
+    return true;
+}
