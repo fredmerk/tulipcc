@@ -1,8 +1,8 @@
 # PRESET-ASYNC-001 | Saving while playing
 
-[Issue #12](https://github.com/fredmerk/tulipcc/issues/12) · 2026-12-28 · Modula 0.0.0-dev · candidate for human review
+[Issue #12](https://github.com/fredmerk/tulipcc/issues/12) · 2026-12-28 · Modula 0.0.0-dev · accepted in software scope
 
-Base `46dd839fea9c10c4f7a38b73bf8bc364236eaeb7` after verified local and remote integration of [#20](B3C_RESUME_001_RESULTS.md). Tested code `04c138347bec59cdafe3b649f510d813d8270b57` on `task/12-preset-async`, dirty with the existing untracked editor setting. Documentation follows separately.
+Base `46dd839fea9c10c4f7a38b73bf8bc364236eaeb7` after verified local and remote integration of [#20](B3C_RESUME_001_RESULTS.md). Initial Full candidate `04c138347bec59cdafe3b649f510d813d8270b57` on `task/12-preset-async`, dirty with the existing untracked editor setting. Documentation follows separately.
 
 ## Ownership and persistence
 
@@ -53,6 +53,16 @@ Offline TULIP4_R11 sizes against [#20](B3C_RESUME_001_RESULTS.md), in bytes. Xte
 | DIRECT_PSRAM LOCAL qualification | 1,186,192 (+2,064) | 552334 / 633740 / 1778041 |
 
 Default ELF DWARF gives 4,436 bytes per session and 56 per job. Budget these separately when activating, plus a 4,096-byte task stack and FreeRTOS overhead. The proposed worker uses priority 1 on core 0, task notifications and a static semaphore. Neither target has a measured worker stack high-water mark.
+
+## Shutdown regression and acceptance
+
+[Conditional approval](https://github.com/fredmerk/tulipcc/issues/12#issuecomment-8148541533) required a stalled shutdown with active voices. The [Windows lifecycle test](../tools/test_windows_display_shutdown.c) uses the real native MIDI entry point, SDL quit, MIDI quiescence, control owner and storage worker. It substitutes the audio device callback and WinMM output, renders real AMY PCM and writes to an isolated disk bank.
+
+- **Reproduced** on `60ca28b603feb895f2303ef0f7c541226ad158cb` with the new probe. All six blocks contained nonzero PCM at the start of the storage drain. The probe first renders past the startup bleep and verifies silence. It releases note 60 under sustain for 200 blocks, holds note 67, saves to 064 and verifies audible PCM with catalog publication blocked.
+- **Correction** in `f685f08ad92268c67a710bc1fd1e325c11e57f52`. The Windows owner requests and services existing PANIC before waiting for storage. The render hook also observes pending PANIC on contention. No added render wait or worker.
+- **Passed** with MIDI admission closed. The first block and all six checked blocks were exactly zero, with the allocator idle. One block is 256 frames or 5.805 ms of rendered audio at 44.1 kHz. After the real 1 s timeout another 32 blocks were zero with the barrier still closed. These offline samples do not measure wall-clock output latency.
+- The writer was still live, the session pending and restart refused. Releasing the barrier produced one catalog commit, successful token 2, clean slot 064, worker exit and disk readback of Shutdown after detachment. Instrument unload, audio and display teardown occurred once. The child reported the timeout and exited 1 as required.
+- **Targeted validation** on Windows x86-64, Modula 0.0.0-dev, existing untracked editor setting. Debug and Release built at the correction SHA. All seven Release smoke tests passed. All 16 Debug lifecycle scenarios passed with the harness at `84da55cd009a1b254756b5395e326386ac18270c` linked to those Debug objects. The only follow-up change flushed buffered diagnostics before checking marker order, after a false ordering failure. The initial probe also needed the explicit silent baseline to isolate the startup bleep. Reused the earlier Full and coverage retry above. R11 code was unchanged.
 
 ## Remaining gates
 
