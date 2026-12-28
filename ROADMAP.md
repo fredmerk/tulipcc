@@ -31,9 +31,9 @@ Run the same musical checks on Windows with mouse, audio and physical MIDI, then
 
 ### Supervised R11 play
 
-[Issue #28 audit](docs/R11_PLAYABLE_001_RESULTS.md) proposes an opt-in, app-only experiment on the known development R11. A separately approved implementation may combine the minimum B4 input and B5 supervision needed for free play before instrumented B3C acceptance. This is a planning decision only. Keep production audio off, external services inactive by default and OTA confirmation unchanged.
+[Issue #28 audit](docs/R11_PLAYABLE_001_RESULTS.md) led to the [#29 offline candidate](docs/R11_PLAYABLE_002_RESULTS.md) for the known development R11. The experiment combines limited B4 input and B5 supervision before instrumented B3C acceptance. Human review is pending. Keep production audio off, external services inactive by default and OTA confirmation unchanged.
 
-1. First prove the existing Direct PSRAM audio path with the shared NOJU view, owner acknowledgements, master, PANIC, one bounded input path and a cache-backed storage lifecycle. Test blocked Save with notes held, loss during sustain and faults during startup, recovery and stop. Preserve the original development and qualification profiles.
+1. Review the offline evidence for the shared NOJU owner, Direct PSRAM display, MIDI admission, PANIC, local stop, recovery and blocked Save. Use the opt-in Volatile variant first for any separately authorized trial. The Writes variant is reserved for a supervised coexistence check on disposable data.
 2. Limit the experiment to one class-compatible KeyStep on USB-KEY, input only. Require verified power and independent ROM recovery, loss fencing, safe silence, confirmed release or retention, and protection of Tulip and user files. Withhold writable play until actual flash coexistence passes a supervised check. A volatile bring-up cannot count as a successful Save trial.
 3. Review the exact candidate and recovery evidence before any device work. Require separate permission for hardware access, app write and runtime activation including the intended writes and restarts. Only after the essential preflight may the owner play freely without a PC, UART script or periodic readings. Stop on unsafe behavior. Review observations as development evidence only.
 
