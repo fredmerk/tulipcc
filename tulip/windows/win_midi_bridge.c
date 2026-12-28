@@ -106,6 +106,7 @@ void win_midi_service_channel(void) {
     release_channel(BUILTIN_INSTRUMENT_CHANNEL);
     clear_sources();
     InterlockedExchange(&active_channel, channel);
+    win_midi_ack_channel((uint8_t)channel);
     tulip_win_amy_control_unlock();
 }
 

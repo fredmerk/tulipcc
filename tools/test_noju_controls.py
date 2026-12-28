@@ -51,6 +51,7 @@ def run(configuration):
     run_with_evidence([str(executable)], (
         b"PASS: NO-JU and NO-55 RGB332, PANIC touch, MIDI pulses, losses and review",
         b"PASS: PANIC during blocked Save",
+        b"PASS: MIDI settings coalesce across stalled storage, Save, Program Change, Revert and PANIC",
         b"PASS: asynchronous Save, edited reference, MIDI switch, retained stop and restart",
         b"PASS: circular 128 slots, numeric and duplicate name lookup",
         b"PASS: Save completion survives MIDI before LVGL read",

@@ -53,6 +53,7 @@ static volatile LONG audio_failed;
 static HANDLE audio_stop_event;
 static HANDLE audio_ready_event;
 static HANDLE audio_control_event;
+static const preset_store *control_store;
 static bool preset_retained; // Read by main only after joining the control owner.
 static volatile LONG audio_stop_requested;
 static volatile LONG shutdown_requested = 0;
@@ -173,6 +174,12 @@ static unsigned __stdcall run_native_audio(void *unused) {
         audio_start_failed(failure_message, result, rollback_failed || result == MODULA_MODULE_CORRUPT);
         amy_stop();
         return 0;
+    }
+    if (control_store && audio_status_get() == AUDIO_STARTING) {
+        // Startup only, covered by the audio readiness deadline. Discovery
+        // and any preferred-device open continue on the WinMM owner.
+        win_midi_request_channel(win_midi_load_settings(control_store, audio_control_event));
+        win_midi_service_channel();
     }
     if (!win_noju_started()) {
         audio_start_failed("Unable to start preset storage", MODULA_MODULE_INIT_FAILED, false);
@@ -474,7 +481,10 @@ int main(int argc, char **argv) {
         puts("Native storage check passed");
         return 0;
     }
-    if (run_mode == RUN_NATIVE_MIDI) modula_noju_storage(native_preset_store(storage_directory));
+    if (run_mode == RUN_NATIVE_MIDI) {
+        control_store = native_preset_store(storage_directory);
+        modula_noju_storage(control_store);
+    }
     if (!SetConsoleCtrlHandler(stop_native_on_console_event, TRUE)) {
         fprintf(stderr, "Unable to register native console shutdown\n");
         return 1;

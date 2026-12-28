@@ -114,7 +114,7 @@ static void request_input(lv_event_t *event) {
     unsigned row = (uintptr_t)lv_event_get_user_data(event);
     if (lv_obj_has_state(lv_event_get_target(event), LV_STATE_DISABLED)) return;
     int port = (int)row - 1;
-    if (row_is_active(port)) return;
+    if (row_is_active(port) && (port >= 0 || !midi_view.change.preferred[0])) return;
     if (!midi_view.select_input(midi_view.revision, port)) {
         lv_label_set_text_static(midi_view.feedback, "MIDI selection is busy or unavailable. Try again.");
         return;
@@ -161,7 +161,8 @@ static void show_devices(const modula_midi_inputs *inputs, bool ready) {
         }
         const char *name = inputs->names[i - 1];
         lv_label_set_text_fmt(lv_obj_get_child(row, 0), "%u  %s", i - 1, name[0] ? name : "Unavailable");
-        midi_view.selectable[i] = name[0] && inputs->total <= MODULA_MIDI_INPUT_LIMIT;
+        midi_view.selectable[i] = name[0] && inputs->total <= MODULA_MIDI_INPUT_LIMIT &&
+                                  !(inputs->blocked & (UINT32_C(1) << (i - 1)));
         lv_obj_remove_flag(row, LV_OBJ_FLAG_HIDDEN);
     }
     for (unsigned i = shown + 1; i <= MODULA_MIDI_INPUT_LIMIT && midi_view.rows[i]; ++i)
@@ -222,6 +223,7 @@ bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t 
     lv_obj_set_height(midi_view.active, 22);
     lv_label_set_long_mode(midi_view.active, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_color(midi_view.active, lv_color_hex(AMBER), 0);
+    lv_obj_set_style_text_color(midi_view.active, lv_color_hex(BORDER), LV_STATE_DISABLED);
     lv_obj_set_pos(midi_view.feedback, 12, 46);
     lv_obj_set_width(midi_view.feedback, 524);
     lv_obj_set_style_text_color(midi_view.feedback, lv_color_hex(AMBER), 0);
@@ -261,10 +263,14 @@ bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t 
 void modula_midi_input_view_sync(const modula_midi_inputs *inputs,
                                  const modula_midi_change_status *status) {
     bool updated = midi_view.revision != inputs->revision;
-    bool active_changed = status->active_state != midi_view.change.active_state ||
+    bool preference_changed = strcmp(status->preferred, midi_view.change.preferred) ||
+                              status->preferred_available != midi_view.change.preferred_available;
+    bool active_changed = status->settings_failed != midi_view.change.settings_failed ||
+                          preference_changed || status->active_state != midi_view.change.active_state ||
                           status->active_port != midi_view.change.active_port;
     bool pending = status->result == MODULA_MIDI_CHANGE_PENDING;
-    bool feedback_changed = pending != midi_view.pending || status->result != midi_view.change.result ||
+    bool feedback_changed = status->settings_failed != midi_view.change.settings_failed ||
+                            pending != midi_view.pending || status->result != midi_view.change.result ||
                             status->requested_port != midi_view.change.requested_port;
     int port = status->active_port;
     if (active_changed || (updated && status->active_state == MODULA_MIDI_ACTIVE)) {
@@ -286,10 +292,22 @@ void modula_midi_input_view_sync(const modula_midi_inputs *inputs,
             lv_label_set_text_fmt(midi_view.active, "MIDI input %d unavailable", port);
             break;
         case MODULA_MIDI_UNASSIGNED:
-            lv_label_set_text(midi_view.header, "Unassigned");
-            lv_label_set_text(midi_view.active, "MIDI input unassigned");
+            if (status->preferred[0]) {
+                lv_label_set_text(midi_view.header, status->preferred_available ? "Unassigned" : "Unavailable");
+                lv_label_set_text_fmt(midi_view.active, status->preferred_available ?
+                    "Unassigned. Preferred: %s" : "Unavailable: %s", status->preferred);
+            } else {
+                lv_label_set_text(midi_view.header, "Unassigned");
+                lv_label_set_text(midi_view.active, "MIDI input unassigned");
+            }
             break;
         }
+    }
+    if (active_changed || updated) {
+        lv_obj_set_state(midi_view.active, LV_STATE_DISABLED,
+                         status->active_state == MODULA_MIDI_UNASSIGNED &&
+                         status->preferred[0] && !status->preferred_available);
+        if (status->settings_failed) lv_label_set_text(midi_view.header, "MIDI unsaved");
     }
     bool catalog_changed = updated || midi_view.change.ready != status->ready;
     if (catalog_changed) {
@@ -297,8 +315,12 @@ void modula_midi_input_view_sync(const modula_midi_inputs *inputs,
         midi_view.refreshing = false;
         lv_label_set_text_static(midi_view.refresh_label, "Refresh");
     }
-    if (feedback_changed || catalog_changed)
-        show_change(status->result, status->requested_port, status->ready && inputs->total > MODULA_MIDI_INPUT_LIMIT);
+    if (feedback_changed || catalog_changed) {
+        if (status->settings_failed && !pending)
+            lv_label_set_text_static(midi_view.feedback, "MIDI settings unavailable on disk. Changes may be lost.");
+        else show_change(status->result, status->requested_port,
+                         status->ready && inputs->total > MODULA_MIDI_INPUT_LIMIT);
+    }
     midi_view.revision = inputs->revision;
     midi_view.change = *status;
     midi_view.pending = pending;

@@ -7,6 +7,16 @@
 #include <stdint.h>
 #include <windows.h>
 #include "../shared/modula_ui/midi_inputs.h"
+#include "../shared/modula/midi_settings.h"
+
+// Load once before control admission. Stage and finish on the serialized
+// control owner, execute only on the shared storage worker.
+uint8_t win_midi_load_settings(const preset_store *store, HANDLE wake);
+void win_midi_ack_channel(uint8_t channel);
+bool win_midi_settings_enabled(void);
+bool win_midi_stage_settings(void);
+void win_midi_write_settings(void);
+void win_midi_finish_settings(void);
 
 typedef struct {
     uint32_t timestamp_ms; /* Windows message-post time, modulo 2^32 */

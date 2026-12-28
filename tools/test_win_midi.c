@@ -317,6 +317,7 @@ static BOOL test_peek_message(LPMSG message, HWND window, UINT first, UINT last,
 #define tulip_win_midi_release_notes observe_midi_release
 #endif
 #include "../tulip/windows/win_midi.c"
+#include "../tulip/shared/modula/record.h"
 #undef MsgWaitForMultipleObjectsEx
 #undef PeekMessage
 #undef CreateEvent
@@ -1016,6 +1017,184 @@ static void route_held_note(HANDLE shutdown, UINT_PTR handle, unsigned pitch) {
     assert(routed == before + 2 && sustain);
 }
 
+// In-memory durable boundary for restart, malformed record and WinMM races.
+static uint8_t settings_bytes[1300];
+static size_t settings_size;
+static unsigned settings_writes;
+static bool fail_read, fail_write;
+static HANDLE settings_entered, settings_resume;
+
+static preset_result settings_read(const char *key, uint8_t *bytes, size_t capacity, size_t *length) {
+    assert(!strcmp(key, MIDI_SETTINGS_FILE));
+    if (fail_read) return PRESET_IO;
+    if (!settings_size) return PRESET_EMPTY;
+    *length = settings_size < capacity ? settings_size : capacity;
+    memcpy(bytes, settings_bytes, *length);
+    return PRESET_OK;
+}
+
+static bool settings_replace(const char *key, const uint8_t *bytes, size_t length) {
+    assert(!strcmp(key, MIDI_SETTINGS_FILE) && length <= sizeof(settings_bytes));
+    if (settings_entered && !settings_writes) {
+        assert(SetEvent(settings_entered));
+        assert(WaitForSingleObject(settings_resume, 15000) == WAIT_OBJECT_0);
+        assert(bytes[3] == 1 && bytes[8 + 2 * 15] == 'A');
+    }
+    if (fail_write) return false;
+    memcpy(settings_bytes, bytes, length);
+    settings_size = length;
+    ++settings_writes;
+    return true;
+}
+
+static const preset_store settings_disk = {settings_read, settings_replace};
+
+static void commit_settings(void) {
+    assert(win_midi_stage_settings());
+    win_midi_write_settings();
+    win_midi_finish_settings();
+    assert(!win_midi_stage_settings());
+}
+
+static void test_settings_records(void) {
+    midi_settings s;
+    assert(midi_settings_load(&settings_disk, &s) == PRESET_EMPTY && s.channel == 1 && !s.id[0]);
+    s.channel = 0;
+    assert(midi_settings_write(&settings_disk, &s));
+    assert(midi_settings_load(&settings_disk, &s) == PRESET_OK && !s.channel && !s.id[0]);
+    wcscpy(s.id, L"Mock interface A");
+    strcpy(s.label, "Keyboard");
+    assert(midi_settings_write(&settings_disk, &s));
+    size_t valid_size = settings_size;
+    uint8_t original[sizeof(settings_bytes)];
+    memcpy(original, settings_bytes, valid_size);
+    for (unsigned i = 0; i < 10; ++i) {
+        memcpy(settings_bytes, original, valid_size);
+        settings_size = valid_size;
+        switch (i) {
+            case 0: --settings_size; break;
+            case 1: settings_size = sizeof(settings_bytes); break;
+            case 2: settings_bytes[2] = 2; break;
+            case 3: settings_bytes[3] = 17; break;
+            case 4: settings_bytes[4] = 99; break;
+            case 5: settings_bytes[8] = 0; break;
+            case 6: settings_bytes[9] = 0xd8; break;
+            case 7: settings_bytes[5] = 255; break;
+            case 8: fail_read = true; break;
+            case 9: settings_bytes[0] ^= 1; break;
+        }
+        if (i >= 2 && i < 8)
+            record_put32(settings_bytes + valid_size - 4, record_checksum(settings_bytes, valid_size - 4));
+        assert(midi_settings_load(&settings_disk, &s) != PRESET_OK && s.channel == 1 && !s.id[0]);
+        fail_read = false;
+    }
+    assert(settings_writes == 2);
+    memcpy(settings_bytes, original, valid_size);
+    settings_bytes[8] ^= 1;
+    assert(midi_settings_load(&settings_disk, &s) == PRESET_CORRUPT && s.channel == 1);
+    memcpy(settings_bytes, original, valid_size);
+    settings_size = valid_size;
+}
+
+static void test_midi_preferences(HANDLE shutdown) {
+    test_settings_records();
+    modula_midi_inputs catalog = {0};
+    midi_settings saved;
+    modula_midi_change_status status;
+    // Duplicate labels, two ordinals, one preferred identity. Restore exactly once.
+    for (unsigned i = 0; i < 6; ++i) {
+        begin_switch_session(&catalog, -1);
+        if (i == 0) { switch_identity[0] = L'B'; switch_identity[1] = L'A'; }
+        if (i == 1) switch_identity[1] = L'a';
+        if (i == 2) switch_identity[0] = 0;
+        if (i == 3) switch_open_result = MMSYSERR_ALLOCATED;
+        if (i == 4) input_start_result = MMSYSERR_ERROR;
+        if (i == 5) switch_identity[0] = L'C';
+        assert(win_midi_load_settings(&settings_disk, NULL) == 0);
+        await_catalog(catalog.revision, &catalog);
+        if (i == 0) {
+            wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 1);
+            assert(switch_open_count == 1 && !win_midi_stage_settings());
+            notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"Mock interface B");
+            assert(switch_live == 2);
+            notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL, L"Mock interface A");
+            notify_interface(CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL, L"Mock interface A");
+            expect_rx(shutdown);
+            tulip_win_midi_drain();
+            wait_input_change(MODULA_MIDI_CHANGE_DISCONNECTED, -1);
+            await_catalog(0, &catalog);
+            assert(win_midi_refresh_inputs());
+            await_catalog(catalog.revision, &catalog);
+            assert(!switch_live && switch_open_count == 1);
+        } else if (i == 3 || i == 4) {
+            wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, -1);
+            assert(!switch_live && switch_open_count == 1);
+            switch_open_result = input_start_result = 0;
+        } else {
+            assert(!switch_open_count && !switch_live);
+            if (i == 1) assert(catalog.blocked == 3);
+            if (i == 2) assert(catalog.blocked == 1);
+        }
+        assert(win_midi_read_input_change(&status, NULL) && !strcmp(status.preferred, "Keyboard"));
+        assert(!win_midi_stage_settings() && settings_writes == 2);
+        win_midi_stop();
+    }
+    // A CLI ordinal is session-only, including when the channel is edited.
+    HANDLE ready_event, thread;
+    switch_identity[0] = L'A';
+    assert(win_midi_begin(1, -1, true, &ready_event, &thread));
+    assert(WaitForSingleObject(ready_event, 5000) == WAIT_OBJECT_0 && win_midi_is_ready());
+    assert(win_midi_load_settings(&settings_disk, NULL) == 0);
+    await_catalog(0, &catalog);
+    assert(switch_live == 2 && !win_midi_stage_settings());
+    win_midi_ack_channel(16);
+    commit_settings();
+    assert(midi_settings_load(&settings_disk, &saved) == PRESET_OK &&
+           saved.channel == 16 && !wcscmp(saved.id, L"Mock interface A"));
+    win_midi_stop();
+
+    begin_switch_session(&catalog, -1);
+    switch_identity[0] = L'C';
+    assert(win_midi_load_settings(&settings_disk, NULL) == 16);
+    await_catalog(catalog.revision, &catalog);
+    request_input(catalog.revision, -1);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, -1);
+    commit_settings();
+    assert(midi_settings_load(&settings_disk, &saved) == PRESET_OK && !saved.id[0] && saved.channel == 16);
+    await_catalog(0, &catalog);
+    request_input(catalog.revision, 1);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 1);
+    assert(win_midi_stage_settings());
+    await_catalog(0, &catalog);
+    switch_open_result = MMSYSERR_ALLOCATED;
+    request_input(catalog.revision, 0);
+    expect_rx(shutdown);
+    tulip_win_midi_drain();
+    wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, -1);
+    switch_open_result = 0;
+    win_midi_write_settings();
+    win_midi_finish_settings();
+    assert(!win_midi_stage_settings() && midi_settings_load(&settings_disk, &saved) == PRESET_OK &&
+           !wcscmp(saved.id, L"Mock interface B"));
+    win_midi_ack_channel(16);
+    assert(!win_midi_stage_settings());
+    win_midi_ack_channel(4);
+    fail_write = true;
+    commit_settings();
+    assert(win_midi_read_input_change(&status, NULL) && status.settings_failed);
+    assert(midi_settings_load(&settings_disk, &saved) == PRESET_OK && saved.channel == 16);
+    fail_write = false;
+    win_midi_stop();
+    begin_switch_session(&catalog, -1);
+    assert(win_midi_load_settings(&settings_disk, NULL) == 16);
+    await_catalog(catalog.revision, &catalog);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 1);
+    assert(!win_midi_stage_settings());
+    win_midi_stop();
+    switch_mock = false;
+    puts("PASS: MIDI preference validation, unique restore, override, removal, clear and failure");
+}
+
 static void test_runtime_input_change(HANDLE shutdown) {
     modula_midi_inputs catalog;
     begin_switch_session(&catalog, -1);
@@ -1289,6 +1468,7 @@ static void test_runtime_input_close_unconfirmed(void) {
 }
 
 #ifdef WIN_MIDI_RENDER_TEST
+#include "../tulip/windows/win_noju.h"
 extern bool native_lvgl_init(bool report_volume);
 
 static lv_point_t midi_pointer;
@@ -1391,10 +1571,27 @@ static void test_runtime_input_audio(void) {
     lv_obj_update_layout(screen);
     click_midi_popup(575, 30);
     wait_midi_label("0  Identical controller names");
+    midi_settings missing = {.channel = 1, .label = "Offline keys"};
+    wcscpy(missing.id, L"Mock interface C");
+    assert(midi_settings_write(&settings_disk, &missing));
+    assert(win_midi_load_settings(&settings_disk, NULL) == 1);
+    await_catalog(catalog.revision, &catalog);
+    wait_midi_label("Unavailable: Offline keys");
+    lv_obj_t *unavailable = visible_midi_label(screen, "Unavailable: Offline keys");
+    assert(unavailable && lv_obj_has_state(unavailable, LV_STATE_DISABLED));
+    select_midi_row(lv_obj_get_parent(unavailable), "Unassigned");
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, -1);
+    fail_write = true;
+    commit_settings();
+    wait_midi_label("MIDI unsaved");
+    wait_midi_label("MIDI settings unavailable on disk. Changes may be lost.");
+    fail_write = false;
+    wait_midi_label("MIDI input unassigned");
     lv_obj_t *popup = lv_obj_get_parent(visible_midi_label(screen, "MIDI input unassigned"));
     assert(visible_midi_label(popup, "Unassigned"));
     select_midi_row(popup, "0  Identical controller names");
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    commit_settings();
     wait_midi_label("Active input 0: Identical controller names");
     route_held_note(shutdown, SWITCH_HANDLE, 60);
     assert(render_audible(8));
@@ -1421,7 +1618,7 @@ static void test_runtime_input_audio(void) {
     tulip_win_midi_drain();
     wait_input_change(MODULA_MIDI_CHANGE_DRIVER_FAILED, -1);
     wait_midi_label("Could not switch MIDI input. Check that the device is available.");
-    assert(visible_midi_label(popup, "MIDI input unassigned"));
+    assert(visible_midi_label(popup, "Unavailable: Identical controller names"));
     switch_open_result = 0;
     select_midi_row(popup, "0  Identical controller names");
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
@@ -1438,7 +1635,7 @@ static void test_runtime_input_audio(void) {
     assert(WaitForSingleObject(switch_open_entered, 5000) == WAIT_OBJECT_0);
     wait_input_change(MODULA_MIDI_CHANGE_PENDING, -1);
     wait_midi_label("Switching to MIDI input 1...");
-    assert(visible_midi_label(popup, "MIDI input unassigned"));
+    assert(visible_midi_label(popup, "Unavailable: Identical controller names"));
     lv_obj_t *unassigned = visible_midi_label(popup, "Unassigned");
     assert(unassigned && lv_obj_has_state(lv_obj_get_parent(unassigned), LV_STATE_DISABLED));
     click_midi_popup(575, 30);
@@ -1649,6 +1846,7 @@ static void load_blocks(midi_load *load, unsigned blocks) {
         lv_tick_inc(next_ms - previous_ms);
         lv_timer_handler();
         win_midi_service_channel();
+        win_noju_service();
         tulip_win_midi_drain();
 
         int64_t deadline = load->started + load->blocks * period * load->frequency;
@@ -1714,6 +1912,15 @@ static void test_combined_midi_load(void) {
     assert(GetProcessHandleCount(GetCurrentProcess(), &handles_before));
     modula_midi_inputs catalog;
     begin_switch_session(&catalog, 0);
+    // No instrument bank attached. Delay the first settings replace until
+    // all 16 cycles have run through the real control and WinMM owners.
+    settings_entered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    settings_resume = CreateEvent(NULL, TRUE, FALSE, NULL);
+    HANDLE wake = CreateEvent(NULL, FALSE, FALSE, NULL);
+    assert(wake && settings_entered && settings_resume);
+    assert(win_midi_load_settings(&settings_disk, wake) == 1);
+    win_noju_bind_wake(wake);
+    assert(win_noju_started());
     lv_obj_update_layout(lv_screen_active());
     click_midi_popup(575, 30);
     wait_midi_label("0  Identical controller names");
@@ -1730,6 +1937,7 @@ static void test_combined_midi_load(void) {
         post_load_chord(SWITCH_HANDLE, 0);
         load_blocks(&load, 24);
         assert(load.audible && !modula_amy_instrument_idle(1));
+        assert(WaitForSingleObject(settings_entered, 0) == WAIT_OBJECT_0);
 
         assert(win_midi_read_input_change(&(modula_midi_change_status){0}, &catalog));
         switch_open_entered = entered;
@@ -1783,13 +1991,27 @@ static void test_combined_midi_load(void) {
     render_audible(200);
     assert(!render_audible(4));
 
+    win_midi_quiesce();
+    assert(SetEvent(settings_resume) && win_noju_stop(2000));
+    midi_settings latest;
+    assert(settings_writes == 2 && midi_settings_load(&settings_disk, &latest) == PRESET_OK &&
+           latest.channel == 2 && !wcscmp(latest.id, L"Mock interface B"));
+    win_noju_bind_wake(NULL);
+    CloseHandle(wake);
+    CloseHandle(settings_entered);
+    CloseHandle(settings_resume);
+    settings_entered = settings_resume = NULL;
+    puts("PASS: blocked MIDI write coalesced to device B channel 2 after disconnect");
     win_midi_stop();
     assert(!read_counter(&switch_live));
     assert(GetProcessHandleCount(GetCurrentProcess(), &handles_after));
     SIZE_T memory_end = private_bytes();
     begin_switch_session(&catalog, 0);
-    request_input(catalog.revision, 0);
-    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    assert(win_midi_load_settings(&settings_disk, NULL) == 2);
+    await_catalog(catalog.revision, &catalog);
+    wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 1);
+    wait_midi_label("Active input 1: Identical controller names");
+    assert(!win_midi_stage_settings());
     win_midi_stop();
     assert(!read_counter(&switch_live) && !win_midi_has_rx_wake());
     CloseHandle(entered);
@@ -2116,6 +2338,7 @@ static int run_tests(int argc, char **argv) {
     test_tx_worker(shutdown);
     test_runtime_input_change(shutdown);
     test_shutdown_during_input_open();
+    test_midi_preferences(shutdown);
     CloseHandle(shutdown);
     puts("PASS: MIDI messages, RX/TX notification/reset, backlog, contention, fairness, recovery, shutdown, failures and restart");
     return 0;

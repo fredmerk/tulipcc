@@ -15,7 +15,7 @@
 
 enum { QUEUE_SIZE = 256, BATCH_SIZE = 32 };
 enum { SESSION_READY = 1, INPUT_ACTIVE = 2, OUTPUT_ACTIVE = 4, SESSION_STARTING = 8 };
-enum { STOP_CHECK_MS = 250, CLOSE_FENCE_MS = 5000, INPUT_INTERFACE_CHARS = 512 };
+enum { STOP_CHECK_MS = 250, CLOSE_FENCE_MS = 5000, INPUT_INTERFACE_CHARS = MIDI_ID_UNITS };
 enum { WM_MIDI_ADMIT_INPUT = WM_APP + 1, WM_MIDI_FENCE };
 typedef struct {
     SRWLOCK lock;
@@ -37,6 +37,70 @@ static uint32_t inputs_revision;
 static uint32_t requested_revision;
 static modula_midi_change_status input_change = { .requested_port = -1, .active_port = -1 };
 static volatile LONG change_pending, release_applied;
+// inputs_lock protects acknowledged choices. The writer borrows only the snapshot
+// and the immutable store pointer until the storage owner takes completion.
+static const preset_store *settings_store;
+static midi_preferences preferences;
+static HANDLE settings_wake;
+static bool restore_once, explicit_input;
+
+static void settings_changed(void) {
+    preferences.pending = true;
+    if (settings_wake) SetEvent(settings_wake);
+}
+
+uint8_t win_midi_load_settings(const preset_store *store, HANDLE wake) {
+    midi_settings initial;
+    preset_result result = midi_settings_load(store, &initial);
+    if (initial.label[0] && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                                initial.label, -1, NULL, 0)) {
+        initial = (midi_settings){.channel = MODULA_MIDI_DEFAULT_CHANNEL};
+        result = PRESET_CORRUPT;
+    }
+    AcquireSRWLockExclusive(&inputs_lock);
+    settings_store = store;
+    settings_wake = wake;
+    preferences.current = initial;
+    preferences.failed = result == PRESET_IO;
+    strcpy(input_change.preferred, preferences.current.label);
+    restore_once = preferences.current.id[0] && input_id < 0 && discovery_enabled;
+    if (restore_once) InterlockedExchange(&refresh_requested, 1);
+    ReleaseSRWLockExclusive(&inputs_lock);
+    if (worker && initial.id[0] && input_id < 0) PostThreadMessage(worker_id, WM_NULL, 0, 0);
+    return initial.channel;
+}
+
+void win_midi_ack_channel(uint8_t channel) {
+    AcquireSRWLockExclusive(&inputs_lock);
+    if (settings_store && preferences.current.channel != channel) {
+        preferences.current.channel = channel;
+        settings_changed();
+    }
+    ReleaseSRWLockExclusive(&inputs_lock);
+}
+
+bool win_midi_settings_enabled(void) {
+    return settings_store != NULL;
+}
+
+bool win_midi_stage_settings(void) {
+    AcquireSRWLockExclusive(&inputs_lock);
+    bool stage = midi_preferences_stage(&preferences);
+    ReleaseSRWLockExclusive(&inputs_lock);
+    return stage;
+}
+
+void win_midi_write_settings(void) {
+    preferences.ok = midi_settings_write(settings_store, &preferences.snapshot);
+    if (!preferences.ok) fprintf(stderr, "MIDI settings write failed\n");
+}
+
+void win_midi_finish_settings(void) {
+    AcquireSRWLockExclusive(&inputs_lock);
+    midi_preferences_complete(&preferences);
+    ReleaseSRWLockExclusive(&inputs_lock);
+}
+
 static volatile LONG received, rx_errors, tx_errors, disconnects;
 // Protected by rx.lock. The marker orders even same-tick CALLBACK_THREAD
 // messages already posted, or dequeued but not yet copied into RX.
@@ -258,7 +322,9 @@ static bool input_interface(unsigned port, WCHAR name[INPUT_INTERFACE_CHARS]) {
         bytes % sizeof(WCHAR)) return false;
     memset(name, 0, bytes);
     if (!midiInMessage(ordinal, DRV_QUERYDEVICEINTERFACE, (DWORD_PTR)name, bytes) &&
-        name[0] && !name[bytes / sizeof(WCHAR) - 1]) return true;
+        name[0] && !name[bytes / sizeof(WCHAR) - 1] &&
+        wcslen(name) + 1 == bytes / sizeof(WCHAR) &&
+        WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, -1, NULL, 0, NULL, NULL)) return true;
     name[0] = 0;
     return false;
 }
@@ -318,6 +384,27 @@ typedef struct {
     bool counting_done;
 } input_scan;
 
+static bool unique_input(const input_scan *scan, int port);
+
+// A scan may change availability, never the preference. Only the initial
+// lookup may request an automatic switch, using the same revalidation path.
+static void match_preference(input_scan *scan) {
+    int match = -1;
+    for (unsigned i = 0; i < scan->catalog.total && i < MODULA_MIDI_INPUT_LIMIT; ++i) {
+        if (!(scan->catalog.blocked & (UINT32_C(1) << i)) && preferences.current.id[0] &&
+                 CompareStringOrdinal(preferences.current.id, -1, scan->interfaces[i], -1, TRUE) == CSTR_EQUAL)
+            match = (int)i;
+    }
+    input_change.preferred_available = match >= 0;
+    if (!restore_once) return;
+    restore_once = false;
+    if (match < 0 || !win_midi_is_ready() || input_change.result != MODULA_MIDI_CHANGE_IDLE) return;
+    requested_revision = scan->catalog.revision;
+    input_change.requested_port = match;
+    input_change.result = MODULA_MIDI_CHANGE_PENDING;
+    InterlockedExchange(&change_pending, 1);
+}
+
 static void publish_inputs(input_scan *scan) {
     if (++inputs_revision == 0) ++inputs_revision;
     scan->catalog.revision = inputs_revision;
@@ -345,8 +432,12 @@ static void scan_inputs_step(input_scan *scan, HMIDIIN opened_input) {
     if (opened_input && !scan->catalog.active_name[0] &&
         !input_name((UINT_PTR)opened_input, scan->catalog.active_name))
         scan->catalog.active_name[0] = 0;
+    scan->catalog.blocked = 0;
+    for (unsigned i = 0; i < scan->catalog.total && i < MODULA_MIDI_INPUT_LIMIT; ++i)
+        if (!unique_input(scan, i)) scan->catalog.blocked |= UINT32_C(1) << i;
     AcquireSRWLockExclusive(&inputs_lock);
     publish_inputs(scan);
+    match_preference(scan);
     InterlockedExchange(&refresh_requested, 0);
     ReleaseSRWLockExclusive(&inputs_lock);
     scan->counting_done = false;
@@ -365,8 +456,26 @@ typedef struct {
     modula_midi_change_result result;
 } input_switch;
 
+static WCHAR watched_interface[INPUT_INTERFACE_CHARS];
+
 static void finish_change_locked(input_switch *change, modula_midi_change_result result) {
-    if (input_change.result == MODULA_MIDI_CHANGE_PENDING) input_change.result = result;
+    if (input_change.result == MODULA_MIDI_CHANGE_PENDING) {
+        if (result == MODULA_MIDI_CHANGE_APPLIED && settings_store && explicit_input) {
+            const WCHAR *id = change->port < 0 ? L"" : watched_interface;
+            if (CompareStringOrdinal(id, -1, preferences.current.id, -1, TRUE) != CSTR_EQUAL) {
+                memset(preferences.current.id, 0, sizeof(preferences.current.id));
+                wcscpy(preferences.current.id, id);
+                strcpy(preferences.current.label, change->port < 0 ? "" : published_inputs.active_name);
+                strcpy(input_change.preferred, preferences.current.label);
+                settings_changed();
+            }
+            input_change.preferred_available = change->port >= 0;
+        } else if (!explicit_input && result != MODULA_MIDI_CHANGE_APPLIED) {
+            input_change.preferred_available = false;
+        }
+        input_change.result = result;
+    }
+    explicit_input = false;
     InterlockedExchange(&change_pending, 0);
     change->phase = CHANGE_IDLE;
 }
@@ -377,9 +486,8 @@ static void finish_input_change(input_switch *change, modula_midi_change_result 
     ReleaseSRWLockExclusive(&inputs_lock);
 }
 
-static bool valid_identity(const input_scan *scan, int port, uint32_t revision) {
-    if (!revision || scan->catalog.revision != revision ||
-        scan->catalog.total > MODULA_MIDI_INPUT_LIMIT ||
+static bool unique_input(const input_scan *scan, int port) {
+    if (scan->catalog.total > MODULA_MIDI_INPUT_LIMIT ||
         (unsigned)port >= scan->catalog.total || port >= MODULA_MIDI_INPUT_LIMIT ||
         !scan->catalog.names[port][0] || !scan->interfaces[port][0]) return false;
     for (unsigned i = 0; i < scan->catalog.total && i < MODULA_MIDI_INPUT_LIMIT; ++i)
@@ -410,6 +518,7 @@ static void gate_input(void) {
 /* Caller holds inputs_lock. Revocation and readback describe the same cutover. */
 static void revoke_input(void) {
     gate_input();
+    input_change.preferred_available = false;
     input_change.active_port = -1;
     input_change.active_revision = 0;
     published_inputs.active_name[0] = 0;
@@ -425,7 +534,6 @@ static void begin_retirement(input_switch *change) {
 /* One immutable interface per registration. Only the worker registers and
  * unregisters. Successful unregister joins callbacks before storage reuse. */
 static HCMNOTIFICATION removal_watch;
-static WCHAR watched_interface[INPUT_INTERFACE_CHARS];
 static volatile LONG removed;
 
 static DWORD CALLBACK input_notification(HCMNOTIFICATION watch, void *context,
@@ -590,7 +698,8 @@ static void switch_input_step(input_switch *change, input_scan *scan, HMIDIIN *i
             change->result = MODULA_MIDI_CHANGE_APPLIED;
             if (change->port < 0) {
                 begin_retirement(change);
-            } else if (scan->counting_done || !valid_identity(scan, change->port, revision) ||
+            } else if (scan->counting_done || !revision || scan->catalog.revision != revision ||
+                       !unique_input(scan, change->port) ||
                        win_midi_device_count(true) != scan->catalog.total) {
                 reject_stale_selection(change);
             } else {
@@ -862,6 +971,10 @@ bool win_midi_begin(int input, int output, bool discover, HANDLE *readiness, HAN
     discovery_enabled = discover;
     if (input < 0 && output < 0 && !discover) return true;
     AcquireSRWLockExclusive(&inputs_lock);
+    settings_store = NULL;
+    settings_wake = NULL;
+    preferences = (midi_preferences){.current.channel = MODULA_MIDI_DEFAULT_CHANNEL};
+    explicit_input = restore_once = false;
     published_inputs = (modula_midi_inputs){0};
     input_change = (modula_midi_change_status){ .requested_port = -1, .active_port = input };
     requested_revision = 0;
@@ -922,6 +1035,8 @@ bool win_midi_request_input(uint32_t revision, int port) {
                     input_change.result != MODULA_MIDI_CHANGE_PENDING &&
                     input_change.result != MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED;
     if (accepted) {
+        explicit_input = true;
+        restore_once = false;
         requested_revision = revision;
         input_change.requested_port = port;
         input_change.result = MODULA_MIDI_CHANGE_PENDING;
@@ -935,6 +1050,7 @@ bool win_midi_request_input(uint32_t revision, int port) {
 bool win_midi_read_input_change(modula_midi_change_status *status, modula_midi_inputs *inputs) {
     if (!status || !TryAcquireSRWLockShared(&inputs_lock)) return false;
     *status = input_change;
+    status->settings_failed = preferences.failed;
     LONG session = read_counter(&running);
     status->ready = (session & SESSION_READY) != 0;
     if (status->active_port >= 0)

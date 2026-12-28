@@ -168,6 +168,8 @@ try {
         foreach ($config in 'debug', 'release') {
             Invoke-ValidationStep $run "noju-$config" $python @('tools/test_noju_controls.py', $config) @(
                 '^PASS: NO-JU and NO-55 RGB332, PANIC touch, MIDI pulses, losses and review$',
+                '^PASS: MIDI settings coalesce across stalled storage, Save, Program Change, Revert and PANIC$',
+                '^PASS: blocked MIDI write coalesced to device B channel 2 after disconnect$',
                 '^PASS: PANIC during blocked Save$', '^PASS: WinMM scenario --panic-fence$',
                 '^PASS: circular 128 slots, numeric and duplicate name lookup$',
                 '^PASS: Save completion survives MIDI before LVGL read$',
@@ -177,7 +179,7 @@ try {
             ) -Requires "windows-$config"
         }
         Invoke-ValidationStep $run 'windows-shutdown' $python @('tools/test_windows_display_shutdown.py') @(
-            '^preset-stall: exit 1 .*teardown verified$', '^normal: exit 0 ', '^midi-retention-wait-failure: exit 77 .*retention backoff verified$'
+            '^preset-stall: exit 1 .*teardown verified$', '^settings-stall: exit 1 .*teardown verified$', '^normal: exit 0 ', '^midi-retention-wait-failure: exit 77 .*retention backoff verified$'
         ) -Requires @($debugBuild, $releaseBuild)
         $coverageArgs = $psFlags + 'tools/Measure-WindowsCoverage.ps1'
         $smoke = '^OK$'

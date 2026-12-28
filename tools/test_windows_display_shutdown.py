@@ -43,6 +43,7 @@ def run():
 
     cases = (
         ("preset-stall", True, b"Preset storage shutdown unconfirmed"),
+        ("settings-stall", True, b"Preset storage shutdown unconfirmed"),
         ("normal", True, b""),
         ("texture-fault", True, b"Cannot lock display texture: injected texture lock failure"),
         ("delayed-readiness", True, b""),
@@ -65,7 +66,7 @@ def run():
         command = [str(exe), "--native-midi-test"]
         if name.startswith("midi-"):
             command += ["--midi-out", "0"]
-        stalled = name == "preset-stall"
+        stalled = name in ("preset-stall", "settings-stall")
         if stalled:
             command = [str(exe), "--native-midi", "--midi-out", "0"]
         with tempfile.TemporaryDirectory() as bank:
@@ -97,6 +98,8 @@ def run():
             markers.extend((b"Shutdown before drain: 0/6",
                             error, b"Silent through storage timeout", b"Worker joined and durable Save verified",
                             b"Retained instrument unloaded"))
+            if name == "settings-stall":
+                assert output.count(b"Durable Omni verified after settings stall") == 1, output
             for item in (b"Worker joined", b"Retained instrument unloaded", b"Audio teardown complete",
                          b"Display teardown complete", error):
                 assert output.count(item) == 1, output

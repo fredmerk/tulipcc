@@ -79,7 +79,7 @@ try {
     $midi = Join-Path $focused 'win-midi.exe'
     $module = Join-Path $focused 'module.exe'
     $flags = @('-O0', '-g', '--coverage', '-fprofile-update=atomic', '-Wall', '-Wextra', '-Werror')
-    Invoke-Checked $gcc ($flags + @('-std=c11', 'tools/test_win_midi.c', '-o', $midi, '-lwinmm', '-luser32'))
+    Invoke-Checked $gcc ($flags + @('-std=c11', 'tools/test_win_midi.c', 'tulip/shared/modula/midi_settings.c', '-o', $midi, '-lwinmm', '-luser32'))
     Invoke-Checked $gcc ($flags + @('-std=c11', 'tools/test_modula_module.c', 'tulip/shared/modula/module.c', '-o', $module))
     $smokeResult = if ($SkipAudioReason) { '^OK \(skipped=2\)$' } else { '^OK$' }
     Invoke-Test 'windows-smoke' $python @('tools/test_windows.py') @('^Ran 7 tests in ', $smokeResult)

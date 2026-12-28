@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "preset.h"
+#include "record.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -14,20 +15,10 @@ static bool configured(const preset_bank *b) {
            (!b->store || (b->store->read && b->store->replace));
 }
 
-static void put32(uint8_t *p, uint32_t x) {
-    for (unsigned i = 0; i < 4; ++i) p[i] = (uint8_t)(x >> (8 * i));
-}
-
-static uint32_t checksum(const uint8_t *p, size_t n) {
-    uint32_t hash = 2166136261u;
-    while (n--) hash = (hash ^ *p++) * 16777619u;
-    return hash;
-}
-
 static void header(const preset_bank *b, unsigned key, uint8_t *p, char *name) {
     snprintf(name, NAME, "p%08lx-%03u", (unsigned long)b->identity, key);
     p[0] = 'M'; p[1] = 'P'; p[2] = 1; p[3] = (uint8_t)key;
-    put32(p + 4, b->identity);
+    record_put32(p + 4, b->identity);
     p[8] = (uint8_t)b->schema;
     p[9] = (uint8_t)(b->schema >> 8);
     p[10] = (uint8_t)b->size;
@@ -55,7 +46,7 @@ static preset_result read_file(const preset_bank *b, unsigned key, uint8_t *data
     }
     if (memcmp(expected, bytes, HEADER)) return PRESET_INCOMPATIBLE;
     if (n != (size_t)HEADER + expected[11] + CHECK) return PRESET_CORRUPT;
-    put32(check, checksum(bytes, n - CHECK));
+    record_put32(check, record_checksum(bytes, n - CHECK));
     if (memcmp(check, bytes + n - CHECK, CHECK)) return PRESET_CORRUPT;
     if (legacy) memset(data, 0, b->size);
     memcpy(data, bytes + HEADER, expected[11]);
@@ -69,7 +60,7 @@ static bool write_file(const preset_bank *b, unsigned key, const uint8_t *data) 
     header(b, key, bytes, name);
     size_t length = bytes[11];
     memcpy(bytes + HEADER, data, length);
-    put32(bytes + HEADER + length, checksum(bytes, HEADER + length));
+    record_put32(bytes + HEADER + length, record_checksum(bytes, HEADER + length));
     return b->store->replace(name, bytes, HEADER + length + CHECK);
 }
 

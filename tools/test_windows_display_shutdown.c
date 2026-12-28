@@ -43,6 +43,10 @@ static bool case_is(const char *name) {
 
 // Run the native MIDI entry point with the normal owner, simulated audio
 // callback and an isolated bank. Hold publication across the real stop timeout.
+static bool stalled_save(void) {
+    return case_is("preset-stall") || case_is("settings-stall");
+}
+
 static HANDLE publishing, resume_write, writer;
 static const preset_store *disk;
 static unsigned commits, drains, unloads;
@@ -52,7 +56,8 @@ bool __real_win_noju_started(void);
 bool __real_win_noju_stop(DWORD timeout);
 
 static bool delayed_write(const char *name, const uint8_t *data, size_t size) {
-    if (strstr(name, "-128") && publishing) {
+    bool block = case_is("settings-stall") ? !strcmp(name, MIDI_SETTINGS_FILE) : strstr(name, "-128") != NULL;
+    if (block && publishing) {
         assert(!writer);
         writer = OpenThread(SYNCHRONIZE, FALSE, GetCurrentThreadId());
         assert(writer && SetEvent(publishing));
@@ -63,12 +68,16 @@ static bool delayed_write(const char *name, const uint8_t *data, size_t size) {
 }
 
 const preset_store *__wrap_native_preset_store(const wchar_t *directory) {
-    if (!case_is("preset-stall")) return __real_native_preset_store(directory);
+    if (!stalled_save()) return __real_native_preset_store(directory);
     _set_error_mode(_OUT_TO_STDERR);
     const wchar_t *bank = _wgetenv(L"MODULA_TEST_BANK");
     assert(bank);
     disk = __real_native_preset_store(bank);
     assert(disk);
+    if (case_is("settings-stall")) {
+        midi_settings saved = {.channel = 16};
+        assert(midi_settings_write(disk, &saved));
+    }
     static preset_store store;
     store = (preset_store){disk->read, delayed_write};
     return &store;
@@ -84,7 +93,7 @@ static bool pcm_audible(void) {
 
 bool __wrap_win_noju_started(void) {
     bool started = __real_win_noju_started();
-    if (!case_is("preset-stall")) return started;
+    if (!stalled_save()) return started;
     assert(started && win_midi_is_ready());
     // Advance the native startup bleep before attributing PCM to NOJU.
     for (unsigned i = 0; i < 400; ++i) pcm_audible();
@@ -94,6 +103,12 @@ bool __wrap_win_noju_started(void) {
     win_noju_service();
     noju_control_snapshot state;
     assert(win_noju_read(0, &state) && state.edited && state.values[2] == 31);
+    if (case_is("settings-stall")) {
+        assert(win_midi_channel() == 16);
+        win_midi_request_channel(0);
+        win_midi_service_channel();
+        assert(win_midi_channel() == 0);
+    }
     uint8_t notes[][3] = {{0x90,60,100}, {0xb0,64,127}, {0x80,60,0}, {0x90,67,100}};
     for (unsigned i = 0; i < 4; ++i) {
         tulip_win_midi_route(notes[i], 3);
@@ -115,7 +130,7 @@ bool __wrap_win_noju_started(void) {
 }
 
 bool __wrap_win_noju_stop(DWORD timeout) {
-    if (!case_is("preset-stall")) return __real_win_noju_stop(timeout);
+    if (!stalled_save()) return __real_win_noju_stop(timeout);
     bool retry = GetCurrentThreadId() == test_main_thread;
     assert(!win_midi_is_ready() && !win_midi_refresh_inputs());
     if (!retry) {
@@ -150,6 +165,11 @@ bool __wrap_win_noju_stop(DWORD timeout) {
     modula_noju_entry(64, &entry); // Session detached, read back through the disk catalog.
     assert(entry.status == PRESET_OK && !strcmp(entry.name, "Shutdown"));
     assert(CloseHandle(writer) && CloseHandle(publishing) && CloseHandle(resume_write));
+    if (case_is("settings-stall")) {
+        midi_settings saved;
+        assert(midi_settings_load(disk, &saved) == PRESET_OK && !saved.channel && !saved.id[0]);
+        puts("Durable Omni verified after settings stall");
+    }
     puts("Worker joined and durable Save verified");
     return true;
 }
@@ -329,7 +349,7 @@ modula_module_result __wrap_modula_module_activate(void) {
 
 modula_module_result __wrap_modula_module_unload(void) {
     modula_module_result result = __real_modula_module_unload();
-    if (case_is("preset-stall")) {
+    if (stalled_save()) {
         assert(result == MODULA_MODULE_OK && ++unloads == 1);
         puts("Retained instrument unloaded");
     }
@@ -356,7 +376,7 @@ int __wrap_SDL_LockTexture(SDL_Texture *texture, const SDL_Rect *rect, void **pi
 }
 
 void __wrap_amy_stop(void) {
-    if (case_is("preset-stall")) assert(unloads == 1 && !audio_torn_down);
+    if (stalled_save()) assert(unloads == 1 && !audio_torn_down);
     __real_amy_stop();
     assert(!amy_global.running && !amy_global.delta_queue);
     puts("Audio teardown complete");

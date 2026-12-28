@@ -26,7 +26,8 @@ typedef struct {
     int requested_port, active_port;
     uint32_t active_revision; /* Catalog that acknowledged the indexed selection, if known. */
     modula_midi_input_state active_state;
-    bool ready;
+    bool ready, preferred_available, settings_failed;
+    char preferred[MODULA_MIDI_NAME_BYTES];
 } modula_midi_change_status;
 
 /* Ordinals describe this scan only. Names are NUL-terminated UTF-8.
@@ -35,6 +36,7 @@ typedef struct {
 typedef struct {
     uint32_t revision;
     unsigned total;
+    uint32_t blocked; // Rows without a unique usable identity
     char names[MODULA_MIDI_INPUT_LIMIT][MODULA_MIDI_NAME_BYTES];
     char active_name[MODULA_MIDI_NAME_BYTES];
 } modula_midi_inputs;

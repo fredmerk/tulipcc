@@ -16,6 +16,7 @@ static uint32_t generation, acknowledged;
 static preset_session storage;
 static preset_job job;
 static bool attached, remember_failed;
+static bool worker_active, writing_midi, prefer_preset;
 static uint32_t save_token, save_completed;
 static preset_result save_result;
 
@@ -81,13 +82,16 @@ static void apply_parameter(noju_control_request *request, noju_control_snapshot
 }
 
 bool win_noju_started(void) {
-    if (attached) return false;
-    if (modula_noju_session(&storage)) {
+    if (worker_active) return false;
+    attached = modula_noju_session(&storage);
+    if (attached || win_midi_settings_enabled()) {
         if (!preset_worker_start(wake)) {
-            modula_noju_session(NULL);
+            if (attached) modula_noju_session(NULL);
+            attached = false;
             return false;
         }
-        attached = true;
+        worker_active = true;
+        prefer_preset = false;
     }
     remember_failed = false;
     save_completed = 0;
@@ -109,6 +113,13 @@ bool win_noju_started(void) {
 }
 
 static void finish_job(void) {
+    if (writing_midi) {
+        win_midi_finish_settings();
+        writing_midi = false;
+        prefer_preset = true;
+        return;
+    }
+    prefer_preset = false;
     noju_control_snapshot state = published;
     if (job.save) {
         modula_noju_saved(&job);
@@ -128,21 +139,29 @@ static void finish_job(void) {
     publish(&state);
 }
 
+static void write_preset(void) {
+    preset_execute(&job);
+}
+
+// Alternate ready sources. Only one job can borrow the shared worker.
 static void dispatch(void) {
-    while (attached && preset_dispatch(&storage, &job)) {
-        if (preset_worker_send(&job)) return;
-        job.result = PRESET_IO;
+    while (worker_active && !storage.active && !writing_midi) {
+        bool preset_ready = attached && (storage.target != PRESET_NONE || storage.remember != PRESET_NONE);
+        if (!prefer_preset || !preset_ready) writing_midi = win_midi_stage_settings();
+        if (!writing_midi && (!preset_ready || !preset_dispatch(&storage, &job))) return;
+        if (preset_worker_send(writing_midi ? win_midi_write_settings : write_preset)) return;
+        if (!writing_midi) job.result = PRESET_IO;
         finish_job();
     }
 }
 
 bool win_noju_stop(DWORD timeout_ms) {
-    if (!attached) return true;
-    storage.stopping = true;
+    if (!worker_active) return true;
+    if (attached) storage.stopping = true;
     // No AMY or mailbox lock while draining a job and the last selection.
     DWORD start = GetTickCount();
     dispatch();
-    while (storage.active) {
+    while (storage.active || writing_midi) {
         DWORD elapsed = GetTickCount() - start;
         if (!preset_worker_take(elapsed < timeout_ms ? timeout_ms - elapsed : 0)) return false;
         finish_job();
@@ -153,8 +172,8 @@ bool win_noju_stop(DWORD timeout_ms) {
     if (save_result != PRESET_OK || remember_failed)
         fprintf(stderr, "Preset persistence failed before shutdown (save=%d selection=%d)\n",
                 save_result, remember_failed);
-    modula_noju_session(NULL);
-    attached = false;
+    if (attached) modula_noju_session(NULL);
+    worker_active = attached = false;
     return true;
 }
 
@@ -211,14 +230,12 @@ void win_noju_service(void) {
     pending = (noju_control_request){0};
     ReleaseSRWLockExclusive(&mailbox_lock);
     tulip_win_amy_control_lock();
-    bool complete = attached && storage.active && preset_worker_take(0);
+    bool complete = worker_active && (storage.active || writing_midi) && preset_worker_take(0);
     bool empty = !request.edits && !request.filter_mask && !request.filters &&
                  !request.recall && request.operation == NOJU_LOAD;
     noju_control_snapshot snapshot = {0};
-    if (complete) {
-        finish_job();
-        dispatch();
-    }
+    if (complete) finish_job();
+    dispatch();
     if (empty) {
         tulip_win_amy_control_unlock();
         return;

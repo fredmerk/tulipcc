@@ -24,7 +24,7 @@ class WinMmCliTests(unittest.TestCase):
         for binary, flags in ((cls.ordinary, []), (cls.baseline, ["-DWIN_MIDI_BASELINE"])):
             subprocess.run([
                 str(toolchain.resolve() / "gcc.exe"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                *flags, "tools/test_win_midi.c", "-o", str(binary), "-lwinmm", "-luser32",
+                *flags, "tools/test_win_midi.c", "tulip/shared/modula/midi_settings.c", "-o", str(binary), "-lwinmm", "-luser32",
             ], cwd=ROOT, env=cls.env, check=True, timeout=30)
 
     def invoke(self, binary, *args):
@@ -48,6 +48,7 @@ class WinMmCliTests(unittest.TestCase):
     def test_default(self):
         result = self.invoke(self.ordinary)
         self.assertEqual(result.returncode, 0, result)
+        self.assertIn(b"PASS: MIDI preference validation, unique restore, override, removal, clear and failure", result.stdout)
         self.assertEqual(result.stdout.splitlines()[-1], b"PASS: WinMM scenario default")
 
     def test_standalone_opt_in(self):

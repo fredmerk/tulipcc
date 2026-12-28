@@ -3,7 +3,7 @@
 
 /* One writer, one reader. The platform event/notification publishes current,
  * and the completion event/semaphore hands back the result and snapshot. */
-static preset_job *current;
+static void (*current)(void);
 static bool stopping;
 #ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
@@ -23,7 +23,7 @@ static void run(void *unused) {
             vTaskDelete(NULL);
             return;
         }
-        preset_execute(current);
+        current();
         xSemaphoreGive(done);
         xTaskNotify(owner, 0, eNoAction);
     }
@@ -37,7 +37,7 @@ bool preset_worker_start(void *owner_event) {
     return done && xTaskCreatePinnedToCore(run, "preset", 4096, NULL, 1, &worker, 0) == pdPASS;
 }
 
-bool preset_worker_send(preset_job *job) {
+bool preset_worker_send(void (*job)(void)) {
     current = job;
     return xTaskNotifyGive(worker) == pdPASS;
 }
@@ -60,7 +60,7 @@ static HANDLE worker, ready, done, owner;
 static DWORD WINAPI run(void *unused) {
     (void)unused;
     while (WaitForSingleObject(ready, INFINITE) == WAIT_OBJECT_0 && current) {
-        preset_execute(current);
+        current();
         SetEvent(done);
         SetEvent(owner);
     }
@@ -87,7 +87,7 @@ bool preset_worker_start(void *owner_event) {
     return worker != NULL;
 }
 
-bool preset_worker_send(preset_job *job) {
+bool preset_worker_send(void (*job)(void)) {
     current = job;
     return SetEvent(ready) != 0;
 }

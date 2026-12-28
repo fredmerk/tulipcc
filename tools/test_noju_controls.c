@@ -864,6 +864,8 @@ static void program(unsigned slot) {
 
 static const preset_store *disk;
 static LONG fail_catalog;
+static bool settings_barrier;
+static unsigned settings_count, first_channel;
 static DWORD storage_thread;
 static volatile LONG allocation_thread;
 static volatile LONG allocations;
@@ -892,7 +894,15 @@ static preset_result timed_read(const char *key, uint8_t *p, size_t cap, size_t 
 
 static bool timed_write(const char *key, const uint8_t *p, size_t n) {
     check_storage_thread();
-    if (strstr(key, "-128") && writing) {
+    if (settings_barrier && !strcmp(key, MIDI_SETTINGS_FILE)) {
+        if (!settings_count++) {
+            storage_thread = GetCurrentThreadId();
+            assert(SetEvent(writing));
+            assert(WaitForSingleObject(resume_write, 5000) == WAIT_OBJECT_0);
+            first_channel = p[3];
+            return false; // Stale failure must leave the latest choice queued.
+        }
+    } else if (!settings_barrier && strstr(key, "-128") && writing) {
         storage_thread = GetCurrentThreadId();
         assert(SetEvent(writing));
         assert(WaitForSingleObject(resume_write, 5000) == WAIT_OBJECT_0);
@@ -1424,6 +1434,80 @@ static void test_async_save(void) {
     puts("PASS: asynchronous Save, edited reference, MIDI switch, retained stop and restart");
 }
 
+static void test_midi_storage(const preset_store *store) {
+    assert(modula_noju_program(0) == NOJU_RECALL_OK);
+    render(40);
+    assert(!audible_block() && instrument_idle());
+    midi_settings persisted = {.channel = 14};
+    assert(midi_settings_write(disk, &persisted));
+    LARGE_INTEGER start = now();
+    assert(win_midi_load_settings(store, owner_wake) == win_midi_channel());
+    printf("MIDI settings startup %.2f us, value %u bytes\n", elapsed_us(start), (unsigned)sizeof(persisted));
+    DWORD before, active, after;
+    assert(GetProcessHandleCount(GetCurrentProcess(), &before));
+    assert(win_noju_started());
+    assert(GetProcessHandleCount(GetCurrentProcess(), &active));
+    writing = CreateEvent(NULL, TRUE, FALSE, NULL);
+    resume_write = CreateEvent(NULL, TRUE, FALSE, NULL);
+    assert(writing && resume_write);
+    settings_barrier = true;
+    InterlockedExchange(&allocation_thread, (LONG)GetCurrentThreadId());
+    InterlockedExchange(&allocations, 0);
+    start = now();
+    win_midi_request_channel(0);
+    win_midi_service_channel();
+    win_noju_service();
+    double submit = elapsed_us(start);
+    assert(!allocations && win_midi_channel() == 0);
+    assert(WaitForSingleObject(writing, 2000) == WAIT_OBJECT_0 && storage_thread != GetCurrentThreadId());
+    puts("MIDI settings stalled, paced replay");
+    replay_pedal(true);
+    InterlockedExchange(&allocation_thread, 0);
+    win_midi_request_panic();
+    win_midi_service_channel();
+    assert(!audible_block());
+    noju_control_request edit = {.edits = 4, .values = {[2] = 34}, .token = 800};
+    win_noju_submit(&edit);
+    win_noju_service();
+    noju_control_snapshot state = snapshot();
+    assert(state.edited);
+    noju_control_request save = {.operation = NOJU_SAVE, .token = 801, .recall = 64,
+        .generation = state.generation, .source_revision = state.revision,
+        .name = "Independent", .overwrite = true};
+    win_noju_submit(&save);
+    win_noju_service();
+    assert(snapshot().saving);
+    uint8_t program[] = {0xcd, 3};
+    tulip_win_midi_route(program, 2);
+    assert(snapshot().preset == NOJU_PRESET_PAD && snapshot().saving);
+    noju_control_request revert = {.operation = NOJU_RESET, .recall = NOJU_PRESET_PAD, .token = 802};
+    win_noju_submit(&revert);
+    win_noju_service();
+    assert(snapshot().recall_result == NOJU_RECALL_OK && !win_midi_channel());
+    for (unsigned c = 1; c <= 16; ++c) {
+        win_midi_request_channel(c);
+        win_midi_service_channel();
+        win_noju_service();
+        assert(win_midi_channel() == c);
+    }
+    assert(snapshot().saving && !win_noju_stop(10));
+    SetEvent(resume_write);
+    assert(win_noju_stop(2000));
+    assert(settings_count == 2 && first_channel == 0 && win_midi_channel() == 16);
+    state = snapshot();
+    assert(state.save_completed == 801 && state.save_result == PRESET_OK && state.preset == NOJU_PRESET_PAD);
+    CloseHandle(writing);
+    CloseHandle(resume_write);
+    writing = resume_write = NULL;
+    storage_thread = 0;
+    settings_barrier = false;
+    assert(GetProcessHandleCount(GetCurrentProcess(), &after));
+    assert(midi_settings_load(disk, &persisted) == PRESET_OK && persisted.channel == 16 && !persisted.id[0]);
+    assert(modula_noju_program(64) == NOJU_RECALL_OK && !strcmp(modula_noju_name(), "Independent"));
+    printf("MIDI settings submit %.2f us, handles %lu/%lu/%lu, writes %u\n", submit, before, active, after, settings_count);
+    puts("PASS: MIDI settings coalesce across stalled storage, Save, Program Change, Revert and PANIC");
+}
+
 static void test_invalid_requests(void) {
     const noju_control_request bad[] = {
         {.edits = 1 | NOJU_MASTER_EDIT, .master = 256, .values = {23}},
@@ -1604,6 +1688,7 @@ int main(void) {
     join(owner_stop, owner);
     test_save_then_midi();
     test_async_save();
+    test_midi_storage(&timed);
     assert(win_noju_stop(2000));
     printf("Storage total %u reads %.2f us, %u writes %.2f us\n", reads, read_us, writes, write_us);
     win_midi_bind_control(NULL);
@@ -1618,6 +1703,9 @@ int main(void) {
         swprintf(path, MAX_PATH, L"%ls\\p4e4f4a55-%03u", directory, key);
         assert(DeleteFileW(path));
     }
+    wchar_t settings_path[MAX_PATH];
+    swprintf(settings_path, MAX_PATH, L"%ls\\%hs", directory, MIDI_SETTINGS_FILE);
+    assert(DeleteFileW(settings_path));
     assert(RemoveDirectoryW(directory));
     lv_deinit();
     display_teardown();
