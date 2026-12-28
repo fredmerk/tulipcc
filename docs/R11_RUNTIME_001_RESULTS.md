@@ -2,7 +2,45 @@
 
 [Issue #23](https://github.com/fredmerk/tulipcc/issues/23) · [Execution model](architecture/EXECUTION_MODEL.md) · [R11 gates](TECHNICAL_DEBT.md#r11-hardware-qualification-and-activation)
 
-**Review candidate.** Modula 0.0.0-dev, Windows x86-64 and TULIP4_R11 offline. Fast-forwarded to accepted main `f808660587b35439f0d7be438c02e10c474e5d24`. Production changes tested at `783135d7a74a5b2dcea8c089c80bbd6d58b95d23`, tracked tree clean, QA dirty flag true for unrelated untracked editor settings. AMY `a3bd14b6c6594ac01ee075e30e07c511bb89c471`, IDF 5.4.1, Xtensa GCC 14.2.0, Windows GCC 15.2.0. No device operation, activation, package refresh or deployment.
+**Review candidate.** See [conditional review follow-up](#conditional-review-follow-up) for the current revisions and results. Initial campaign below. Modula 0.0.0-dev, Windows x86-64 and TULIP4_R11 offline. Fast-forwarded to accepted main `f808660587b35439f0d7be438c02e10c474e5d24`. Production changes tested at `783135d7a74a5b2dcea8c089c80bbd6d58b95d23`, tracked tree clean, QA dirty flag true for unrelated untracked editor settings. AMY `a3bd14b6c6594ac01ee075e30e07c511bb89c471`, IDF 5.4.1, Xtensa GCC 14.2.0, Windows GCC 15.2.0. No device operation, activation, package refresh or deployment.
+
+## Conditional review follow-up
+
+[Owner review](https://github.com/fredmerk/tulipcc/issues/23#issuecomment-8150709086) of `ea7be3fea3fec37592897537a51d1105e3e78881`. Both concerns reproduced against that production code. This section supersedes the initial measurements below for the affected paths only. Same branch, version, pins, Windows host and offline R11 profiles. No Full rerun or hardware operation.
+
+### Second fault before confirmation
+
+The [backend regression](../tools/test_esp32_amy/test_native_main.inc) trips overload on the fill task. The test instrument consumes its RAM selection on successful activation, then synchronously waits for the actual short-write error notification before returning control to the owner's health check. On the reviewed code the second restart missed RAM activation. A supplemental local replay linked the Windows Debug AMY/NOJU objects to native_main and native_audio with an offline backend adapter, injecting I/O failure at the first post-activation status check. The real engine replay showed storage calls increasing from one to two and dirty becoming false.
+
+[The owner](../tulip/esp32s3/native_audio.c) now re-arms the existing selection before releasing any active instance on a backend fault. This deliberately preserves the RAM sound across fault types. Normal startup, ordinary recall and explicit stop are unchanged. No extra snapshot or state. The retry passed with OVERLOAD retained as first cause, I/O visible during the failed attempt, and a third fault exhausting the original two-restart budget.
+
+The [real engine regression](../tools/test_amy_core.c) exercises a second RAM activation with a storage spy. It verifies the selected slot, pan 17, latent width 37, dirty status, all 36 assignments, silence for 128 blocks, fresh Note On/Off, silent tail and an unchanged saved reference after undoing only the edits. PCM signature remained 15619133151748857004. The supplemental owner replay now kept one storage call throughout. Repeating with a named user sound in slot 127 kept the name, selection and dirty state, four storage calls before and after recovery, and the original saved targets 12 and 26. This supplemental check used a disposable host store.
+
+### UI failure after terminal audio
+
+Both new late-fault cases originally reached the parked main task without observing the UI failure. [Main](../tulip/esp32s3/native_main.c) now shares the audio-off notification wait after terminal audio recovery. A stale backend wake cannot trigger cleanup. The first sticky UI error wakes the owner and is reported separately from the original audio cause. The terminal path checks existing audio ownership without another stop attempt or budget reset.
+
+- After two restarts and terminal release, a stale wake followed by coalesced UI notifications reported ESP_ERR_NO_MEM (257) and the earlier I/O fault (-16). Exactly one UI shutdown and platform cleanup ran, with both volumes unmounted.
+- With a stalled renderer and all three release attempts consumed, the same UI error and the initial timeout (-14) were recorded. The owner retained the instrument, tasks, core, storage and platform. No UI teardown or automatic retry. Only the fixture released the barrier and performed explicit final cleanup.
+
+### Focused verification
+
+Production and real-engine checks at `f64c933738e24619d3076193e20d2a4be006c9ac`. Pre-existing untracked editor settings remained. An initial local launcher quoting error stopped before running tests. The corrected launcher reused the existing Invoke-ValidationStep checks. Run `2b53d503-13eb-463d-851f-c3b6d26342c1` passed amy-core (4.18 s) and both R11 builds (50.86 s and 46.46 s). The first esp-host-audio run failed because the new mock intercepted an unrelated timed legacy wait. Scoped injection to main scenarios only. The complete affected step passed in 54.23 s, 45 UI/startup cases and 17 backend invocations, all ten required markers exactly once, no skips (run `16203265-79f6-413b-84fd-6c0ee6e73b1b`). The test-only edit was present during the rerun and committed unchanged at `4d1366009b5bf7c4feb7e3c7bcaf6d5f04637549`. No production input changed during these checks. Other results use the previously accepted profile record below.
+
+```powershell
+python -B tools/test_esp32_amy.py main-mixed main-late-ui main-late-retained
+python -B tools/test_esp32_amy.py
+python -B tools/test_amy_core.py
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Tulip.ps1 -Native
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Tulip.ps1 -Native -NativeAudio -NativeValidation -NativeQualification -NativeScanout DIRECT_PSRAM -ValidationWorkload LOCAL
+```
+
+| Offline R11 | BIN bytes | Change vs reviewed / main | ELF text / data / bss | Change vs reviewed |
+|---|---:|---:|---:|---:|
+| BACKGROUND_ONLY audio off | 1,176,912 | -16 / +736 | 545314 / 631488 / 1773377 | -8 / 0 / 0 |
+| DIRECT_PSRAM LOCAL qualification | 1,188,080 | +48 / +1,072 | 554086 / 633884 / 1778057 | +52 / 0 / 0 |
+
+The two production files changed by 24 insertions and 10 deletions. No added task, queue, polling, storage format, dependency or retry budget. Respective bootloader, table and effective SDK configuration hashes match the previous builds. Earlier warnings and physical limits remain open. No integration or activation approval is implied.
 
 ## Reproduction and decision
 
