@@ -87,7 +87,8 @@ def run():
         [], ["pm-retain"], ["native-pm-retain"], ["main-runtime"],
         ["main-start-failure"], ["main-start-retained"], ["main-start-ambiguous"],
         ["main-runtime-retained"], ["main-restart-failure"],
-        ["main-overload"], ["main-ui"], ["main-ui-retain"], ["main-ui-recovery"], ["main-ui-stall"])
+        ["main-overload"], ["main-ui"], ["main-ui-retain"], ["main-ui-recovery"], ["main-ui-stall"],
+        ["main-mixed"], ["main-late-ui"], ["main-late-retained"])
     for args in cases:
         subprocess.run([str(executable), *args], env=env, check=True, timeout=90)
 

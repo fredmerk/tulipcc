@@ -2097,6 +2097,25 @@ static void test_runtime_reset(void) {
     assert_parameter_target(NOJU_PARAM_TONE_A_PAN, 17);
     assert_parameter_target(NOJU_PARAM_TONE_B_PULSE_WIDTH, 37);
     assert(storage_calls == calls);
+
+    // Mirror the owner's second fault after successful activation consumed
+    // the slot. A fallback to ordinary activation would read this store.
+    static const preset_store store = {bank_read, bank_replace};
+    modula_noju_storage(&store);
+    modula_noju_resume_on_activation(true);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(storage_calls == calls && modula_noju_current_preset() == NOJU_PRESET_INIT);
+    assert(modula_noju_is_edited());
+    assert_parameter_target(NOJU_PARAM_TONE_A_PAN, 17);
+    assert_parameter_target(NOJU_PARAM_TONE_B_PULSE_WIDTH, 37);
+    modula_noju_storage(NULL);
     uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
     assert(instrument_get_num_voices(1, voices) == NOJU_VOICE_COUNT);
     for (unsigned i = 0; i < NOJU_VOICE_COUNT; ++i)
@@ -2110,6 +2129,11 @@ static void test_runtime_reset(void) {
     uint64_t hash = noju_signature();
     const int16_t *tail = amy_simple_fill_buffer();
     for (unsigned j = 0; j < AMY_BLOCK_SIZE * AMY_NCHANS; ++j) assert(!tail[j]);
+    // Restoring just the two edits must match the original saved reference.
+    assert(set_parameter(NOJU_PARAM_TONE_A_PAN, modula_noju_initial(NOJU_PARAM_TONE_A_PAN)) == NOJU_PARAM_OK);
+    assert(set_parameter(NOJU_PARAM_TONE_B_PULSE_WIDTH, modula_noju_initial(NOJU_PARAM_TONE_B_PULSE_WIDTH)) == NOJU_PARAM_OK);
+    assert(!modula_noju_is_edited() && storage_calls == calls);
+    puts("PASS: second RAM activation, latent edit and saved reference");
     printf("PASS: overload cold recovery %.2f us with failed activation, heap %zu, fresh PCM %llu\n",
            (b.QuadPart-a.QuadPart)*us, live_bytes, (unsigned long long)hash);
     assert(modula_module_deactivate() == MODULA_MODULE_OK);

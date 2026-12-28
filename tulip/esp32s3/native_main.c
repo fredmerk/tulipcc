@@ -67,14 +67,18 @@ static bool release_audio(amy_err_t result) {
 
 // No independent user controls on R11 yet. A terminal UI fault takes
 // priority over a simultaneous audio restart. Never restart the panel.
-static void terminal_ui(void) {
+static void terminal_ui(bool audio_terminal) {
     esp_err_t cause = native_ui_fault();
     (void)modula_platform_report_startup(MODULA_STARTUP_DISPLAY, cause);
     bool audio_released = true;
     int audio_fault = 0;
 #ifdef MODULA_NATIVE_AUDIO
     audio_fault = native_audio_first_fault();
-    audio_released = release_audio(amy_esp_audio_fault());
+    // A terminal backend has already spent its budget or lost ownership.
+    audio_released = audio_terminal ? native_audio_get_state() == NATIVE_AUDIO_STOPPED
+                                    : release_audio(amy_esp_audio_fault());
+#else
+    (void)audio_terminal;
 #endif
     bool released = audio_released && native_ui_shutdown();
     native_ui_status ui = native_ui_get_status();
@@ -85,18 +89,25 @@ static void terminal_ui(void) {
         (void)modula_platform_cleanup_failed_startup();
 }
 
+// The main task still owns the UI after audio recovery ends. Notifications
+// can include a stale backend bit, so only the sticky UI error ends the wait.
+static void supervise_ui_only(void) {
+    while (native_ui_fault() == ESP_OK) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    terminal_ui(true);
+}
+
 #ifdef MODULA_NATIVE_AUDIO
 static void own_audio(void) {
     TickType_t wait = audio_healthy_wait;
     for (;;) {
         if (native_ui_fault() != ESP_OK) {
-            terminal_ui();
+            terminal_ui(false);
             return;
         }
         uint32_t events = 0;
         BaseType_t notified = xTaskNotifyWait(0, AUDIO_FAULT_BIT, &events, wait);
         if (native_ui_fault() != ESP_OK) {
-            terminal_ui();
+            terminal_ui(false);
             return;
         }
         if (notified == pdTRUE && !(events & AUDIO_FAULT_BIT)) continue;
@@ -139,16 +150,18 @@ static void own_audio(void) {
                result, (int)native_audio_get_state(), native_audio_first_fault(),
                (unsigned)esp_timer_get_time() - recovery_start);
 #endif
+        bool ended = result == NATIVE_AUDIO_ERR_TERMINAL || result == AMY_ESP_ERR_DRIVER_STATE;
         if (native_ui_fault() != ESP_OK) {
-            terminal_ui();
+            terminal_ui(ended);
             return;
         }
-        if (result == NATIVE_AUDIO_ERR_TERMINAL || result == AMY_ESP_ERR_DRIVER_STATE) break;
+        if (ended) break;
         wait = result == AMY_OK ? audio_healthy_wait : pdMS_TO_TICKS(AUDIO_RETRY_MS);
     }
     printf("Native audio recovery ended after fault %d (%s)\n", native_audio_first_fault(),
            native_audio_get_state() == NATIVE_AUDIO_RETAINED ? "resources retained" : "released");
     (void)modula_platform_report_startup(MODULA_STARTUP_AUDIO, ESP_FAIL);
+    supervise_ui_only();
 }
 #endif
 
@@ -221,7 +234,7 @@ void app_main(void) {
 #endif
     esp_err_t result = start_native();
     if (result == ESP_OK && native_ui_fault() != ESP_OK) {
-        terminal_ui();
+        terminal_ui(false);
     } else if (result == ESP_OK) {
 #ifdef MODULA_NATIVE_AUDIO
         puts("Modula platform, storage, display, touch and audio ready. Remaining startup pending.");
@@ -234,8 +247,7 @@ void app_main(void) {
         own_audio();
 #else
         puts("Modula platform, storage, display and touch ready. Remaining startup pending.");
-        while (native_ui_fault() == ESP_OK) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        terminal_ui();
+        supervise_ui_only();
 #endif
     } else {
         printf("Modula startup failed (%d)\n", result);

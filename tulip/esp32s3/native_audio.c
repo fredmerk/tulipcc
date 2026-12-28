@@ -143,7 +143,9 @@ amy_err_t native_audio_recover(void) {
         first_fault = fault;
         printf("Native audio fault %d; releasing audio\n", fault);
     }
-    if (state == NATIVE_AUDIO_RUNNING && module_active && fault == AMY_ESP_ERR_OVERLOAD)
+    // Activation consumes the RAM selection before backend health is known.
+    // Re-arm on each fault of an active instance, regardless of fault order.
+    if (state == NATIVE_AUDIO_RUNNING && module_active && fault != AMY_OK)
         modula_noju_resume_on_activation(true);
     if (state != NATIVE_AUDIO_STOPPED) {
         if (release_attempts >= NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS) {

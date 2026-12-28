@@ -24,9 +24,11 @@ static jmp_buf main_parked;
 static unsigned passed_checks, mounted_volumes, platform_cleanups, ui_shutdowns;
 static bool platform_failed, ui_running;
 static unsigned owner_step;
+static bool late_ui;
+static unsigned late_waits, late_reports;
 static bool retain_runtime, fail_restart;
 static bool ui_stall;
-static bool panel_retained, keep_sound, runtime_ui, runtime_overload, simultaneous;
+static bool panel_retained, runtime_ui, runtime_overload, simultaneous;
 esp_err_t native_ui_fault(void) { return ui_fault; }
 native_ui_status native_ui_get_status(void) {
     return (native_ui_status){.state=NATIVE_UI_FAILED, .error=ui_fault,
@@ -37,7 +39,11 @@ void modula_noju_resume_on_activation(bool retain) { keep_sound = retain; }
 esp_err_t modula_platform_init(void) { return ESP_OK; }
 
 esp_err_t modula_platform_report_startup(modula_startup_check check, esp_err_t result) {
-    if (platform_failed) return ESP_FAIL;
+    if (platform_failed) {
+        assert(late_ui && check == MODULA_STARTUP_DISPLAY && result == ESP_ERR_NO_MEM);
+        ++late_reports;
+        return ESP_FAIL;
+    }
     if (result != ESP_OK) {
         platform_failed = true;
         return result;
@@ -249,6 +255,61 @@ static void test_runtime_faults(bool overload, bool retain) {
             printf("Owner terminal UI: cooperative stop, retention=%d passed\n", retain);
         }
     }
+}
+
+static uint32_t wait_for_late_ui(void) {
+    assert(platform_failed && ui_running && mounted_volumes && !ui_shutdowns);
+    if (!late_ui) park_main();
+    assert(++late_waits <= 2);
+    if (retain_runtime) {
+        expect_retained_instrument();
+        assert(native_audio_release_attempts() == NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS);
+    } else {
+        expect_native(NATIVE_AUDIO_STOPPED);
+        check_released();
+    }
+    if (late_waits == 1) return MAIN_FAULT_BIT; // stale backend wake
+    ui_fault = ESP_ERR_NO_MEM;
+    return 2;
+}
+
+static void test_late_ui(bool retained) {
+    reset_main_mocks();
+    late_ui = true;
+    retain_runtime = retained;
+    run_app_main();
+    assert(owner_step == 5 && late_waits == 2 && late_reports == 1);
+    assert(native_audio_first_fault() == (retained ? AMY_ESP_ERR_TIMEOUT : AMY_ESP_ERR_IO));
+    if (retained) {
+        assert(!ui_shutdowns && !platform_cleanups && mounted_volumes);
+        expect_retained_instrument();
+        assert(native_audio_release_attempts() == NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS);
+        release_gate(render_gate, &hold_render);
+        assert(native_audio_stop() == AMY_OK);
+    } else {
+        assert(ui_shutdowns == 1 && platform_cleanups == 1 && !mounted_volumes);
+    }
+    check_released();
+    printf("Late UI after terminal audio retained=%d passed\n", retained);
+}
+
+static void test_mixed_fault(void) {
+    mixed_fault = true;
+    assert(native_audio_start(&owner, NATIVE_FAULT_BIT) == AMY_OK);
+    reset_fault_notifications();
+    InterlockedExchange(&trip_overload, 1);
+    wait_event(fault_event);
+    assert(amy_esp_audio_fault() == AMY_ESP_ERR_OVERLOAD);
+    assert(native_audio_recover() == AMY_ESP_ERR_IO && resumed == 1);
+    assert(native_audio_get_state() == NATIVE_AUDIO_FAULTED);
+    assert(native_audio_recover() == AMY_OK);
+    assert(resumed == 2 && !keep_sound);
+    expect_native(NATIVE_AUDIO_RUNNING);
+    assert(native_audio_first_fault() == AMY_ESP_ERR_OVERLOAD);
+    inject_runtime_fault();
+    assert(native_audio_recover() == NATIVE_AUDIO_ERR_TERMINAL);
+    check_released();
+    puts("Overload then short write before confirmation: RAM retry passed");
 }
 
 static void test_main_runtime(void) {

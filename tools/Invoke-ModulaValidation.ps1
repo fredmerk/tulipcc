@@ -194,6 +194,8 @@ try {
             '^PASS: 45 UI and audio-off owner cases$', '^Owner overload via fill task: two restarts and terminal stop passed$',
             '^Owner terminal UI: cooperative stop, retention=0 passed$', '^Owner terminal UI: cooperative stop, retention=1 passed$',
             '^Owner UI stall retained until explicit release passed$', '^Owner shutdown during recovery suppressed restart$',
+            '^Overload then short write before confirmation: RAM retry passed$',
+            '^Late UI after terminal audio retained=0 passed$', '^Late UI after terminal audio retained=1 passed$',
             '^Main failed restart retried within the restart budget$')
         Invoke-ValidationStep $run 'esp-host-i2s' $python @('tools/test_idf_i2s_backport.py') @(
             '^14 DMA allocation failures, independent NULL cleanup, retry and teardown passed$',

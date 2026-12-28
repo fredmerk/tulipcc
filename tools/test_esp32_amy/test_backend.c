@@ -63,6 +63,7 @@ struct mock_task {
 };
 static struct mock_task owner;
 void park_main(void);
+static uint32_t wait_for_late_ui(void);
 
 TaskHandle_t xTaskGetCurrentTaskHandle(void) {
     return current_task ? current_task : &owner;
@@ -116,6 +117,10 @@ void xTaskNotifyGive(TaskHandle_t task) {
 
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks) {
     TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    if (self == &owner) {
+        assert(clear && ticks == portMAX_DELAY);
+        return wait_for_late_ui();
+    }
     InterlockedExchange(&self->state, eBlocked);
     DWORD result = WaitForSingleObject(self->notifications, ticks);
     InterlockedExchange(&self->state, eRunning);
@@ -451,6 +456,9 @@ void handle_ticks_message(char *message) { (void)message; assert(0); }
  * render-lock protocol. Engine access asserts that the core is still alive. */
 static bool test_instrument_init(unsigned char *state) { state[0] = 0; return true; }
 static void test_instrument_deinit(unsigned char *state) { assert(state[0] == 0); }
+static bool mixed_fault, keep_sound;
+static unsigned resumed;
+static void inject_write_fault(void);
 static bool test_instrument_activate(unsigned char *state) {
     if (amy_core_pin() != AMY_OK) return false;
     if (!amy_try_grab_render_lock(INSTRUMENT_LOCK_MS)) {
@@ -466,6 +474,10 @@ static bool test_instrument_activate(unsigned char *state) {
     }
     state[0] = 1;
     InterlockedExchange(&instrument_active, 1);
+    if (mixed_fault && keep_sound) {
+        keep_sound = false; // Successful activation consumes the one-shot RAM slot.
+        if (++resumed == 1) inject_write_fault(); // Before the owner's status check.
+    }
     return true;
 }
 static esp_err_t ui_fault;
@@ -1081,6 +1093,9 @@ static int run_tests(int argc, char **argv) {
         else if (!strcmp(argv[1], "main-overload")) test_runtime_faults(true, false);
         else if (!strcmp(argv[1], "main-ui")) test_runtime_faults(false, false);
         else if (!strcmp(argv[1], "main-ui-retain")) test_runtime_faults(false, true);
+        else if (!strcmp(argv[1], "main-mixed")) test_mixed_fault();
+        else if (!strcmp(argv[1], "main-late-ui")) test_late_ui(false);
+        else if (!strcmp(argv[1], "main-late-retained")) test_late_ui(true);
         else if (!strcmp(argv[1], "main-start-failure")) test_main_start_failure();
         else if (!strcmp(argv[1], "main-start-retained")) test_main_start_retained();
         else if (!strcmp(argv[1], "main-start-ambiguous")) test_main_start_ambiguous();
