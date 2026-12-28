@@ -193,7 +193,7 @@ Ordinary playback, MIDI, USB, touch and recovery checks need the supported equip
 
 ## Modula 1.0.1 — Modular instruments and maintenance
 
-**Approved direction, deferred.** [MODULAR-001 #26](https://github.com/fredmerk/tulipcc/issues/26) is a feasibility review for Astra awaiting explicit scheduling. Keep CLEAN-BASELINE-001 (#25) and the 1.0.0 release scope unchanged. No implementation is started or authorized here.
+**Approved direction, deferred.** [MODULAR-001 #26](https://github.com/fredmerk/tulipcc/issues/26) is a feasibility review for Astra awaiting explicit scheduling. The 1.0.0 release scope remains unchanged. Both the feasibility review and implementation await separate owner approval.
 
 A musician prepares the instrument before a concert. During performance, sound and MIDI responsiveness take priority. Keep one active instrument and two exclusive modes.
 
