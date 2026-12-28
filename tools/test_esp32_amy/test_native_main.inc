@@ -245,8 +245,9 @@ static void test_runtime_faults(bool overload, bool retain) {
         if (lose_ui_on_release) {
             assert(native_audio_first_fault() == AMY_ESP_ERR_IO);
             puts("Owner shutdown during recovery suppressed restart");
+        } else {
+            printf("Owner terminal UI: cooperative stop, retention=%d passed\n", retain);
         }
-        printf("Owner terminal UI: cooperative stop, retention=%d passed\n", retain);
     }
 }
 
