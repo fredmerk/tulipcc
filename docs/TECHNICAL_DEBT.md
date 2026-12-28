@@ -241,7 +241,7 @@ audio activation blocker.
 
 ## End-user installation and recovery
 
-[R11-NATIVE-001 #13](https://github.com/fredmerk/tulipcc/issues/13) is required for 1.0.0. The [installation audit](R11_NATIVE_001_RESULTS.md) was accepted in #13. Prove standalone installation without a preinstalled Tulip application or filesystem image. Retain supported ROM, bootloader and OTA infrastructure and verify recovery independently of successful Modula boot.
+[R11-NATIVE-001 #13](https://github.com/fredmerk/tulipcc/issues/13) is required for 1.0.0. The [installation audit](R11_NATIVE_001_RESULTS.md) was accepted in #13. [Offline package evidence](R11_NATIVE_002_RESULTS.md) awaits review in #22. Prove standalone installation without a preinstalled Tulip application or filesystem image. Retain supported ROM, bootloader and OTA infrastructure and verify recovery independently of successful Modula boot.
 
 The [B3C-2c lab workflow](M1_012B3C2C_VALIDATION.md) uses a known R11 and
 verified local backups. End-user installation remains deferred during

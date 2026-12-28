@@ -191,6 +191,8 @@ successful run with skipped playback reports INCOMPLETE and exits zero.
 A required failure, including the open license inventory finding, exits nonzero.
 Use normal Python mode so test assertions run.
 
+For the separate [R11 offline package check](R11_NATIVE_002_RESULTS.md#reproduce-on-windows), use the reviewed build inputs and IDF Python. It runs the host storage fixture without desktop playback or board access.
+
 Each invocation prints its own log and JSON summary location under
 `.idf/validation/`. Logs can contain local paths. Profiles run sequentially
 and use a checkout-local lock. Run standalone build, coverage and validation
