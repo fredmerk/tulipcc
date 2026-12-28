@@ -16,12 +16,12 @@
 
 #include <stdint.h>
 
-extern uint8_t keyboard_send_keys_to_micropython;
-extern int8_t keyboard_grab_ui_focus;
 extern uint8_t last_scan[8];
 
 uint16_t scan_ascii(uint8_t code, uint32_t modifier);
 #ifndef MODULA_NATIVE_LVGL
+extern uint8_t keyboard_send_keys_to_micropython;
+extern int8_t keyboard_grab_ui_focus;
 void send_key_to_micropython(uint16_t c);
 #endif
 uint8_t convert_utf8_to_cp437(uint8_t c, uint32_t *esc);

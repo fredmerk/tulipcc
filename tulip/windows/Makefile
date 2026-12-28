@@ -51,7 +51,7 @@ CWARN = -Wall -Wno-error -Wextra -Wno-unused-parameter -Wno-unused-variable \
     -Wno-sign-compare -Wno-gnu-variable-sized-type-not-at-end -Wno-undefined-internal \
     -Wno-double-promotion -Wno-unused-function
 CFLAGS += $(INC) $(CWARN) -std=gnu99 -DUNIX -DTULIP_DESKTOP -DTULIP_WINDOWS_PORT \
-    -DMODULA_NATIVE_LVGL -DLV_CONF_INCLUDE_SIMPLE -DSTATIC=static \
+    -DMODULA_NATIVE_LVGL -DLV_CONF_INCLUDE_SIMPLE \
     -D__USE_MINGW_ANSI_STDIO=1 -DGAMMA9001 $(LV_CFLAGS) $(CFLAGS_EXTRA)
 ifeq ($(DEBUG),1)
 CFLAGS += -O0 -g

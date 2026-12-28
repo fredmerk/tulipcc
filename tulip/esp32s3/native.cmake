@@ -63,7 +63,7 @@ idf_component_register(
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     MODULA_NATIVE_LVGL
     ${BOARD_DEFINITION1} ${BOARD_DEFINITION2}
-    GAMMA9001 STATIC=static
+    GAMMA9001
     LV_CONF_PATH=${PORT_DIR}/native_lvgl_conf.h
     LFS2_MULTIVERSION LFS2_NO_MALLOC LFS2_NO_DEBUG
 )

@@ -19,7 +19,7 @@ target_include_directories(${COMPONENT_LIB} PRIVATE "${IDF_I2S_OVERRIDE}")
 
 # Same real engine sources and Tulip allocation/placement profile as native.cmake.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE MODULA_NATIVE_LVGL TULIP4_R11 MAKERFABS
-    GAMMA9001 STATIC=static)
+    GAMMA9001)
 target_compile_options(${COMPONENT_LIB} PRIVATE -fsingle-precision-constant
     -Wno-clobbered -Wno-uninitialized -Wno-dangling-pointer -Wno-deprecated-declarations
     -Wno-missing-field-initializers -Wno-unused-const-variable -Wno-strict-aliasing)

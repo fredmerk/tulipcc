@@ -78,9 +78,11 @@ try {
 
     $midi = Join-Path $focused 'win-midi.exe'
     $module = Join-Path $focused 'module.exe'
+    $preset = Join-Path $focused 'preset.exe'
     $flags = @('-O0', '-g', '--coverage', '-fprofile-update=atomic', '-Wall', '-Wextra', '-Werror')
     Invoke-Checked $gcc ($flags + @('-std=c11', 'tools/test_win_midi.c', 'tulip/shared/modula/midi_settings.c', '-o', $midi, '-lwinmm', '-luser32'))
     Invoke-Checked $gcc ($flags + @('-std=c11', 'tools/test_modula_module.c', 'tulip/shared/modula/module.c', '-o', $module))
+    Invoke-Checked $gcc ($flags + @('-std=c11', '-Itulip/shared', 'tools/test_preset.c', 'tulip/shared/modula/preset.c', '-o', $preset))
     $smokeResult = if ($SkipAudioReason) { '^OK \(skipped=2\)$' } else { '^OK$' }
     Invoke-Test 'windows-smoke' $python @('tools/test_windows.py') @('^Ran 7 tests in ', $smokeResult)
     $skips = @(Select-String -Path (Join-Path $report 'windows-smoke.log') -Pattern "\.\.\. skipped|^setUpClass.*skipped")
@@ -91,6 +93,12 @@ try {
     Invoke-Test 'module-underflow' $module @('underflow') @('^Leading canary detection passed$')
     Invoke-Test 'module-overflow' $module @('overflow') @('^Trailing canary detection passed$')
     Invoke-Test 'amy-core' $python @('tools/test_amy_core.py') @('^PASS: overload cold recovery ', '^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$', '^PASS: ROBUSTNESS-001 boundaries and recovery$', '^PASS: NOJU live edits on both tones, held and sustained$', '^PASS: PANIC PCM, contention, saturation, tails and fresh notes$', '^PASS: 256 live factory pairs, pedal, tails and rapid recall$')
+
+    Invoke-Test 'preset' $preset @() @('^PASS: independent preset banks, boundaries, recovery and faults$')
+    Invoke-Test 'noju-controls' $python @('tools/test_noju_controls.py') @(
+        '^PASS: RGB332 bounds, transparency and keyboard navigation$',
+        '^PASS: PANIC during blocked Save$',
+        '^PASS: 24 widgets, preset readback/recall, six held voices, rejected edits and final convergence$')
 
     # Use current link inputs to keep old objects and notes out of the report after renames.
     $objectPrefix = "$buildRoot/$env:MODULA_WINDOWS_TEST_OBJECTS/"

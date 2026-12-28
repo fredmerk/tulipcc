@@ -9,7 +9,6 @@
 #endif
 #ifdef MODULA_REFILL_PROBE
 #include "esp_attr.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "native_display_refill.h"
 #endif
@@ -35,7 +34,6 @@ uint8_t touch_held;
 uint8_t mouse_pointer_status = 0;
 #endif
 
-uint8_t tfb_active;
 uint8_t tfb_y_row; 
 uint8_t tfb_x_col;
 int32_t vsync_count;
@@ -43,6 +41,10 @@ uint8_t brightness;
 float reported_fps;
 float reported_gpu_usage;
 
+// One bit per unordered pair. Touch uses the final sprite ID, so a
+// touch on that sprite can also write the bit immediately past the pairs.
+enum { COLLISION_PAIRS = SPRITES * (SPRITES - 1) / 2,
+       COLLISION_BYTES = COLLISION_PAIRS / 8 + 1 };
 uint8_t *collision_bitfield;
 // RAM for sprites and background FB
 uint8_t *sprite_ram; // in IRAM
@@ -81,6 +83,7 @@ uint8_t *TFBbg;//[TFB_ROWS][TFB_COLS];
 uint8_t *TFBf;//[TFB_ROWS][TFB_COLS];
 uint16_t *TFB_pxlen;
 #ifndef MODULA_NATIVE_LVGL
+int16_t lvgl_is_repl = 0;
 int16_t *x_offsets;//[V_RES];
 int16_t *y_offsets;//[V_RES];
 int16_t *x_speeds;//[V_RES];
@@ -94,8 +97,6 @@ uint16_t PIXEL_CLOCK_MHZ = DEFAULT_PIXEL_CLOCK_MHZ;
 uint8_t tfb_active = 1;
 uint8_t gpu_log = 0;
 uint8_t tfb_font = TFB_FONT_8X12;
-
-int16_t lvgl_is_repl = 0;
 
 // The startup profile is fixed by the image. Void overlay APIs ignore
 // requests when there is no overlay storage; overlay queries return zero.
@@ -174,9 +175,9 @@ uint8_t check_dim_xy(uint16_t x, uint16_t y) {
 }
 
 uint8_t check_dim_xywh(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
-    if(!check_dim_xy(x,y)) return 0;
-    if(!check_dim_xy(x+w-1, y+h-1)) return 0;
-    return 1;
+    // Keep exclusive ends wide. Narrowing the last pixel to uint16_t can wrap.
+    return w && h && (uint32_t)x + w <= H_RES + OFFSCREEN_X_PX &&
+           (uint32_t)y + h <= V_RES + OFFSCREEN_Y_PX;
 }
 
 // RRRGGGBB -> 
@@ -227,13 +228,11 @@ bool display_frame_done_generic() {
         bg_lines[i] = (uint32_t*)&bg[(H_RES+OFFSCREEN_X_PX)*BYTES_PER_PIXEL*y_offsets[i] + x_offsets[i]*BYTES_PER_PIXEL];
     }
 #endif
-    #ifdef ESP_PLATFORM
-    #if !defined(TDECK) && !defined(MODULA_DISPLAY_NO_OVERLAYS)
+    #if defined(ESP_PLATFORM) && !defined(TDECK) && !defined(MODULA_DISPLAY_NO_OVERLAYS)
     if(mouse_pointer_status) {
         sprite_x_px[0] = mouse_x_pos;
         sprite_y_px[0] = mouse_y_pos;
     }
-    #endif
     #endif
     #ifndef MODULA_NATIVE_LVGL
     tulip_frame_isr();
@@ -259,7 +258,7 @@ uint8_t collide_mask_get(uint8_t a, uint8_t b) {
     } else {
          field = b * (b - 1) / 2 + a;
     }
-    if(field/8 > 61) {
+    if(field >= COLLISION_PAIRS) {
         fprintf(stderr, "get bad field %d a %d b %d \n", field, a, b);
         return 0;
     }
@@ -565,7 +564,7 @@ void display_reset_sprites() {
         sprite_h_px[i] = 0; 
         sprite_vis[i] = 0;
     }
-    for(uint8_t i=0;i<62;i++) collision_bitfield[i] = 0;
+    memset(collision_bitfield, 0, COLLISION_BYTES);
     for(uint32_t i=0;i<SPRITE_RAM_BYTES;i++) sprite_ram[i] = 0;
     spriteno_activated = 0;
 }
@@ -583,9 +582,7 @@ void display_invert_bg(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
     if(check_dim_xywh(x,y,w,h)) {
         for (int j = y; j < y+h; j++) {
             for (int i = x; i < x+w; i++) {
-                if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
-                    BG_PIXEL(i, j) = 255 - BG_PIXEL(i, j);
-                }
+                BG_PIXEL(i, j) = 255 - BG_PIXEL(i, j);
             }
         }
     }
@@ -613,10 +610,8 @@ void display_set_bg_bitmap_raw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, u
         for (int j = y; j < y+h; j++) {
             for (int i = x; i < x+w; i++) {
                 uint8_t pixel = data[c++];
-                if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
-                    if(pixel != ALPHA) {
-                        BG_PIXEL(i, j) = pixel;
-                    }
+                if(pixel != ALPHA) {
+                    BG_PIXEL(i, j) = pixel;
                 }
             }
         }
@@ -636,8 +631,8 @@ void display_get_bg_bitmap_raw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, u
 
 void display_bg_bitmap_blit(uint16_t x,uint16_t y,uint16_t w,uint16_t h,uint16_t x1,uint16_t y1) {
     if(check_dim_xywh(x,y,w,h)) {
-        for (uint16_t j = y1; j < y1+h; j++) {
-            for (uint16_t i = x1; i < x1+w; i++) {
+        for (unsigned j = y1; j < (unsigned)y1+h; j++) {
+            for (unsigned i = x1; i < (unsigned)x1+w; i++) {
                 uint16_t src_y = y+(j-y1);
                 uint16_t src_x = x+(i-x1);
                 if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
@@ -650,15 +645,13 @@ void display_bg_bitmap_blit(uint16_t x,uint16_t y,uint16_t w,uint16_t h,uint16_t
 
 void display_bg_bitmap_blit_alpha(uint16_t x,uint16_t y,uint16_t w,uint16_t h,uint16_t x1,uint16_t y1) {
     if(check_dim_xywh(x,y,w,h) && check_dim_xywh(x1,y1, w, h)) {
-        for (uint16_t j = y1; j < y1+h; j++) {
-            for (uint16_t i = x1; i < x1+w; i++) {
+        for (unsigned j = y1; j < (unsigned)y1+h; j++) {
+            for (unsigned i = x1; i < (unsigned)x1+w; i++) {
                 uint16_t src_y = y+(j-y1);
                 uint16_t src_x = x+(i-x1);
-                if(j<V_RES+OFFSCREEN_Y_PX && i < H_RES+OFFSCREEN_X_PX) {
-                    uint8_t c = BG_PIXEL(src_x, src_y);
-                    if(c != ALPHA) {
-                        BG_PIXEL(i, j) = c;
-                    }
+                uint8_t c = BG_PIXEL(src_x, src_y);
+                if(c != ALPHA) {
+                    BG_PIXEL(i, j) = c;
                 }
             }
         }    
@@ -1368,7 +1361,7 @@ bool display_init(void) {
     sprite_h_px = (uint16_t*)malloc_caps(SPRITES*sizeof(uint16_t), MALLOC_CAP_INTERNAL);
     sprite_vis = (uint8_t*)malloc_caps(SPRITES*sizeof(uint8_t), MALLOC_CAP_INTERNAL);
     sprite_mem = (uint32_t*)malloc_caps(SPRITES*sizeof(uint32_t), MALLOC_CAP_INTERNAL);
-    collision_bitfield = (uint8_t*)malloc_caps(128, MALLOC_CAP_INTERNAL);
+    collision_bitfield = (uint8_t*)malloc_caps(COLLISION_BYTES, MALLOC_CAP_INTERNAL);
     TFB_pxlen = (uint16_t*)malloc_caps(V_RES*sizeof(uint16_t), MALLOC_CAP_INTERNAL);
 
 

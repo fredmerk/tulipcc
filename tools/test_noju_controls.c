@@ -8,6 +8,7 @@
 #include "amy_voice_control.h"
 #include "modula_ui/header.h"
 #include "display.h"
+#include "keyscan.h"
 #include "modula/module.h"
 #include "modula_ui/midi_input_view.h"
 #include "win_midi.h"
@@ -1560,11 +1561,94 @@ static void test_invalid_requests(void) {
     }
 }
 
+static void test_input_and_pixels(void) {
+    assert(!check_dim_xywh(2, 2, UINT16_MAX, 1));
+    assert(!check_dim_xywh(2, 2, 1, UINT16_MAX));
+    assert(!check_dim_xywh(1, 1, 0, 1) && !check_dim_xywh(1, 1, 1, 0));
+    assert(check_dim_xywh(0, 0, H_RES, V_RES));
+    const unsigned x = H_RES - 2, y = V_RES - 1;
+    uint8_t pair[] = {19, ALPHA}, out[] = {1, 2};
+    display_set_bg_pixel_pal(x + 1, y, 23);
+    display_set_bg_bitmap_raw(x, y, 2, 1, pair);
+    display_get_bg_bitmap_raw(x, y, 2, 1, out);
+    assert(out[0] == 19 && out[1] == 23);
+    display_set_bg_bitmap_raw(x + 1, y, 2, 1, pair);
+    display_get_bg_bitmap_raw(x, y + 1, 2, 1, out);
+    assert(out[0] == 19 && out[1] == 23 && display_get_bg_pixel_pal(x + 1, y) == 23);
+    display_invert_bg(x, y, 2, 1);
+    assert(display_get_bg_pixel_pal(x, y) == 236 && display_get_bg_pixel_pal(x + 1, y) == 232);
+    display_set_bg_pixel_pal(x, y, ALPHA);
+    display_bg_bitmap_blit(x, y, 2, 1, 0, 0);
+    assert(display_get_bg_pixel_pal(0, 0) == ALPHA);
+    display_bg_bitmap_blit(x, y, 2, 1, UINT16_MAX, 0);
+    display_bg_bitmap_blit(x, y, 2, 1, H_RES - 1, 0);
+    assert(display_get_bg_pixel_pal(H_RES - 1, 0) == ALPHA);
+    assert(display_get_bg_pixel_pal(0, 0) == ALPHA);
+    display_set_bg_pixel(0, 0, 255, 0, 0);
+    display_bg_bitmap_blit_alpha(x, y, 2, 1, 0, 0);
+    assert(display_get_bg_pixel_pal(0, 0) == 224 && display_get_bg_pixel_pal(1, 0) == 232);
+    uint8_t rgba[] = {0,0,0,0, 0,255,0,255}, r, g, b;
+    display_set_bg_bitmap_rgba(0, 0, 2, 1, rgba);
+    display_get_bg_pixel(1, 0, &r, &g, &b);
+    assert(!r && g == 255 && !b && display_get_bg_pixel_pal(0, 0) == 224);
+    display_get_bg_pixel(H_RES, 0, &r, &g, &b);
+    assert(!r && !g && !b && !display_get_bg_pixel_pal(0, V_RES));
+    display_reset_bg();
+
+    // Exercise the last sprite pair and the touch marker at the same ID.
+    extern uint8_t spriteno_activated;
+    uint8_t row[H_RES];
+    display_load_sprite_rgba(SPRITE_RAM_BYTES - 2, 2, rgba);
+    assert(sprite_ram[SPRITE_RAM_BYTES - 2] == ALPHA && sprite_ram[SPRITE_RAM_BYTES - 1] == 28);
+    display_load_sprite_raw(SPRITE_RAM_BYTES - 1, 2, pair);
+    assert(sprite_ram[SPRITE_RAM_BYTES - 1] == 28);
+    display_load_sprite_raw(0, 2, pair);
+    spriteno_activated = SPRITES;
+    for (unsigned s = SPRITES - 2; s < SPRITES; ++s) {
+        sprite_vis[s] = SPRITE_IS_SPRITE;
+        sprite_w_px[s] = sprite_h_px[s] = 1;
+    }
+    display_bounce_empty(row, 0, H_RES, NULL);
+    assert(row[0] == 19 && collide_mask_get(30, 31) && collide_mask_get(31, 30));
+    assert(!collide_mask_get(29, 31) && collide_mask_get(31, 31));
+    sprite_vis[30] = 0;
+    last_touch_x[0] = last_touch_y[0] = 0;
+    touch_held = 1;
+    display_bounce_empty(row, 0, H_RES, NULL);
+    assert(collision_bitfield[62] == 1);
+    touch_held = 0;
+    display_reset_sprites();
+    assert(!collide_mask_get(30, 31) && !collision_bitfield[62]);
+
+    for (unsigned i = 0; i < 26; ++i) {
+        assert(scan_ascii(KEY_A + i, 0) == 'a' + i);
+        assert(scan_ascii(KEY_A + i, KMOD_LSHIFT) == 'A' + i);
+        assert(scan_ascii(KEY_A + i, KMOD_RCTRL) == 1 + i);
+    }
+    for (unsigned i = 0; i < 10; ++i) {
+        assert(scan_ascii(KEY_1 + i, 0) == "1234567890"[i]);
+        assert(scan_ascii(KEY_1 + i, KMOD_RSHIFT) == "!@#$%^&*()"[i]);
+    }
+    const uint8_t keys[] = {KEY_ENTER, KEY_ESC, KEY_BACKSPACE, KEY_TAB, KEY_UP, KEY_DOWN,
+                            KEY_LEFT, KEY_RIGHT, KEY_PAGEUP, KEY_PAGEDOWN, KEY_SPACE};
+    const uint32_t expected[] = {LV_KEY_ENTER, LV_KEY_ESC, LV_KEY_BACKSPACE, LV_KEY_NEXT,
+        LV_KEY_UP, LV_KEY_DOWN, LV_KEY_LEFT, LV_KEY_RIGHT, LV_KEY_PREV, LV_KEY_NEXT, 0};
+    for (unsigned i = 0; i < sizeof(keys); ++i)
+        assert(keycode_to_ctrl_key(scan_ascii(keys[i], 0)) == expected[i]);
+    key_remaps[MAX_KEY_REMAPS - 1] = (key_remap){KEY_A, KMOD_LCTRL, '!'};
+    assert(scan_ascii(KEY_A, KMOD_LCTRL) == '!' && last_held_modifier == KMOD_LCTRL);
+    key_remaps[MAX_KEY_REMAPS - 1] = (key_remap){0};
+    assert(scan_ascii(KEY_A, KMOD_LCTRL) == 1 && !scan_ascii(255, 0));
+    puts("PASS: RGB332 bounds, transparency and keyboard navigation");
+}
+
 int main(void) {
     assert(QueryPerformanceFrequency(&frequency));
     SDL_SetMainReady();
     assert(SDL_Init(SDL_INIT_TIMER | SDL_INIT_EVENTS) == 0);
-    assert(display_init() && native_lvgl_init(false));
+    assert(display_init());
+    test_input_and_pixels();
+    assert(native_lvgl_init(false));
     lv_tick_set_cb(NULL);
     lv_obj_update_layout(lv_screen_active());
     lv_obj_t *preset = find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30);

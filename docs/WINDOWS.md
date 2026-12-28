@@ -224,8 +224,11 @@ counters and uses the current native link inputs to select counters and notes.
 Objects and notes left behind by a source rename stay outside the report.
 Run one measurement at a time per checkout because the counters and
 reports share a directory. The existing Windows smoke, WinMM MIDI, module
-lifecycle and checked AMY core/NOJU tests run against isolated coverage objects
-or executables.
+lifecycle, preset contract, checked AMY core and linked NOJU controls tests run
+against isolated coverage objects or executables. The linked controls harness
+also exercises keyboard input, RGB332 bounds, compositor collisions, Save and
+the WinMM bridge. It reuses the coverage output and object paths exported by
+the measurement script.
 
 The denominator contains measured Windows and shared native code. Vendor
 libraries, imported fonts, generated code, harnesses and mocks are filtered

@@ -4,14 +4,14 @@
 #ifndef MODULA_NATIVE_LVGL
 #include "tulip_helpers.h"
 #include "vm_callbacks.h"
+uint8_t keyboard_send_keys_to_micropython = 1;
+int8_t keyboard_grab_ui_focus = -1;
 #endif
 
 #ifndef ESP_PLATFORM
 #include <SDL.h>
 #endif
 
-uint8_t keyboard_send_keys_to_micropython = 1;
-int8_t keyboard_grab_ui_focus = -1;
 uint8_t last_held_code = 0;
 uint16_t last_held_modifier = 0;
 

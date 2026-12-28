@@ -9,7 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = ROOT / "tulip/windows"
-OUTPUT = WINDOWS / "build-standard/native"
+OUTPUT = Path(os.environ.get("MODULA_WINDOWS_TEST_OUTPUT", WINDOWS / "build-standard/native"))
 
 
 def run_with_evidence(command, markers, **kwargs):
@@ -26,7 +26,7 @@ def run_with_evidence(command, markers, **kwargs):
 
 
 def run(configuration):
-    obj = OUTPUT / configuration / "tulip/obj"
+    obj = OUTPUT / os.environ.get("MODULA_WINDOWS_TEST_OBJECTS", f"{configuration}/tulip/obj")
     toolchain = Path(os.environ.get("TULIP_DESKTOP_TOOLCHAIN", ROOT / ".idf/host/w64devkit/bin"))
     sdl = Path(os.environ.get("TULIP_DESKTOP_SDL", ROOT / "windows/_sdl/SDL2-2.30.9/x86_64-w64-mingw32"))
     lvgl = ROOT / "lv_binding_micropython_tulip"
@@ -49,6 +49,7 @@ def run(configuration):
                     "-Wl,--wrap=malloc,--wrap=lv_malloc_core,--wrap=lv_realloc_core,--wrap=lv_free_core",
                     "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)
     run_with_evidence([str(executable)], (
+        b"PASS: RGB332 bounds, transparency and keyboard navigation",
         b"PASS: NO-JU and NO-55 RGB332, PANIC touch, MIDI pulses, losses and review",
         b"PASS: PANIC during blocked Save",
         b"PASS: MIDI settings coalesce across stalled storage, Save, Program Change, Revert and PANIC",

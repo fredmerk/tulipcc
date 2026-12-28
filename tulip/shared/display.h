@@ -128,17 +128,13 @@ extern const unsigned char portfolio_glyph_bitmap[1792];
 #ifndef TDECK
 #define H_RES 1024
 #define V_RES 600
+#define FONT_HEIGHT 12
+#define FONT_WIDTH 8
 #else
 #define H_RES 320
 #define V_RES 240
-#endif
-
-#ifdef TDECK
 #define FONT_HEIGHT 8
 #define FONT_WIDTH 6
-#else
-#define FONT_HEIGHT 12
-#define FONT_WIDTH 8
 #endif
 
 #ifdef MODULA_NATIVE_LVGL
@@ -221,6 +217,5 @@ extern int16_t *y_speeds;//[V_RES];
 extern uint32_t **bg_lines;//[V_RES];
 #endif
 extern uint16_t *TFB_pxlen;
-extern uint8_t *lines_bitmap;
 
 #endif

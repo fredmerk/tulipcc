@@ -171,6 +171,22 @@ int main(void) {
     preset_session_open(&session, &b);
     preset_session_open(&other, &a);
     preset_job job;
+    unsigned saved_writes = writes;
+    assert(preset_cached_get(&session, PRESET_COUNT, data, sizeof(data)) == PRESET_INVALID);
+    assert(preset_cached_get(&session, 64, NULL, sizeof(data)) == PRESET_INVALID);
+    assert(preset_cached_get(&session, 64, data, sizeof(data) - 1) == PRESET_INVALID);
+    assert(preset_cached_get(&session, 0, data, sizeof(data)) == PRESET_OK);
+    assert(preset_submit(&session, 63, data, sizeof(data), true) == PRESET_READ_ONLY);
+    assert(preset_submit(&session, 64, NULL, sizeof(data), true) == PRESET_INVALID);
+    assert(preset_submit(&session, 64, data, sizeof(data) - 1, true) == PRESET_INVALID);
+    assert(preset_submit(&session, PRESET_COUNT, data, sizeof(data), true) == PRESET_INVALID);
+    data[PRESET_MAX - 1] = 0;
+    assert(preset_submit(&session, 64, data, sizeof(data), true) == PRESET_INVALID);
+    session.stopping = true;
+    assert(preset_submit(&session, 64, data, sizeof(data), true) == PRESET_BUSY);
+    session.stopping = false;
+    assert(!preset_dispatch(&session, &job) && !preset_complete(&session, NULL));
+    assert(writes == saved_writes && b.selected == 127);
     for (unsigned step = 1; step <= 2; ++step) {
         memset(data, 42, sizeof(data));
         data[0] = 25;
@@ -191,6 +207,10 @@ int main(void) {
     assert(preset_submit(&session, 64, data, sizeof(data), false) == PRESET_IO);
     assert(preset_submit(&session, 64, data, sizeof(data), true) == PRESET_OK);
     assert(preset_dispatch(&session, &job));
+    // A stale completion must leave the real in-flight job and cache intact.
+    preset_job stale = job;
+    assert(!preset_complete(&session, &stale) && session.active == &job);
+    assert(!preset_dispatch(&session, NULL));
     assert(preset_cached_recall(&session, 65) == PRESET_OK);
     assert(preset_cached_recall(&session, 127) == PRESET_OK);
     preset_execute(&job);
