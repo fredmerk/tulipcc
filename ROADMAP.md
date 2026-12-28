@@ -191,9 +191,20 @@ Ordinary playback, MIDI, USB, touch and recovery checks need the supported equip
 - Keep deferred AMY file operations, file-backed PCM, MIDI file transfer and dumps behind their existing ownership and deadline gates. They are outside the built-in preset scope. Continue legacy-only cleanup after 1.0.0 where it does not block the two native deliverables.
 - After 1.0.0 stabilization, evaluate ESP-IDF 6.1 for API and firmware compatibility, audio/display timing, flash and RAM use, and retirement of the I2S backports. Dependency migration requires its own validation and human approval.
 
+## Modula 1.0.1 — Modular instruments and maintenance
+
+**Approved direction, deferred.** [MODULAR-001 #26](https://github.com/fredmerk/tulipcc/issues/26) is a feasibility review for Astra awaiting explicit scheduling. Keep CLEAN-BASELINE-001 (#25) and the 1.0.0 release scope unchanged. No implementation is started or authorized here.
+
+A musician prepares the instrument before a concert. During performance, sound and MIDI responsiveness take priority. Keep one active instrument and two exclusive modes.
+
+- **PLAY.** Boot into PLAY with the last valid instrument when available. Tap the current mark (e.g. NO-JU) to open a compact list of installed instruments with thumbnails and short descriptions. Switching instruments closes input admission, releases notes and sustain, confirms audio quiescence and deactivates the old module before loading the next. Resume with fresh input only. Live edits, local Save/Reset and continuous preset changes by UI or MIDI Program Change remain available within the active instrument.
+- **MAINTENANCE.** Enter deliberately on the device. A web connection cannot interrupt performance. Gate musical MIDI, stop sound generation and confirm all affected consumers have stopped before unloading or changing anything. Refuse changes if shutdown is unconfirmed. While silent, use the local web interface to install, update or remove modules and import/export presets or whole banks. Restart to leave maintenance. Never persist maintenance as the startup mode.
+- **Shared presets.** Each instrument owns its musical schema and payload. Modula provides common storage, transfer and compatibility checks keyed by instrument ID and schema version. Preserve read-only factory slots 000–063 and writable user slots 064–127 per instrument. Reject incompatible imports and preserve usable data on failure.
+- **Independent builds.** Aim to build and test one instrument without rebuilding Modula. Assess native loading on R11 and Windows, versioned public interfaces, executable trust, memory limits and recovery before selecting a package format. Reuse the module descriptor, existing lifecycle and preset services. Report practical constraints before implementation.
+
 ## M5 — Ambient machine
 
-After both 1.0.0 targets are accepted, broaden ESP32-S3 hardware support as needed. Add FM, string machine, sampler, granular, MIDI controller and local web interface progressively. Common parameters and presets, slow modulation and effects; extend the module API only when required.
+After both 1.0.0 targets are accepted, broaden ESP32-S3 hardware support as needed. Add FM, string machine, sampler, granular, and MIDI controller progressively. Common parameters and presets, slow modulation and effects; extend the module API only when required.
 
 - **Deferred — Versioned component interfaces and compatibility handshake.** Review at the next module API architecture milestone, before introducing multiple instrument implementations. Track the product version, each component's version and the interface version it implements separately. Reuse the existing module descriptor and lifecycle for a minimal pre-activation check of interface compatibility and required capabilities. Apply the principle to instruments, hardware backends and graphical interfaces. Reject incompatible components explicitly before activation.
 
