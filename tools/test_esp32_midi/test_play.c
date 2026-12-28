@@ -28,6 +28,9 @@ int xSemaphoreTake(SemaphoreHandle_t s, TickType_t ticks) {
 
 #include "native_play.c"
 #include "native_usb_midi.c"
+#define MAKERFABS
+#define TULIP4_R11
+#include "native_trs_midi.c"
 
 static esp_err_t ui_fault;
 esp_err_t native_ui_fault(void) { return ui_fault; }
@@ -89,7 +92,7 @@ static bool audible(void) {
 static void assign(void) {
     event(&(usb_host_client_event_msg_t){.event = USB_HOST_CLIENT_EVENT_NEW_DEV, .new_dev.address = 3}, NULL);
     cycle();
-    assert(present && !assigned && !submitted);
+    assert(present && status.requested_port != USB_PORT && !submitted);
     assert(!select_input(scan - 1, 0) && select_input(scan, 0));
     cycle();
     assert(flushing);
@@ -125,7 +128,25 @@ static void disconnect_input(void) {
           .dev_gone.dev_hdl = device}, NULL);
 }
 
+static void enqueue(const uint8_t *data, unsigned n) {
+    assert(rx_len + n <= sizeof(rx) && queued < 16);
+    memcpy(rx + rx_len, data, n);
+    rx_len += n;
+    notices[queued++].type = UART_DATA;
+}
+#define MIDI(...) enqueue((uint8_t[]){__VA_ARGS__}, sizeof((uint8_t[]){__VA_ARGS__}))
+
+static void chord(void) {
+    MIDI(0x90, 55, 100, 57, 100, 59, 100, 60, 100, 62, 100, 64, 100, 0xb0, 64, 127,
+         0x90, 55, 0, 57, 0, 59, 0, 60, 0, 62, 0, 64, 0);
+    cycle();
+    for (unsigned i = 0; i < 6; ++i) audible();
+    assert(audible());
+}
+
 static void request_stop(void) {
+    assert(trs_token && !present && play_wait_ticks() == 1);
+    if (test_case("trs") || fail_delete || test_case("uninstall")) chord();
     assert(!play_stopping());
     if (test_case("transfer") || test_case("before") || test_case("during") || test_case("release") || test_case("task_wait")) {
         assign();
@@ -155,7 +176,7 @@ static void request_stop(void) {
 }
 
 amy_err_t native_audio_stop(void) {
-    assert(!releases++ && !audible() && play_usb_command().stop);
+    assert(!releases++ && !audible() && play_usb_command().stop && !deleted);
     if (in_flight) {
         assert(service(play_usb_command()) && !freed && in_flight);
         assert(gone || flushing);
@@ -198,6 +219,7 @@ esp_err_t modula_platform_shutdown(void) { assert(releases++ == 4); return ESP_O
 
 static void check_stop(const char *name) {
     scenario = name;
+    fail_delete = test_case("trs_delete");
     grouped = test_case("grouped");
     missing = test_case("missing");
     if (grouped || missing || test_case("deferred")) free_result = ESP_ERR_NOT_FINISHED;
@@ -211,7 +233,9 @@ static void check_stop(const char *name) {
     fflush(stdout);
     bool early = test_case("task_wait") || fail_release;
     bool failure = early || missing || test_case("uninstall");
-    assert(ok == !failure && releases == (failure ? 1u : 5u));
+    assert(ok == !failure && deleted == 1 && installed == fail_delete);
+    failure |= fail_delete;
+    assert(releases == (failure ? 1u : 5u));
     assert(deregistrations == !early && uninstalls == (!early && !missing));
     assert(pumps == (early ? 0u : missing || test_case("deferred") ? 2u : 1u));
     assert(!lib_flags && in_flight == test_case("task_wait") && (transfer != NULL) == in_flight);
@@ -224,6 +248,164 @@ static void check_stop(const char *name) {
         assert(!play_usb_command().hold && reads == 3 && !strcmp(lv_label_get_text(stop_label), "STOP failed"));
     }
     puts("PASS: Hold STOP");
+}
+
+static void check_trs(bool missing_driver) {
+    fail_install = missing_driver;
+    lv_init();
+    assert(lv_display_create(1024, 600) && play_create_ui());
+    assert(play_start());
+    cycle();
+    exchange(NULL);
+    assert(!present && !audible() && !select_input(scan, USB_PORT));
+    if (missing_driver) {
+        assert(!trs_ready && !trs_token && !select_input(scan, TRS_PORT) && !polls);
+        assign();
+        packet(0x90, 60, 110);
+        cycle();
+        audible();
+        assert(audible());
+        panic();
+        cycle();
+        assert(!audible() && !polls && trs_midi_stop() && !deleted);
+        puts("PASS: TRS unavailable, explicit USB only");
+        return;
+    }
+    assert(status.active_port == TRS_PORT && trs_token && !play_usb_command().token);
+    for (int i = 0; i < 100; ++i) cycle();
+    assert(!counts.received && !counts.disconnects && play_wait_ticks() == 1);
+    MIDI(0x90, 60);
+    cycle();
+    assert(!audible());
+    MIDI(0xf8, 100, 64, 110);
+    cycle();
+    audible();
+    assert(audible() && counts.received == 2 && key_sources[64] && key_sources[60]);
+    MIDI(60, 0, 64, 0);
+    cycle();
+    assert(!key_sources[60] && !key_sources[64]);
+    panic();
+    cycle();
+    assert(!audible());
+    MIDI(0x9f, 61, 110, 0xf0, 1, 2, 0xf7, 0xf8, 0xb0, 7, 0, 0xe0, 1, 64);
+    cycle();
+    assert(!audible() && !counts.rx_errors);
+    MIDI(0xb0, 0, 1, 0xc0, 3);
+    cycle();
+    assert(published.preset == NOJU_PRESET_INIT);
+    MIDI(0xb0, 0, 0, 0xc0, 3);
+    cycle();
+    assert(published.preset == NOJU_PRESET_PAD);
+    MIDI(0xc0, 16, 64, 127);
+    cycle();
+    assert(published.preset == NOJU_PRESET_PAD);
+    MIDI(0xc0, 0);
+    cycle();
+    for (int i = 1; i <= 16; ++i) {
+        select_channel(i);
+        cycle();
+        assert(!audible());
+        MIDI(0x90 + i - 1, 63, 110);
+        cycle();
+        audible();
+        assert(audible());
+    }
+    select_channel(0);
+    cycle();
+    MIDI(0x9f, 63, 100, 0x90, 63, 100, 0x8f, 63, 0);
+    cycle();
+    assert(key_sources[63] == 1);
+    panic();
+    cycle();
+    assert(!audible());
+    chord();
+    LARGE_INTEGER start, end, freq;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    for (int i = 0; i < 256; ++i) {
+        MIDI(0xf8, 0xb0, 32, 0);
+        if (!(i % 32)) edit_level(31 + i / 32);
+        cycle();
+        exchange(NULL);
+        audible();
+    }
+    QueryPerformanceCounter(&end);
+    assert(audible() && !counts.rx_errors && !counts.rx_dropped);
+    printf("TRS six voices: 256 blocks %u frames, %.2f us/block, losses=0\n",
+           (unsigned)AMY_BLOCK_SIZE, 1e6 * (end.QuadPart - start.QuadPart) / freq.QuadPart / 256);
+    // No cable signal. Inactivity must not force a disconnect.
+    for (int i = 0; i < 100; ++i) cycle();
+    assert(audible() && !counts.disconnects);
+    panic();
+    cycle();
+    assert(!audible());
+    int faults[] = {UART_FIFO_OVF, UART_BUFFER_FULL, UART_FRAME_ERR, UART_PARITY_ERR, UART_BREAK, -1, -2};
+    for (unsigned i = 0; i < sizeof(faults) / sizeof(*faults); ++i) {
+        chord();
+        uint32_t previous = trs_token;
+        MIDI(0x90, 70, 110);
+        if (faults[i] == -1) queued = 16;
+        else if (faults[i] == -2) fail_read = true;
+        else notices[queued++].type = faults[i];
+        assert(play_service());
+        fail_read = false;
+        cycle();
+        assert(!audible() && previous != trs_token);
+        MIDI(71, 100);
+        cycle();
+        assert(!audible());
+    }
+    assert(counts.rx_errors == 4 && counts.rx_dropped == 3);
+    uint8_t clocks[64];
+    memset(clocks, 0xf8, sizeof(clocks));
+    enqueue(clocks, sizeof(clocks));
+    cycle();
+    assert(rx_len == 32 && !audible());
+    cycle();
+    assert(!rx_len && !audible());
+    chord();
+    MIDI(0x90, 69, 100);
+    assign();
+    assert(!audible() && !trs_token && play_wait_ticks() == portMAX_DELAY);
+    MIDI(0x90, 69, 100);
+    packet(0x90, 63, 120);
+    cycle();
+    audible();
+    assert(audible() && !key_sources[69]);
+    assert(select_input(scan, TRS_PORT));
+    cycle();
+    assert(!audible() && !rx_len && flushing);
+    packet(0x90, 65, 100); // USB completion after the switch
+    cycle();
+    assert(!audible());
+    chord();
+    disconnect_input();
+    packet(0x90, 65, 100);
+    cycle();
+    assert(audible() && status.active_port == TRS_PORT);
+    assert(select_input(scan, UNASSIGNED));
+    cycle();
+    assert(!audible() && !trs_token && !play_usb_command().token);
+    MIDI(0x90, 70, 100);
+    assert(select_input(scan, TRS_PORT));
+    cycle();
+    assert(!audible() && !rx_len);
+    chord();
+    assert(play_quiesce(false) && !audible() && play_drain());
+    MIDI(0x90, 71, 100);
+    assert(play_start());
+    cycle();
+    assert(!audible() && status.active_port == UNASSIGNED);
+    assert(select_input(scan, TRS_PORT));
+    cycle();
+    assert(!audible());
+    chord();
+    fail_flush = true;
+    panic();
+    cycle();
+    assert(!trs_ready && !audible() && !trs_token && !select_input(scan, TRS_PORT));
+    assert(play_quiesce(true) && play_drain() && trs_midi_stop());
+    puts("PASS: TRS framing, six voices, faults, switching, silence and restart");
 }
 
 int main(int argc, char **argv) {
@@ -261,7 +443,12 @@ int main(int argc, char **argv) {
     assert(amy_core_init(config) == AMY_OK);
     play_init();
     assert(modula_module_load(0) == MODULA_MODULE_OK && modula_module_activate() == MODULA_MODULE_OK);
-    if (argc == 2) { check_stop(argv[1]); return 0; }
+    if (argc == 2) {
+        if (!strcmp(argv[1], "serial")) check_trs(false);
+        else if (!strcmp(argv[1], "no_uart")) check_trs(true);
+        else check_stop(argv[1]);
+        return 0;
+    }
     assert(play_start());
     cycle();
     assert(!present && !audible());
@@ -339,7 +526,7 @@ int main(int argc, char **argv) {
     event(&(usb_host_client_event_msg_t){.event = USB_HOST_CLIENT_EVENT_DEV_GONE, .dev_gone.dev_hdl = device}, NULL);
     assert(service(play_usb_command()) && !freed);
     cycle();
-    assert(!audible() && !freed && !assigned);
+    assert(!audible() && !freed && status.requested_port != USB_PORT);
     packet(0x90, 65, 100);
     assert(freed == 1);
     assign();
@@ -356,7 +543,7 @@ int main(int argc, char **argv) {
     assert(modula_module_deactivate() == MODULA_MODULE_OK && modula_module_activate() == MODULA_MODULE_OK);
     assert(play_start());
     cycle();
-    assert(published.preset == 64 && published.values[2] == 31 && !assigned && !audible());
+    assert(published.preset == 64 && published.values[2] == 31 && status.requested_port != USB_PORT && !audible());
     fail_write = true;
     edit_level(33);
     save(15);

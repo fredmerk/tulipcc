@@ -168,6 +168,7 @@ if(MODULA_PLAYABLE)
     set(PLAY_SOURCES
         ${PORT_DIR}/native_play.c
         ${PORT_DIR}/native_usb_midi.c
+        ${PORT_DIR}/native_trs_midi.c
         ${TULIP_SHARED_DIR}/modula_ui/header.c
         ${TULIP_SHARED_DIR}/modula_ui/noju_view.c
         ${TULIP_SHARED_DIR}/modula_ui/midi_input_view.c)

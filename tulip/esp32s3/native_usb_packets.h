@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "native_play.h"
 
 typedef struct { uint8_t number, endpoint, size; } midi_endpoint;
 
@@ -46,8 +47,6 @@ static int midi_packet(const uint8_t *p) {
     unsigned cin = p[0];
     if (cin < 8 || cin == 15) return 0;
     if (cin != p[1] >> 4 || p[2] >= 128 || p[3] >= 128) return -1;
-    if (cin == 12) return p[3] ? -1 : 2;
-    if (cin == 8 || cin == 9) return 3;
-    if (cin == 11 && (p[2] == 0 || p[2] == 32 || p[2] == 64 || p[2] == 123)) return 3;
-    return 0;
+    if (cin == 12 && p[3]) return -1;
+    return play_voice_length(p + 1);
 }

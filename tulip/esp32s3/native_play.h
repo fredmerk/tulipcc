@@ -2,6 +2,23 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "native_midi_ingress.h"
+
+/* Same musical subset on both transports. Caller validates framing. */
+static inline unsigned play_voice_length(const uint8_t *data) {
+    unsigned kind = data[0] >> 4;
+    if (kind == 12) return 2;
+    if (kind == 8 || kind == 9) return 3;
+    if (kind == 11 && (data[1] == 0 || data[1] == 32 || data[1] == 64 || data[1] == 123)) return 3;
+    return 0;
+}
+
+/* UART is serviced by the existing control owner. */
+bool trs_midi_start(void);
+bool trs_midi_flush(void);
+modula_midi_rx_result trs_midi_poll(uint32_t token);
+bool trs_midi_stop(void);
+TickType_t play_wait_ticks(void);
 
 void play_init(void);
 bool play_create_ui(void);

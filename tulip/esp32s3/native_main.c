@@ -120,7 +120,7 @@ static void own_audio(void) {
         }
         if (play_service()) continue;
         uint32_t events;
-        xTaskNotifyWait(0, UINT32_MAX, &events, portMAX_DELAY);
+        xTaskNotifyWait(0, UINT32_MAX, &events, play_wait_ticks());
     }
     if (!play_quiesce(true)) {
         play_stop_failed();
@@ -131,13 +131,14 @@ static void own_audio(void) {
     while (!play_drain()) vTaskDelay(1);
     bool audio = terminal ? native_audio_get_state() == NATIVE_AUDIO_STOPPED
                           : release_audio(amy_esp_audio_fault());
+    bool trs = trs_midi_stop();
     bool usb = play_usb_stop();
-    printf("Play end audio=%d usb=%d first_fault=%d main_stack_free=%u internal_heap_low=%u\n",
-           audio, usb, native_audio_first_fault(), (unsigned)uxTaskGetStackHighWaterMark(NULL),
+    printf("Play end audio=%d usb=%d first_fault=%d trs=%d main_stack_free=%u internal_heap_low=%u\n",
+           audio, usb, native_audio_first_fault(), trs, (unsigned)uxTaskGetStackHighWaterMark(NULL),
            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (terminal || !active) modula_platform_report_startup(MODULA_STARTUP_AUDIO, ESP_FAIL);
     if (native_ui_fault() != ESP_OK) modula_platform_report_startup(MODULA_STARTUP_DISPLAY, native_ui_fault());
-    if (audio && usb && native_ui_shutdown() &&
+    if (audio && usb && trs && native_ui_shutdown() &&
         unmount_storage(MODULA_STORAGE_USER, "vfs") &&
         unmount_storage(MODULA_STORAGE_SYSTEM, "system")) {
         esp_err_t result = modula_platform_ready() ? modula_platform_shutdown()

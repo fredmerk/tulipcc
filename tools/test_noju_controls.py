@@ -57,10 +57,14 @@ def run(configuration):
             run_with_evidence([str(play)], (
                 b"PASS: R11 USB, bounded owner, PCM fences, storage and retained cleanup",
             ), cwd=WINDOWS, env=env)
+            for case, marker in (("serial", b"PASS: TRS framing, six voices, faults, switching, silence and restart"),
+                                 ("no_uart", b"PASS: TRS unavailable, explicit USB only")):
+                run_with_evidence([str(play), case], (marker,), cwd=WINDOWS, env=env)
             failures = {"release": "interface_release result=0xffffffff",
                         "missing": "drain_events result=0x107",
                         "uninstall": "uninstall result=0x103", "task_wait": "task_wait result=0x107"}
-            for case in ("empty", "transfer", "before", "during", "deferred", "grouped", *failures):
+            for case in ("empty", "transfer", "before", "during", "deferred", "grouped",
+                         "trs", "trs_delete", *failures):
                 markers = [b"PASS: Hold STOP"]
                 if case in failures:
                     markers.append(("Play USB failure step=" + failures[case]).encode())

@@ -37,10 +37,12 @@ static void owner_midi_finish_settings(void) { midi_preferences_complete(&prefer
 /* The mailbox protects small snapshots and admission only. Never call
  * the host driver, engine, worker or LVGL with the mailbox locked. */
 static play_command command;
-static bool running, stopping, stop_failed, present, assigned, host_started, ingress;
+enum { UNASSIGNED = -1, USB_PORT = 0, TRS_PORT = 1 };
+static bool running, stopping, stop_failed, present, trs_ready, host_started, ingress;
+static uint32_t trs_token; // Main task only. The USB task sees only command.token.
 static uint8_t channel, desired;
 static uint32_t scan = 1;
-static modula_midi_change_status status = {.active_port = -1};
+static modula_midi_change_status status = {.active_port = UNASSIGNED, .requested_port = UNASSIGNED};
 static modula_midi_counters counts;
 static lv_obj_t *stop_label;
 static const char *mode = "RAM";
@@ -81,19 +83,15 @@ play_command play_usb_command(void) {
 
 void play_usb_present(bool connected, bool failed) {
     mailbox_enter();
-    if (failed) status.ready = false;
-    if (connected) {
-        status.active_state = MODULA_MIDI_UNASSIGNED;
-        status.active_port = -1;
-    } else {
+    if (!connected && status.requested_port == USB_PORT) {
         if (present) ++counts.disconnects;
-        if (running && assigned) fence();
-        assigned = false;
-        status.active_state = MODULA_MIDI_UNAVAILABLE;
-        status.result = failed ? MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED : MODULA_MIDI_CHANGE_DISCONNECTED;
+        if (running) fence();
+        status.requested_port = status.active_port = UNASSIGNED;
+        status.active_state = MODULA_MIDI_UNASSIGNED;
+        status.result = failed ? MODULA_MIDI_CHANGE_DRIVER_FAILED : MODULA_MIDI_CHANGE_DISCONNECTED;
     }
     present = connected;
-    ++scan;
+    status.active_revision = ++scan;
     mailbox_leave();
     play_usb_wake();
 }
@@ -102,20 +100,22 @@ void play_usb_armed(uint32_t token) {
     mailbox_enter();
     if (token && command.token == token) {
         status.active_state = MODULA_MIDI_ACTIVE;
-        status.active_port = 0;
+        status.active_port = USB_PORT;
         status.active_revision = scan;
         status.result = MODULA_MIDI_CHANGE_APPLIED;
     }
     mailbox_leave();
 }
 
+static void input_loss(bool overflow) {
+    if (overflow) ++counts.rx_dropped;
+    else ++counts.rx_errors;
+    fence();
+}
+
 void play_usb_loss(uint32_t token, bool overflow) {
     mailbox_enter();
-    if (token && token == command.token) {
-        if (overflow) ++counts.rx_dropped;
-        else ++counts.rx_errors;
-        fence();
-    }
+    if (token && token == command.token) input_loss(overflow);
     mailbox_leave();
     play_usb_wake();
 }
@@ -123,7 +123,7 @@ void play_usb_loss(uint32_t token, bool overflow) {
 static bool refresh(void) {
     mailbox_enter();
     ++scan;
-    if (assigned) status.active_revision = scan;
+    status.active_revision = scan;
     mailbox_leave();
     return true;
 }
@@ -131,9 +131,8 @@ static bool refresh(void) {
 static bool select_input(uint32_t revision, int port) {
     mailbox_enter();
     bool ok = running && !stopping && status.ready && revision == scan &&
-              (port == -1 || (port == 0 && present));
+              (port == UNASSIGNED || (port == USB_PORT && present) || (port == TRS_PORT && trs_ready));
     if (ok) {
-        assigned = port == 0;
         status.requested_port = port;
         status.result = MODULA_MIDI_CHANGE_PENDING;
         fence();
@@ -206,10 +205,6 @@ bool play_stopping(void) {
 static void exchange(lv_timer_t *timer) {
     (void)timer;
     static modula_midi_inputs inputs;
-    if (!inputs.revision) {
-        strcpy(inputs.names[0], "USB MIDI");
-        strcpy(inputs.active_name, "USB MIDI");
-    }
     static noju_control_snapshot state;
     mailbox_enter();
     bool enabled = running && !stopping;
@@ -218,12 +213,19 @@ static void exchange(lv_timer_t *timer) {
     uint8_t selected = channel;
     modula_midi_change_status change = status;
     modula_midi_counters stats = counts;
+    bool refresh_names = inputs.revision != scan;
     inputs.revision = scan;
-    inputs.total = present;
+    inputs.total = 2;
+    inputs.blocked = (present ? 0u : 1u << USB_PORT) | (trs_ready ? 0u : 1u << TRS_PORT);
     const char *label = mode;
     mailbox_leave();
     if (show_failure) show_stop("STOP failed");
     if (!enabled) return;
+    if (refresh_names) {
+        strcpy(inputs.names[USB_PORT], inputs.blocked & (1u << USB_PORT) ? "USB MIDI (unavailable)" : "USB MIDI");
+        strcpy(inputs.names[TRS_PORT], inputs.blocked & (1u << TRS_PORT) ? "MIDI TRS (unavailable)" : "MIDI TRS");
+    }
+    if (change.active_port >= 0) strcpy(inputs.active_name, inputs.names[change.active_port]);
     modula_midi_input_view_sync(&inputs, &change);
     modula_midi_channel_view_sync(selected);
     modula_header_midi(change.active_state, stats, lv_tick_get());
@@ -252,19 +254,24 @@ bool play_create_ui(void) {
 
 static void message(void *ctx, modula_midi_source src, const uint8_t *data, size_t length) {
     (void)ctx;
-    (void)src;
+    if (!modula_midi_short_valid(data, length) || !play_voice_length(data)) return;
     mailbox_enter();
-    bool accept = command.token != 0;
+    bool accept = !command.hold && ((src == MODULA_MIDI_UART && trs_token) ||
+                                    (src == MODULA_MIDI_USB && command.token));
     if (accept) ++counts.received;
     mailbox_leave();
-    if (accept && native_ui_fault() == ESP_OK && modula_midi_short_valid(data, length))
+    if (accept && native_ui_fault() == ESP_OK)
         route_voice_message(data, length, channel, owner_program);
 }
 
 static void notice(void *ctx, modula_midi_source src, unsigned flags) {
     (void)ctx;
-    (void)src;
-    play_usb_loss(play_usb_command().token, flags & MODULA_MIDI_RX_FULL);
+    if (!(flags & MODULA_MIDI_RX_LOST)) return; // Unsupported SysEx is not transport loss.
+    mailbox_enter();
+    if (!command.hold && ((src == MODULA_MIDI_UART && trs_token) ||
+                          (src == MODULA_MIDI_USB && command.token)))
+        input_loss(flags & MODULA_MIDI_RX_FULL);
+    mailbox_leave();
 }
 
 static bool open_ingress(void) {
@@ -295,13 +302,17 @@ bool play_start(void) {
     if (!open_ingress()) return false;
     if (!host_started) {
         host_started = true;
+        bool serial = trs_midi_start();
         mailbox_enter();
+        trs_ready = serial;
+        status.requested_port = serial ? TRS_PORT : UNASSIGNED;
         status.ready = true;
+        ++scan;
         mailbox_leave();
         bool ready = usb_midi_start();
         if (!ready) play_usb_present(false, true);
         modula_platform_report_startup(MODULA_STARTUP_USB_HOST, ready ? ESP_OK : ESP_FAIL);
-        modula_platform_report_startup(MODULA_STARTUP_MIDI, ESP_OK);
+        modula_platform_report_startup(MODULA_STARTUP_MIDI, serial || ready ? ESP_OK : ESP_FAIL);
         modula_platform_report_startup(MODULA_STARTUP_APPLICATION, ESP_OK);
     }
     mailbox_enter();
@@ -321,7 +332,18 @@ bool play_service(void) {
             return true;
         }
         if (!discard_input() || !open_ingress()) return true;
+        trs_token = 0;
+        bool flushed = !trs_ready || trs_midi_flush();
         mailbox_enter();
+        if (!flushed) {
+            trs_ready = false;
+            ++counts.rx_errors;
+            ++scan;
+            if (status.requested_port == TRS_PORT) {
+                status.requested_port = UNASSIGNED;
+                status.result = MODULA_MIDI_CHANGE_DRIVER_FAILED;
+            }
+        }
         if (stopping) {
             mailbox_leave();
             return true;
@@ -331,20 +353,36 @@ bool play_service(void) {
             preferences.current.channel = channel;
             preferences.pending = settings != NULL;
         }
-        if (assigned) {
-            command.token = modula_midi_ingress_open(MODULA_MIDI_USB);
-            if (!command.token) {
-                assigned = false;
-                status.result = MODULA_MIDI_CHANGE_DRIVER_FAILED;
+        status.active_state = MODULA_MIDI_UNASSIGNED;
+        status.active_port = UNASSIGNED;
+        if (status.requested_port == TRS_PORT) {
+            trs_token = modula_midi_ingress_open(MODULA_MIDI_UART);
+            if (trs_token) {
+                status.active_port = TRS_PORT;
+                status.active_revision = scan;
+                status.active_state = MODULA_MIDI_ACTIVE;
+                status.result = MODULA_MIDI_CHANGE_APPLIED;
             }
-        }
-        if (!assigned && status.result == MODULA_MIDI_CHANGE_PENDING) {
-            status.active_state = MODULA_MIDI_UNASSIGNED;
-            status.active_port = -1;
+        } else if (status.requested_port == USB_PORT) {
+            command.token = modula_midi_ingress_open(MODULA_MIDI_USB);
+        } else if (status.result == MODULA_MIDI_CHANGE_PENDING) {
             status.result = MODULA_MIDI_CHANGE_APPLIED;
+        }
+        if (status.requested_port != UNASSIGNED && !trs_token && !command.token) {
+            status.requested_port = UNASSIGNED;
+            status.result = MODULA_MIDI_CHANGE_DRIVER_FAILED;
         }
         command.hold = false;
         mailbox_leave();
+    }
+    if (trs_token) {
+        modula_midi_rx_result result = trs_midi_poll(trs_token);
+        if (result != MODULA_MIDI_RX_ACCEPTED) {
+            mailbox_enter();
+            input_loss(result == MODULA_MIDI_RX_OVERFLOW);
+            mailbox_leave();
+            return true;
+        }
     }
     bool more = modula_midi_ingress_process(0) == MODULA_MIDI_MORE;
     if (play_usb_command().hold || native_ui_fault() != ESP_OK) return true;
@@ -355,12 +393,16 @@ bool play_service(void) {
     return more;
 }
 
+TickType_t play_wait_ticks(void) {
+    return trs_token ? 1 : portMAX_DELAY;
+}
+
 bool play_quiesce(bool terminal) {
+    trs_token = 0;
     mailbox_enter();
     bool silent = !running && !ingress && !worker_active;
     running = false;
-    assigned = false;
-    status.active_port = -1;
+    status.requested_port = status.active_port = UNASSIGNED;
     status.active_state = MODULA_MIDI_UNASSIGNED;
     status.result = MODULA_MIDI_CHANGE_CANCELLED;
     fence();
