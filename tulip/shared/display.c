@@ -9,6 +9,7 @@
 #endif
 #ifdef MODULA_REFILL_PROBE
 #include "esp_attr.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "native_display_refill.h"
 #endif
@@ -33,7 +34,6 @@ uint8_t touch_held;
 #ifdef ESP_PLATFORM
 uint8_t mouse_pointer_status = 0;
 #endif
-
 uint8_t tfb_y_row; 
 uint8_t tfb_x_col;
 int32_t vsync_count;

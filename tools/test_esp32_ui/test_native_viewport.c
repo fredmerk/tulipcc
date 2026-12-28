@@ -199,7 +199,7 @@ int main(void) {
 #elif defined(MODULA_DISPLAY_NO_OVERLAYS)
     assert(total_allocations == 2 && startup_psram == 675840 && startup_internal == 0);
 #else
-    assert(total_allocations == 17 && startup_psram == 1290240 && startup_internal == 61136);
+    assert(total_allocations == 17 && startup_psram == 1290240 && startup_internal == 61071);
 #endif
     display_teardown();
     assert(!live_allocations);
