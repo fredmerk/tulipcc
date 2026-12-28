@@ -22,6 +22,10 @@ evidence; this register records activation prerequisites and current mitigation.
 These issues remain deferred. Existing audit IDs and historical findings are
 retained in [FINDINGS.md](audit/FINDINGS.md) and the linked reports.
 
+## Native test coverage
+
+[CLEAN-BASELINE-001](CLEAN_BASELINE_001_RESULTS.md) records 83.2% line coverage across 23 measured Windows and shared files. Unmeasured R11 execution, driver and timing paths remain open. The largest remaining Windows gaps are display text handling, process startup and shutdown, key conversion and WinMM. Retain reusable interfaces and fault paths when choosing future regressions.
+
 ## Sound storage and release evidence
 
 The [bank and synchronous timing results](PRESET_001_RESULTS.md) show a Windows save peak of 139 ms. Qualify continued editing, note release, audio and acknowledged storage outcomes under slow I/O and interrupted writes on both targets. The [#12 regression suite](PRESET_ASYNC_001_RESULTS.md) exercises delayed and failed writes on Windows. Physical R11 storage, stack and scheduling measurements remain open. Startup repair never commits data. [Strict Reset evidence](ROBUSTNESS_001_RESULTS.md#reset-after-startup-recovery).
