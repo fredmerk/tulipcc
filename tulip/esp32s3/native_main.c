@@ -93,25 +93,37 @@ static void terminal_ui(bool audio_terminal) {
 }
 
 #ifdef MODULA_PLAYABLE
+static void report_exit(const char *reason, amy_err_t recovery) {
+    native_ui_status ui = native_ui_get_status();
+    printf("Play exit reason=%s ui=%d panel=%d touch=%d audio=%d recovery=%d hold=%d "
+           "moves_merged=%u touch_overflows=%u touch_resets=%u\n",
+           reason, native_ui_fault(), ui.scanout_error, ui.touch_result, native_audio_first_fault(),
+           recovery, play_stopping(), (unsigned)ui.moves_merged, (unsigned)ui.touch_overflows,
+           (unsigned)ui.touch_resets);
+    trs_midi_report();
+}
+
 static void own_audio(void) {
+    amy_err_t recovery = AMY_OK;
     bool active = play_start();
     bool terminal = false;
     while (active && native_ui_fault() == ESP_OK && !play_stopping()) {
         if (native_audio_get_state() != NATIVE_AUDIO_RUNNING) {
             if (!play_quiesce(false)) {
                 play_stop_failed();
+                report_exit("recovery-silence", recovery);
                 puts("Play recovery retained: silence not confirmed");
                 return;
             }
             while (!play_drain()) vTaskDelay(1);
             active = false;
             while (native_ui_fault() == ESP_OK && !play_stopping()) {
-                amy_err_t result = native_audio_recover();
-                if (result == AMY_OK) {
+                recovery = native_audio_recover();
+                if (recovery == AMY_OK) {
                     if (native_ui_fault() == ESP_OK && !play_stopping()) active = play_start();
                     break;
                 }
-                terminal = result == NATIVE_AUDIO_ERR_TERMINAL || result == AMY_ESP_ERR_DRIVER_STATE;
+                terminal = recovery == NATIVE_AUDIO_ERR_TERMINAL || recovery == AMY_ESP_ERR_DRIVER_STATE;
                 if (terminal) break;
                 // Ordinary notifications must not consume a retry early.
                 vTaskDelay(pdMS_TO_TICKS(AUDIO_RETRY_MS));
@@ -120,9 +132,13 @@ static void own_audio(void) {
         }
         if (play_service()) continue;
         uint32_t events;
-        xTaskNotifyWait(0, UINT32_MAX, &events, play_wait_ticks());
+        xTaskNotifyWait(0, UINT32_MAX, &events, portMAX_DELAY);
     }
-    if (!play_quiesce(true)) {
+    const char *reason = native_ui_fault() != ESP_OK ? "ui-fault" : terminal ? "audio-terminal" :
+                         play_stopping() ? "hold-stop" : "play-start";
+    bool silent = play_quiesce(true);
+    report_exit(reason, recovery);
+    if (!silent) {
         play_stop_failed();
         puts("Play stopped with unconfirmed silence. Retaining dependencies.");
         return;

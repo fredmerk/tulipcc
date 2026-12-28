@@ -13,6 +13,36 @@ static uint8_t rx[256];
 static unsigned rx_len, queued, deleted, polls;
 static bool fail_install, fail_delete, fail_flush, fail_read;
 
+// Run one iteration of the actual relay up to its next blocking call.
+#include <setjmp.h>
+static jmp_buf parked;
+static void (*wake_task)(void *);
+static void *owner_arg;
+static bool waiting_ack, inject;
+#undef xTaskCreatePinnedToCore
+#undef vTaskDelete
+#define xTaskCreatePinnedToCore(fn,name,size,arg,prio,out,core) \
+    (assert(!wake_task && (prio) == 2), wake_task = (fn), owner_arg = (arg), *(out) = notices, pdPASS)
+#define vTaskDelete(task) do { assert((task) == notices && wake_task); wake_task = NULL; } while (0)
+#define xTaskNotifyGive(task) do { assert((task) == notices); waiting_ack = false; } while (0)
+static int xQueuePeek(QueueHandle_t q, uart_event_t *event, TickType_t ticks) {
+    assert(q == notices && ticks == portMAX_DELAY);
+    if (!queued) longjmp(parked, 1);
+    *event = q[0];
+    return pdTRUE;
+}
+static void ulTaskNotifyTake(int clear, TickType_t ticks) {
+    assert(clear && !waiting_ack);
+    if (!ticks) return;
+    assert(ticks == portMAX_DELAY);
+    waiting_ack = true;
+    longjmp(parked, 1);
+}
+static void schedule_relay(void) {
+    if (!wake_task || waiting_ack) return;
+    if (setjmp(parked) == 0) wake_task(owner_arg);
+}
+
 static esp_err_t uart_driver_install(int port, int size, int tx, int depth, QueueHandle_t *queue, int flags) {
     assert(port == 1 && size == sizeof(rx) && !tx && depth == 16 && !flags);
     if (fail_install) return ESP_FAIL;
@@ -51,6 +81,12 @@ static int uart_read_bytes(int port, void *data, unsigned cap, unsigned wait) {
     unsigned n = rx_len < cap ? rx_len : cap;
     memcpy(data, rx, n);
     memmove(rx, rx + n, rx_len -= n);
+    if (inject) {
+        inject = false;
+        rx[rx_len++] = 0xf8;
+        notices[queued++].type = UART_DATA;
+        schedule_relay();
+    }
     return (int)n;
 }
 static esp_err_t uart_driver_delete(int port) {

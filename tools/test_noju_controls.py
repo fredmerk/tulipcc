@@ -57,9 +57,15 @@ def run(configuration):
             run_with_evidence([str(play)], (
                 b"PASS: R11 USB, bounded owner, PCM fences, storage and retained cleanup",
             ), cwd=WINDOWS, env=env)
-            for case, marker in (("serial", b"PASS: TRS framing, six voices, faults, switching, silence and restart"),
+            for case, marker in (("pointer", b"PASS: pointer navigation"),
+                                 ("serial", b"PASS: TRS framing, six voices, faults, switching, silence and restart"),
                                  ("no_uart", b"PASS: TRS unavailable, explicit USB only")):
                 run_with_evidence([str(play), case], (marker,), cwd=WINDOWS, env=env)
+            run_with_evidence([str(play), "ui_fault"], (
+                b"PASS: UI fault",
+                b"Play exit reason=ui-fault ui=-1 panel=0 touch=0 audio=0 recovery=0 hold=0 "
+                b"moves_merged=0 touch_overflows=0 touch_resets=0",
+            ), cwd=WINDOWS, env=env)
             failures = {"release": "interface_release result=0xffffffff",
                         "missing": "drain_events result=0x107",
                         "uninstall": "uninstall result=0x103", "task_wait": "task_wait result=0x107"}

@@ -210,13 +210,14 @@ void run_gt911(void *param) {
             esp_err_t err = esp_lcd_touch_read_data(tp);
             if(err != ESP_OK) {
                 // No new scan yet (or an I2C glitch): keep the current state
-                if(gt911_held && (get_ticks_ms() - last_sample_ms) > held_timeout_ms) {
+                if(gt911_held == 1 && (get_ticks_ms() - last_sample_ms) > held_timeout_ms) {
                     #ifdef MODULA_NATIVE_LVGL
-                    native_ui_publish_touch(native_x, native_y, false);
+                    native_ui_cancel_touch();
+                    gt911_held = 2; // Await an actual release before admitting another press.
                     #else
                     send_touch_to_micropython(last_touch_x[0], last_touch_y[0], 1);
-                    #endif
                     gt911_held = 0;
+                    #endif
                 }
                 vTaskDelay(10/portTICK_PERIOD_MS);
                 continue;

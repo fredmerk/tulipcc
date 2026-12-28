@@ -286,6 +286,24 @@ static const char *unavailable(unsigned slot) {
            "EMPTY" : "INVALID";
 }
 
+static void show_selection(void) {
+    unsigned active = (unsigned)view.state.preset < PRESET_USER ? view.state.preset - 1 : view.state.preset;
+    if (!slot_name(view.index))
+        lv_snprintf(view.title, sizeof(view.title), "%03u  %s / %03u", view.index, unavailable(view.index), active);
+    else if (view.index != active)
+        lv_snprintf(view.title, sizeof(view.title), "%03u  %s", view.index, slot_name(view.index));
+    else
+        lv_snprintf(view.title, sizeof(view.title), "%03u  %s%s", active, view.state.name,
+                    view.state.edited ? "*" : "");
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_set_style_text_font(view.bar.bold[i],
+            lv_text_get_width(view.title, strlen(view.title), &lv_font_montserrat_18, 0) > 230 ?
+                &lv_font_montserrat_12 : &lv_font_montserrat_18, 0);
+        lv_label_set_text(view.bar.bold[i], view.title);
+        lv_obj_align(view.bar.bold[i], LV_ALIGN_CENTER, i, 0);
+    }
+}
+
 // Browsing a gap never enters the owner mailbox or replaces an accepted sound.
 static void select_index(unsigned index) {
     if (index >= PRESET_COUNT || !view.state.preset || view.dialog ||
@@ -293,6 +311,7 @@ static void select_index(unsigned index) {
         (view.pending.recall && view.pending.operation != NOJU_LOAD)) return;
     view.index = index;
     lv_dropdown_set_selected(view.bar.preset, index);
+    show_selection();
     if (!slot_name(index)) {
         lv_label_set_text_fmt(view.browse, "%03u  %s", index, unavailable(index));
         return;
@@ -322,18 +341,8 @@ static void update_selector(bool directory_changed) {
         lv_dropdown_set_options_static(view.bar.preset, view.options);
     }
     if (!view.search) lv_dropdown_set_selected(view.bar.preset, view.index);
-    unsigned id = view.state.preset;
-    unsigned slot = id < PRESET_USER ? id - 1 : id;
-    lv_snprintf(view.title, sizeof(view.title), "%03u  %s%s", slot, view.state.name,
-                view.state.edited ? "*" : "");
     lv_dropdown_set_text(view.bar.preset, "");
-    for (int i = 0; i < 2; ++i) {
-        lv_obj_set_style_text_font(view.bar.bold[i],
-            lv_text_get_width(view.title, strlen(view.title), &lv_font_montserrat_18, 0) > 230 ?
-                &lv_font_montserrat_12 : &lv_font_montserrat_18, 0);
-        lv_label_set_text(view.bar.bold[i], view.title);
-        lv_obj_align(view.bar.bold[i], LV_ALIGN_CENTER, i, 0);
-    }
+    show_selection();
     lv_obj_set_state(view.bar.save, LV_STATE_DISABLED, view.state.read_only || !view.state.edited || view.state.saving);
 }
 
@@ -733,7 +742,6 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
             if (prior.preset && prior.values[i] == state->values[i]) continue;
             restore_control(i);
             if (view.slots[i].readout) {
-                lv_obj_t *obj = view.slots[i].control;
                 readout(view.slots[i].readout, i + 1,
                         (int)state->values[i] - control_offset(i));
             }
@@ -741,7 +749,12 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         }
         for (unsigned tone = 0; tone < 2; ++tone)
             if (refresh_envelope[tone]) update_envelope(tone);
-        if (saved_here || (changed && (state->midi || !prior.preset || view.sent.operation != NOJU_LOAD))) {
+        // A MIDI publication can acknowledge an earlier load while a newer
+        // tap is waiting. Keep the cursor on that newer target.
+        bool navigating = (view.pending.recall && view.pending.operation == NOJU_LOAD) ||
+                          (!ack && view.sent.recall && view.sent.operation == NOJU_LOAD);
+        if (!navigating && (saved_here || (changed && (state->midi || !prior.preset ||
+                                                     view.sent.operation != NOJU_LOAD)))) {
             view.index = (unsigned)state->preset < PRESET_USER ? state->preset - 1 : state->preset;
             lv_label_set_text_static(view.browse, "MODULA");
         }

@@ -118,6 +118,9 @@ static bool create_selector(modula_header *bar, lv_obj_t *screen) {
     bar->minus = header_field(screen, LV_SYMBOL_MINUS, 122, 40);
     bar->plus = header_field(screen, LV_SYMBOL_PLUS, 406, 40);
     if (!bar->minus || !bar->plus || !bar->bold[0] || !bar->bold[1]) return false;
+    // Use the three free pixels beside each button without overlapping the list.
+    lv_obj_set_ext_click_area(bar->minus, 3);
+    lv_obj_set_ext_click_area(bar->plus, 3);
     lv_dropdown_set_text(bar->preset, "Unavailable");
     header_dropdown_list(bar->preset);
     lv_obj_t *list = lv_dropdown_get_list(bar->preset);

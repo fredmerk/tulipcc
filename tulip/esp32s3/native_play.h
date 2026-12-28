@@ -16,9 +16,9 @@ static inline unsigned play_voice_length(const uint8_t *data) {
 /* UART is serviced by the existing control owner. */
 bool trs_midi_start(void);
 bool trs_midi_flush(void);
-modula_midi_rx_result trs_midi_poll(uint32_t token);
+modula_midi_rx_result trs_midi_read(uint32_t token, bool *more);
 bool trs_midi_stop(void);
-TickType_t play_wait_ticks(void);
+void trs_midi_report(void);
 
 void play_init(void);
 bool play_create_ui(void);

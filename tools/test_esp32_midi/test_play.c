@@ -32,11 +32,15 @@ int xSemaphoreTake(SemaphoreHandle_t s, TickType_t ticks) {
 #define TULIP4_R11
 #include "native_trs_midi.c"
 
+static bool allow_hold = true;
+bool native_ui_hold_inside(int x1, int y1, int x2, int y2) {
+    return allow_hold && x1 <= x2 && y1 <= y2;
+}
 static esp_err_t ui_fault;
 esp_err_t native_ui_fault(void) { return ui_fault; }
 
 esp_err_t modula_platform_report_startup(modula_startup_check check, esp_err_t result) {
-    assert(check && result == ESP_OK);
+    assert(check && (result == ESP_OK || (check == MODULA_STARTUP_DISPLAY && result == ui_fault)));
     return result;
 }
 
@@ -133,6 +137,7 @@ static void enqueue(const uint8_t *data, unsigned n) {
     memcpy(rx + rx_len, data, n);
     rx_len += n;
     notices[queued++].type = UART_DATA;
+    schedule_relay();
 }
 #define MIDI(...) enqueue((uint8_t[]){__VA_ARGS__}, sizeof((uint8_t[]){__VA_ARGS__}))
 
@@ -144,8 +149,115 @@ static void chord(void) {
     assert(audible());
 }
 
+static lv_point_t finger;
+static bool down;
+static void sample(lv_indev_t *input, lv_indev_data_t *data) {
+    (void)input;
+    data->point = finger;
+    data->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+static void point(lv_indev_t *input, int x, int y, bool pressed) {
+    lv_obj_update_layout(lv_screen_active());
+    finger = (lv_point_t){x, y};
+    down = pressed;
+    lv_indev_read(input);
+}
+
+static void tap(lv_indev_t *input, int x) {
+    point(input, x, 30, true);
+    lv_tick_inc(15);
+    point(input, x, 30, false);
+}
+
+static void check_pointer(void) {
+    lv_init();
+    assert(lv_display_create(1024, 600) && play_create_ui() && play_start());
+    cycle();
+    exchange(NULL);
+    lv_indev_t *input = lv_indev_create();
+    lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(input, sample);
+    lv_point_t location = {270, 30};
+    lv_obj_update_layout(lv_screen_active());
+    lv_obj_t *selector = lv_indev_search_obj(lv_screen_active(), &location);
+    assert(selector && lv_obj_check_type(selector, &lv_dropdown_class));
+    chord();
+    point(input, 426, 30, true);
+    lv_indev_reset(input, NULL);
+    point(input, 426, 30, false);
+    assert(lv_dropdown_get_selected(selector) == 0);
+    tap(input, 426);
+    exchange(NULL);
+    tap(input, 426);
+    cycle();
+    MIDI(0xc0, 4);
+    cycle();
+    exchange(NULL);
+    cycle();
+    exchange(NULL);
+    printf("Rapid taps + MIDI: cursor=%u sound=%u\n", (unsigned)lv_dropdown_get_selected(selector),
+           (unsigned)published.preset - 1);
+    fflush(stdout);
+    assert(lv_dropdown_get_selected(selector) == 2 && published.preset == 3);
+    unsigned slot = 2;
+    for (int direction = 1; direction >= -1; direction -= 2) {
+        for (int i = 0; i < 128; ++i) {
+            tap(input, direction > 0 ? 426 : 142);
+            slot = (slot + direction + 128) % 128;
+            assert(lv_dropdown_get_selected(selector) == slot);
+            unsigned previous = published.preset;
+            exchange(NULL);
+            cycle();
+            exchange(NULL);
+            assert(lv_dropdown_get_selected(selector) == slot);
+            assert((unsigned)published.preset == (slot < 16 ? slot + 1 : previous));
+            if (slot >= 16) {
+                char expected[16];
+                snprintf(expected, sizeof(expected), "%03u  EMPTY", slot);
+                assert(strstr(lv_label_get_text(lv_obj_get_child(selector, 0)), expected));
+            }
+            audible();
+        }
+    }
+    tap(input, 404); tap(input, 448); tap(input, 120);
+    assert(lv_dropdown_get_selected(selector) == 3);
+    exchange(NULL);
+    cycle();
+    exchange(NULL);
+    assert(published.preset == 4 && lv_dropdown_get_selected(selector) == 3);
+    MIDI(0xc0, 7);
+    cycle();
+    exchange(NULL);
+    assert(lv_dropdown_get_selected(selector) == 7);
+    panic();
+    cycle();
+    assert(!audible());
+    point(input, 735, 580, true);
+    lv_tick_inc(20);
+    point(input, 735, 580, false);
+    assert(!play_stopping());
+    allow_hold = false;
+    point(input, 735, 580, true);
+    lv_tick_inc(600);
+    point(input, 735, 580, true);
+    point(input, 735, 580, false);
+    assert(!play_stopping());
+    allow_hold = true;
+    point(input, 735, 580, true);
+    lv_tick_inc(600);
+    point(input, 735, 580, true);
+    assert(play_stopping());
+    puts("PASS: pointer navigation");
+}
+
 static void request_stop(void) {
-    assert(trs_token && !present && play_wait_ticks() == 1);
+    assert(trs_token && !present);
+    if (test_case("ui_fault")) {
+        chord();
+        ui_fault = ESP_FAIL;
+        return;
+    }
     if (test_case("trs") || fail_delete || test_case("uninstall")) chord();
     assert(!play_stopping());
     if (test_case("transfer") || test_case("before") || test_case("during") || test_case("release") || test_case("task_wait")) {
@@ -205,7 +317,7 @@ esp_err_t modula_platform_shutdown(void) { assert(releases++ == 4); return ESP_O
 #define native_audio_first_fault() 0
 #define native_audio_start(...) AMY_OK
 #define amy_esp_audio_fault() AMY_OK
-#define xTaskNotifyWait(a,b,c,d) ((void)(c), request_stop())
+#define xTaskNotifyWait(a,b,c,d) ((void)(c), assert((d) == portMAX_DELAY), request_stop())
 #define uxTaskGetStackHighWaterMark(t) 0
 #define heap_caps_get_minimum_free_size(caps) 0
 #define modula_platform_ready() true
@@ -247,7 +359,8 @@ static void check_stop(const char *name) {
         lv_obj_send_event(stop_label, LV_EVENT_LONG_PRESSED, NULL);
         assert(!play_usb_command().hold && reads == 3 && !strcmp(lv_label_get_text(stop_label), "STOP failed"));
     }
-    puts("PASS: Hold STOP");
+    assert(!wake_task);
+    puts(ui_fault ? "PASS: UI fault" : "PASS: Hold STOP");
 }
 
 static void check_trs(bool missing_driver) {
@@ -273,8 +386,12 @@ static void check_trs(bool missing_driver) {
     }
     assert(status.active_port == TRS_PORT && trs_token && !play_usb_command().token);
     for (int i = 0; i < 100; ++i) cycle();
-    assert(!counts.received && !counts.disconnects && play_wait_ticks() == 1);
+    assert(!counts.received && !counts.disconnects);
+    ResetEvent(wake_event);
+    schedule_relay();
+    assert(!rx_stats.wakes && WaitForSingleObject(wake_event, 0) == WAIT_TIMEOUT);
     MIDI(0x90, 60);
+    assert(rx_stats.wakes == 1 && WaitForSingleObject(wake_event, 0) == WAIT_OBJECT_0);
     cycle();
     assert(!audible());
     MIDI(0xf8, 100, 64, 110);
@@ -321,16 +438,27 @@ static void check_trs(bool missing_driver) {
     chord();
     LARGE_INTEGER start, end, freq;
     QueryPerformanceFrequency(&freq);
+    uint32_t initial_wakes = rx_stats.wakes;
+    LONGLONG control = 0;
     QueryPerformanceCounter(&start);
     for (int i = 0; i < 256; ++i) {
-        MIDI(0xf8, 0xb0, 32, 0);
-        if (!(i % 32)) edit_level(31 + i / 32);
+        LARGE_INTEGER arrival, serviced;
+        QueryPerformanceCounter(&arrival);
+        MIDI(0xf8);
+        MIDI(0xb0, 32, 0);
+        assert(WaitForSingleObject(wake_event, 0) == WAIT_OBJECT_0);
         cycle();
+        QueryPerformanceCounter(&serviced);
+        control += serviced.QuadPart - arrival.QuadPart;
+        if (!(i % 32)) edit_level(31 + i / 32);
         exchange(NULL);
         audible();
     }
     QueryPerformanceCounter(&end);
     assert(audible() && !counts.rx_errors && !counts.rx_dropped);
+    assert(rx_stats.wakes - initial_wakes == 256);
+    printf("TRS simulated event to control: %.2f us, 512 events, 256 wakes, idle=0\n",
+           1e6 * control / freq.QuadPart / 256);
     printf("TRS six voices: 256 blocks %u frames, %.2f us/block, losses=0\n",
            (unsigned)AMY_BLOCK_SIZE, 1e6 * (end.QuadPart - start.QuadPart) / freq.QuadPart / 256);
     // No cable signal. Inactivity must not force a disconnect.
@@ -356,17 +484,29 @@ static void check_trs(bool missing_driver) {
         assert(!audible());
     }
     assert(counts.rx_errors == 4 && counts.rx_dropped == 3);
+    assert(rx_stats.fifo == 1 && rx_stats.ring == 1 && rx_stats.queue == 1 && rx_stats.read == 1 &&
+           rx_stats.frame == 1 && rx_stats.parity == 1 && rx_stats.breaks == 1);
+    ResetEvent(wake_event);
+    notices[queued++].type = UART_BREAK;
+    schedule_relay();
+    assert(WaitForSingleObject(wake_event, 0) == WAIT_OBJECT_0);
+    assert(play_service() && rx_stats.breaks == 2);
+    cycle();
+    inject = true;
+    assert(play_service() && !queued && rx_len == 1);
+    cycle();
+    assert(!rx_len);
     uint8_t clocks[64];
     memset(clocks, 0xf8, sizeof(clocks));
     enqueue(clocks, sizeof(clocks));
-    cycle();
+    assert(play_service());
     assert(rx_len == 32 && !audible());
     cycle();
     assert(!rx_len && !audible());
     chord();
     MIDI(0x90, 69, 100);
     assign();
-    assert(!audible() && !trs_token && play_wait_ticks() == portMAX_DELAY);
+    assert(!audible() && !trs_token);
     MIDI(0x90, 69, 100);
     packet(0x90, 63, 120);
     cycle();
@@ -403,7 +543,7 @@ static void check_trs(bool missing_driver) {
     fail_flush = true;
     panic();
     cycle();
-    assert(!trs_ready && !audible() && !trs_token && !select_input(scan, TRS_PORT));
+    assert(rx_stats.flush == 1 && !trs_ready && !audible() && !trs_token && !select_input(scan, TRS_PORT));
     assert(play_quiesce(true) && play_drain() && trs_midi_stop());
     puts("PASS: TRS framing, six voices, faults, switching, silence and restart");
 }
@@ -446,6 +586,7 @@ int main(int argc, char **argv) {
     if (argc == 2) {
         if (!strcmp(argv[1], "serial")) check_trs(false);
         else if (!strcmp(argv[1], "no_uart")) check_trs(true);
+        else if (!strcmp(argv[1], "pointer")) check_pointer();
         else check_stop(argv[1]);
         return 0;
     }

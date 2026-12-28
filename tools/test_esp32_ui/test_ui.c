@@ -28,7 +28,7 @@ static lv_timer_t read_timer;
 static void (*reader)(lv_indev_t *, lv_indev_data_t *);
 static bool input_due;
 static lv_indev_data_t observed[128];
-static lv_indev_data_t last;
+static lv_indev_data_t last = {.state = LV_INDEV_STATE_RELEASED};
 
 static void init_task(TaskHandle_t task) {
     InitializeCriticalSection(&task->lock);
@@ -87,10 +87,17 @@ void lv_deinit(void) {
     assert(WaitForSingleObject(cleanup_gate, 2000) == WAIT_OBJECT_0);
     lvgl_started = false;
 }
-uint32_t get_ticks_ms(void) { return (uint32_t)GetTickCount64(); }
+static uint32_t time_offset;
+uint32_t get_ticks_ms(void) { return (uint32_t)GetTickCount64() + time_offset; }
 void lv_tick_set_cb(uint32_t (*cb)(void)) { check_owner(); assert(cb == get_ticks_ms); }
 lv_display_t *display_create_lvgl(void) { check_owner(); return display_error ? NULL : &display; }
 lv_indev_t *lv_indev_create(void) { check_owner(); return input_error ? NULL : &input; }
+static volatile LONG resets;
+void lv_indev_reset(lv_indev_t *p, void *obj) {
+    check_owner();
+    assert(p == &input && !obj);
+    InterlockedIncrement(&resets);
+}
 void lv_indev_set_type(lv_indev_t *p, int type) { check_owner(); assert(p == &input && type == LV_INDEV_TYPE_POINTER); }
 void lv_indev_set_display(lv_indev_t *p, lv_display_t *d) { check_owner(); assert(p == &input && d == &display); }
 void lv_indev_set_read_cb(lv_indev_t *p, void (*cb)(lv_indev_t *, lv_indev_data_t *)) {
@@ -238,6 +245,7 @@ int main(int argc, char **argv) {
     if (scanout_error) {
         assert(ulTaskNotifyTake(pdTRUE, 2000) == 1);
         finish(thread, ESP_FAIL, stop_error == ESP_OK);
+        assert(native_ui_get_status().scanout_error == ESP_FAIL);
         puts(test);
         return 0;
     }
@@ -317,16 +325,31 @@ int main(int argc, char **argv) {
             }
             assert(a_count == 8 && b_count == 8 && observed[16].state == LV_INDEV_STATE_RELEASED);
         } else if (!strcmp(test, "overflow")) {
-            for (int i = 0; i < 32; ++i) publish(i, true);
-            assert(native_ui_publish_touch(32, 10, false) == ESP_ERR_NO_MEM);
-            assert(native_ui_get_status().state == NATIVE_UI_STOPPING);
+            for (int i = 0; i < 96; ++i) publish(i, true);
+            assert(native_ui_get_status().moves_merged == 80);
+            publish(95, false);
+            for (int i = 0; i < 8; ++i) { publish(20, true); publish(20, false); }
+            assert(native_ui_get_status().touch_overflows == 1);
+            assert(native_ui_get_status().state == NATIVE_UI_READY);
             SetEvent(wait_gate);
-            finish(thread, ESP_ERR_NO_MEM, true);
-            assert(startup.pending == 2 && native_ui_fault() == ESP_ERR_NO_MEM);
-            native_ui_report_touch(ESP_OK);
-            assert(native_ui_fault() == ESP_ERR_NO_MEM);
-            puts(test);
-            return 0;
+            await_count(&resets, 1);
+            assert(!observed_count && native_ui_fault() == ESP_OK);
+            publish(40, true);
+            await_count(&observed_count, 1);
+            assert(native_ui_hold_inside(35, 5, 45, 15));
+            time_offset += 151;
+            assert(!native_ui_hold_inside(35, 5, 45, 15));
+            publish(80, true);
+            await_count(&observed_count, 2);
+            assert(!native_ui_hold_inside(75, 5, 85, 15)); // dragged into STOP
+            native_ui_cancel_touch();
+            await_count(&resets, 2);
+            publish(81, true); publish(81, false);
+            publish(90, true); publish(90, false);
+            await_count(&observed_count, 5);
+            assert(observed[2].state == LV_INDEV_STATE_RELEASED && observed[3].point.x == 90);
+            assert(native_ui_get_status().touch_resets == 2 && native_ui_fault() == ESP_OK);
+            puts("PASS: motion pressure, transition overflow, cancelled hold and fresh touch");
         }
         HANDLE racer = NULL;
         if (!strcmp(test, "race-stop")) {

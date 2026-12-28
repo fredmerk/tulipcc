@@ -177,6 +177,10 @@ static void show_stop(const char *text) {
 
 static void stop(lv_event_t *event) {
     (void)event;
+    lv_area_t area;
+    lv_obj_get_coords(stop_label, &area);
+    lv_area_increase(&area, 8, 8);
+    if (!native_ui_hold_inside(area.x1, area.y1, area.x2, area.y2)) return;
     mailbox_enter();
     if (stopping) {
         mailbox_leave();
@@ -375,8 +379,9 @@ bool play_service(void) {
         command.hold = false;
         mailbox_leave();
     }
+    bool more_trs = false;
     if (trs_token) {
-        modula_midi_rx_result result = trs_midi_poll(trs_token);
+        modula_midi_rx_result result = trs_midi_read(trs_token, &more_trs);
         if (result != MODULA_MIDI_RX_ACCEPTED) {
             mailbox_enter();
             input_loss(result == MODULA_MIDI_RX_OVERFLOW);
@@ -390,11 +395,7 @@ bool play_service(void) {
     mailbox_enter();
     status.settings_failed = preferences.failed;
     mailbox_leave();
-    return more;
-}
-
-TickType_t play_wait_ticks(void) {
-    return trs_token ? 1 : portMAX_DELAY;
+    return more || more_trs;
 }
 
 bool play_quiesce(bool terminal) {

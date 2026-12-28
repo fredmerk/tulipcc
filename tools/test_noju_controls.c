@@ -947,9 +947,9 @@ static void test_navigation(lv_obj_t *selector) {
     send_midi(0x80, 1, 60, 64);
     render(2);
     assert(audible_block());
-    click_at(426, 30);
+    tap(426, 30);
     assert(accept_batch().preset == NOJU_PRESET_INIT);
-    click_at(143, 30);
+    tap(143, 30);
     assert(accept_batch().preset == 127);
     edit(NOJU_PARAM_TONE_A_LEVEL, 26);
     noju_control_snapshot prior = accept_batch();
@@ -972,18 +972,18 @@ static void test_navigation(lv_obj_t *selector) {
         assert(snapshot().revision == prior.revision && prior.preset == 127);
         assert(audible_block());
     }
-    click_at(143, 30);
+    tap(143, 30);
     assert(has_label("062  EMPTY"));
-    click_at(426, 30);
+    tap(426, 30);
     assert(has_label("063  EMPTY") && snapshot().save_completed == before);
-    click_at(426, 30);
+    tap(426, 30);
     assert(accept_batch().preset == 64);
     edit(NOJU_PARAM_TONE_A_LEVEL, 27);
     prior = accept_batch();
     before = snapshot().save_completed;
-    click_at(426, 30);
+    tap(426, 30);
     assert(has_label("065  INVALID"));
-    click_at(426, 30);
+    tap(426, 30);
     assert(has_label("066  INVALID"));
     frame();
     assert(snapshot().revision == prior.revision && snapshot().save_completed == before && prior.edited && audible_block());

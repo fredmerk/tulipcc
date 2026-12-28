@@ -19,6 +19,7 @@ static struct mock_task startup;
 static esp_lcd_touch_t controller;
 static bool bus_installed, io_open, controller_open;
 static unsigned fail_attempts, attempts, reads, coordinate_reads, polls;
+static bool timeout, cancelled;
 static unsigned publications, reports, notifications, deletes, releases;
 static unsigned controller_closes, io_closes, bus_closes;
 static esp_err_t reported_result;
@@ -86,13 +87,13 @@ esp_err_t esp_lcd_touch_read_data(esp_lcd_touch_handle_t touch) {
     assert(touch == &controller && controller_open && reports == 1 && notifications == 1);
     assert(reported_result == ESP_OK);
     reads++;
-    return ESP_OK;
+    return timeout && reads > 1 && reads < 20 ? ESP_FAIL : ESP_OK;
 }
 bool esp_lcd_touch_get_coordinates(esp_lcd_touch_handle_t touch, uint16_t *x,
                                    uint16_t *y, uint16_t *strength,
                                    uint8_t *count, uint8_t max_points) {
     coordinate_reads++;
-    assert(touch == &controller && max_points == 3 && coordinate_reads == reads);
+    assert(touch == &controller && max_points == 3 && coordinate_reads == (timeout && reads == 20 ? 2 : reads));
     if (reads == 1) {
         *x = raw_x;
         *y = raw_y;
@@ -108,6 +109,7 @@ uint32_t get_ticks_ms(void) { return polls * 10; }
 void vTaskDelay(TickType_t ticks) { assert(ticks == 10); polls++; }
 void vTaskDelete(TaskHandle_t task) { assert(!task && releases == 1); deletes++; }
 void xTaskNotifyGive(TaskHandle_t task) { assert(task == &startup && reports == 1); notifications++; }
+void native_ui_cancel_touch(void) { assert(timeout && !cancelled && polls == 16); cancelled = true; }
 void native_ui_report_touch(esp_err_t result) { reports++; reported_result = result; }
 void native_ui_touch_released(void) {
     assert(notifications == 1 && !bus_installed && !io_open && !controller_open);
@@ -115,7 +117,7 @@ void native_ui_touch_released(void) {
 }
 native_ui_status native_ui_get_status(void) {
     assert(reports == 1 && reported_result == ESP_OK);
-    return (native_ui_status) { .state = polls < 2 ? NATIVE_UI_READY : NATIVE_UI_STOPPING };
+    return (native_ui_status) { .state = polls < (timeout ? 20u : 2u) ? NATIVE_UI_READY : NATIVE_UI_STOPPING };
 }
 esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed) {
     assert(x == expected_x && y == expected_y);
@@ -126,7 +128,8 @@ esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed) {
 
 int main(int argc, char **argv) {
     assert(argc == 2);
-    if (!strcmp(argv[1], "fallback")) fail_attempts = 1;
+    if (!strcmp(argv[1], "timeout")) timeout = true;
+    else if (!strcmp(argv[1], "fallback")) fail_attempts = 1;
     else if (!strcmp(argv[1], "failure")) fail_attempts = 2;
     else if (!strcmp(argv[1], "top-left")) {
         raw_x = raw_y = 0;
@@ -149,7 +152,7 @@ int main(int argc, char **argv) {
         assert(controller_closes == 0);
     } else {
         assert(attempts == fail_attempts + 1 && reported_result == ESP_OK);
-        assert(reads == 2 && coordinate_reads == 2 && publications == 2 && polls == 2);
+        assert(reads == (timeout ? 20u : 2u) && coordinate_reads == 2 && publications == 2 && polls == reads && cancelled == timeout);
         assert(controller_closes == 1);
     }
     printf("GT911 %s: %u reads, %u published transitions, cleanup passed\n",
