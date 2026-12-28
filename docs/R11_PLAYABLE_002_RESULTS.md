@@ -1,5 +1,7 @@
 # R11-PLAYABLE-002 • Offline NOJU candidate
 
+See the [Hold STOP follow-up](#hold-stop-follow-up-on-the-reviewed-candidate) for the later hardware observation, correction and remaining checks.
+
 **Human review pending on [#29](https://github.com/fredmerk/tulipcc/issues/29).** Start any separately approved evaluation with **Volatile**. Writes is for a supervised disposable-data check only. No hardware was accessed, flashed, rebooted or activated. No integration, packaging, distribution, boot confirmation or physical qualification.
 
 ## Reproduce
@@ -94,3 +96,48 @@ Checked image header, appended digest, matching ELF SHA-256, partition table equ
 3. **Sound and loss.** Begin in RAM at low monitoring volume. Confirm quiet boot, usable level (the earlier Init note was very quiet), six voices, sustain, live changes, touch under load, PANIC during interaction, silence on cable loss, explicit reassignment and fresh notes. Hold STOP and verify sustained silence and confirmed cleanup. Stop on stuck notes, resets, stalls, unexpected writes or uncertain shutdown.
 4. **Writes only under separate supervision.** On disposable data, verify consent, Save while holding notes and interacting, continuity, PANIC, selection, orderly drain, restart and readback. Compare unrelated files. Keep free play volatile until coexistence succeeds and writable use is approved.
 5. **Then play naturally.** No attached PC, scripts or schedule required. Optional observations include sound, response, interruptions, unexpected resets and end counters. Keep formal B3C physical timing, wire silence and synchronized resource evidence, B4 transports, B5 combined operation and [#13](R11_NATIVE_001_RESULTS.md) open. #26 and #27 stay independent.
+
+## Hold STOP follow-up on the reviewed candidate
+
+The original build evidence above belongs to the offline candidate. The [later physical observation](https://github.com/fredmerk/tulipcc/issues/29#issuecomment-8154952416) was on that Volatile image without a keyboard. Hold STOP reached the owner, audio released, USB did not confirm release and menus still responded. The old trace contains no USB stage or return code. **The exact cause on hardware and acceptance of the corrected firmware remain open.** No device or serial access in this follow-up.
+
+### Reproduction and fix
+
+The pinned ESP-IDF 5.4.1 [last-client path](https://github.com/espressif/esp-idf/blob/v5.4.1/components/usb/usb_host.c#L857-L874) posts NO_CLIENTS. With empty device lists [free-all returns ESP_OK](https://github.com/espressif/esp-idf/blob/v5.4.1/components/usb/usbh.c#L945-L985). The [library handler](https://github.com/espressif/esp-idf/blob/v5.4.1/components/usb/usb_host.c#L628-L680) consumes pending flags. [Uninstall](https://github.com/espressif/esp-idf/blob/v5.4.1/components/usb/usb_host.c#L584-L594) requires them to be clear.
+
+Windows simulation with the real playable stop and USB owner, a sticky SDK double and no device:
+
+| Source | Post-deregister handler calls | Flags at uninstall | usb_host_uninstall | USB released |
+|---|---:|---:|---|---:|
+| 47083683 before the fix | 0 | 0x01 | ESP_ERR_INVALID_STATE (0x103) | 0 |
+| b493b1d1 Volatile and Writes | 1 | 0 | ESP_OK | 1 |
+
+The original sequence failed the new empty-host check before the production edit. The single USB task now waits for NO_CLIENTS after deregistration and additionally ALL_FREE only on ESP_ERR_NOT_FINISHED. One 500 ms budget covers separate or combined events. The owner still waits up to 1500 ms for task completion. Failures report the operation and code. No retry of uncertain releases. A missing task completion is reported separately as task_wait.
+
+Hold STOP fences input immediately. The clickable status label covers the top layer while LVGL keeps draining touch samples. Only the UI task displays `STOP failed` when retained and available. No success is inferred from silence. Check the final platform result after audio and USB confirmation.
+
+### Automated evidence
+
+Modula 0.0.0-dev, Windows x86-64 and TULIP4_R11, [b493b1d1](https://github.com/fredmerk/tulipcc/commit/b493b1d1bc984d475381db3e6e010096ecf728aa). Tracked sources committed, pre-existing untracked `.vscode/settings.json` left untouched.
+
+The Debug linked NOJU test runs ten fresh processes per variant. The existing AMY and LVGL code, playable owner, USB task and main shutdown branch run with simulated hardware releases, events, task scheduling and deadlines. Host stack and heap placeholders do not measure the board.
+
+* 12 successes across both modes. Empty, active transfer with a held note, disconnect before or during stop, deferred free with separate events, grouped events. Checked PCM silence, exactly one uninstall and ordered UI, user storage, system storage and platform release.
+* 8 expected failures across both modes. Interface release (ESP_FAIL), missing ALL_FREE (0x107), uninstall refusal (0x103), task deadline with an outstanding transfer (0x107). Checked stage and result, no premature or repeated frees, retained dependencies, continued touch reads and terminal message after another long press. Hit testing covers menus, instrument and PANIC.
+
+Integration (`3f8f96cb-cef5-4e73-b44e-baadb5d3a9bf`, 267.067 s) reported **INCOMPLETE**, 19 PASS, 0 FAIL, 1 allowed SKIP. Used `-Profile Integration -SkipAudioReason 'Issue 29 offline only - no physical audio endpoints'`. The coverage step ran and omitted the two desktop playback cases (native LVGL MIDI and mouse/close during a note). Windows coverage reached 80.0% lines, 86.7% functions and 67.2% branches. These figures cover the desktop scope. The first run rejected a mixed Debug/Release revision during the touch change. The complete profile above was rerun on the single final code revision. Existing Full evidence applies only to unchanged paths.
+
+### Separate R11 builds
+
+Used the Windows Build-Tulip.ps1 Playable options via a build-local copy with private output directories and ccache. Reconfigured and built both on b493b1d1 with ESP-IDF 5.4.1. Verified project revision, image digests, ELF binding, compiler options, partition table equality, UART and linked symbols. Both original play-* app digests above still match. Only application images are evaluated.
+
+| Output under build/ | Before (bytes) | After (bytes) | Delta | Corrected modula.bin SHA-256 |
+|---|---:|---:|---:|---|
+| stop-volatile | 1,300,016 | 1,300,768 | +752 | `d8eb6ce0ed9d846250f6161755981cfddf772cb446bec2757fbf6f67e91a43fe` |
+| stop-writes | 1,301,904 | 1,302,672 | +768 | `d0999554dc599c93eac8295c714db1486a61c7a47bd0c0c626308c90cc026b78` |
+
+Both variants have 48,300 bytes of static DRAM (+8 in .dram0.bss), unchanged .iram0.text (69,875 bytes) and unchanged stack reservations. Dynamic usage, USB timing, physical silence and panel behavior remain unmeasured on the fix.
+
+### Proposed physical check after separate approval
+
+Start with the corrected Volatile image alone, no keyboard. Capture boot and Hold STOP, check that controls immediately stop responding, silence holds and the log confirms `audio=1 usb=1 first_fault=0` followed by `Play platform shutdown result=0`. If release fails, record the stage, return code and screen state, retain dependencies and stop. Defer keyboard, disconnect and Writes tests to separate approval. No integration or #30 work.
