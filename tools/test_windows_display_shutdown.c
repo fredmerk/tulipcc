@@ -130,6 +130,7 @@ bool __wrap_win_noju_stop(DWORD timeout) {
     }
     assert(drains);
     if (drains == 1) {
+        fflush(stderr); // Publish the owner timeout before the main-thread retry markers.
         noju_control_snapshot state;
         assert(win_noju_read(0, &state) && state.saving && !state.save_completed);
         assert(amy_global.running && !audio_torn_down && !unloads && !commits);
