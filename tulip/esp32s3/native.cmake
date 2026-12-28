@@ -171,7 +171,8 @@ foreach(symbol IN ITEMS
     modula_platform_ready
     modula_platform_confirm_boot
     preset_worker_start preset_worker_send preset_worker_take preset_worker_stop
-    preset_dispatch preset_complete modula_noju_session modula_noju_saved modula_noju_submit
+    midi_settings_load midi_settings_write midi_preferences_stage midi_preferences_complete
+    preset_dispatch preset_execute preset_complete modula_noju_session modula_noju_saved modula_noju_submit
     modula_storage_open
     modula_storage_read modula_storage_write modula_storage_seek
     modula_storage_sync modula_storage_close modula_storage_mkdir modula_storage_remove
