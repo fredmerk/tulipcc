@@ -123,7 +123,36 @@ static void measure(bool held, bool early, FILE *pcm) {
     if (pcm) assert(fwrite(samples, sizeof(*samples), SAMPLE_COUNT, pcm) == SAMPLE_COUNT);
 }
 
+// Original NOJU comparison phrase. Times are exact engine blocks.
+static void audition(FILE *pcm) {
+    static const struct {
+        unsigned start, duration, count;
+        uint8_t keys[NOJU_VOICE_COUNT];
+    } phrase[] = {
+        {16, 94, 1, {36}}, {164, 94, 1, {55}}, {312, 94, 1, {72}},
+        {472, 380, 1, {57}},
+        {962, 48, 1, {50}}, {1026, 28, 1, {57}}, {1066, 62, 1, {65}},
+        {1150, 38, 1, {60}}, {1202, 90, 1, {64}},
+        {1392, 226, 3, {45, 55, 64}}, {1760, 410, 6, {38, 45, 53, 60, 64, 69}},
+    };
+    for (unsigned block = 0; block < 2600; ++block) {
+        for (unsigned j = 0; j < sizeof(phrase) / sizeof(phrase[0]); ++j) {
+            if (block == phrase[j].start) notes(phrase[j].keys, phrase[j].count, 100);
+            if (block == phrase[j].start + phrase[j].duration) notes(phrase[j].keys, phrase[j].count, 0);
+        }
+        measure(true, false, pcm);
+    }
+    assert(!soft_samples && !hard_samples && !rails && !mismatches && !amy_global.delta_queue);
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--catalog")) {
+        for (unsigned i = 0; i < PRESET_USER; ++i) {
+            const char *name = modula_noju_preset_name(i + NOJU_PRESET_INIT);
+            if (name) printf("%03u %s\n", i, name);
+        }
+        return 0;
+    }
     assert(argc == 7 || argc == 8);
     static const uint8_t voicings[][NOJU_VOICE_COUNT] = {
         {60}, {48, 55, 60, 64, 67, 72}, {32, 33, 34, 35, 36, 37},
@@ -145,7 +174,8 @@ int main(int argc, char **argv) {
     assert(recall(id) == NOJU_RECALL_OK);
     assert(instrument_get_bus(1) == 0 && instrument_get_level(1) == 1.0f);
 
-    setup(argv[2], cutoff);
+    bool listen = !strcmp(argv[2], "listen");
+    if (!listen) setup(argv[2], cutoff);
     noju_control_request request = {.edits = NOJU_MASTER_EDIT, .master = master};
     HANDLE wake = CreateEvent(NULL, FALSE, FALSE, NULL);
     assert(wake);
@@ -171,28 +201,35 @@ int main(int argc, char **argv) {
     }
     oscillator_peak = 0;
 
-    const unsigned hold = (2 * AMY_SAMPLE_RATE + AMY_BLOCK_SIZE - 1) / AMY_BLOCK_SIZE;
-    const unsigned early = (AMY_SAMPLE_RATE / 5 + AMY_BLOCK_SIZE - 1) / AMY_BLOCK_SIZE;
-    const unsigned release = (3 * AMY_SAMPLE_RATE / 2 + AMY_BLOCK_SIZE - 1) / AMY_BLOCK_SIZE;
-    notes(voicings[voicing], voices, velocity);
-    for (unsigned i = 0; i < hold; ++i) {
-        measure(true, i < early, pcm);
-        if (i == 3) verify_voices(voices, velocity);
+    if (listen) {
+        assert(pcm && master == 100);
+        audition(pcm);
+        assert(fclose(pcm) == 0);
+        printf("audition %u %u %u %u\n", AMY_SAMPLE_RATE, AMY_NCHANS, peak[0], peak[1]);
+    } else {
+        const unsigned hold = (2 * AMY_SAMPLE_RATE + AMY_BLOCK_SIZE - 1) / AMY_BLOCK_SIZE;
+        const unsigned early = (AMY_SAMPLE_RATE / 5 + AMY_BLOCK_SIZE - 1) / AMY_BLOCK_SIZE;
+        const unsigned release = (3 * AMY_SAMPLE_RATE / 2 + AMY_BLOCK_SIZE - 1) / AMY_BLOCK_SIZE;
+        notes(voicings[voicing], voices, velocity);
+        for (unsigned i = 0; i < hold; ++i) {
+            measure(true, i < early, pcm);
+            if (i == 3) verify_voices(voices, velocity);
+        }
+        notes(voicings[voicing], voices, 0);
+        for (unsigned i = 0; i < release; ++i) measure(false, false, pcm);
+        if (pcm) assert(fclose(pcm) == 0);
+        printf("gain %u %u %u %u %u %u %u %u %.17g %.17g %.17g %.17g %.17g %.17g %.17g %llu %llu %llu %llu\n",
+               AMY_SAMPLE_RATE, AMY_NCHANS, hold * AMY_BLOCK_SIZE, early * AMY_BLOCK_SIZE,
+               (hold + release) * AMY_BLOCK_SIZE, peak[0], peak[1], pre_peak,
+               sqrt(held_squares[0] / (hold * AMY_BLOCK_SIZE)),
+               sqrt(held_squares[1] / (hold * AMY_BLOCK_SIZE)),
+               sqrt(early_squares[0] / (early * AMY_BLOCK_SIZE)),
+               sqrt(early_squares[1] / (early * AMY_BLOCK_SIZE)),
+               ldexp((double)bus_peak, -S_FRAC_BITS), ldexp((double)oscillator_peak, -S_FRAC_BITS),
+               ldexp((double)amy_global.bus[0]->volume_scale, -S_FRAC_BITS),
+               (unsigned long long)soft_samples, (unsigned long long)hard_samples,
+               (unsigned long long)rails, (unsigned long long)mismatches);
     }
-    notes(voicings[voicing], voices, 0);
-    for (unsigned i = 0; i < release; ++i) measure(false, false, pcm);
-    if (pcm) assert(fclose(pcm) == 0);
-    printf("gain %u %u %u %u %u %u %u %u %.17g %.17g %.17g %.17g %.17g %.17g %.17g %llu %llu %llu %llu\n",
-           AMY_SAMPLE_RATE, AMY_NCHANS, hold * AMY_BLOCK_SIZE, early * AMY_BLOCK_SIZE,
-           (hold + release) * AMY_BLOCK_SIZE, peak[0], peak[1], pre_peak,
-           sqrt(held_squares[0] / (hold * AMY_BLOCK_SIZE)),
-           sqrt(held_squares[1] / (hold * AMY_BLOCK_SIZE)),
-           sqrt(early_squares[0] / (early * AMY_BLOCK_SIZE)),
-           sqrt(early_squares[1] / (early * AMY_BLOCK_SIZE)),
-           ldexp((double)bus_peak, -S_FRAC_BITS), ldexp((double)oscillator_peak, -S_FRAC_BITS),
-           ldexp((double)amy_global.bus[0]->volume_scale, -S_FRAC_BITS),
-           (unsigned long long)soft_samples, (unsigned long long)hard_samples,
-           (unsigned long long)rails, (unsigned long long)mismatches);
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
     assert(modula_module_unload() == MODULA_MODULE_OK);
     assert(amy_core_deinit() == AMY_OK);

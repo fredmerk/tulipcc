@@ -80,7 +80,7 @@ function Get-ValidationOutcome($Run) {
     return 'PASS'
 }
 
-$modulaGainEvidence = @('^556 cases$', '^Soft / hard / rails: 0 0 0$')
+$modulaGainEvidence = @('^2670 cases$', '^Soft / hard / rails: 0 0 0$')
 
 # The contract test dot-sources this file without executing a profile.
 if ($MyInvocation.InvocationName -eq '.') { return }
@@ -154,7 +154,7 @@ try {
         'WinMmCliTests.test_rejects_invalid_invocations', 'WinMmCliTests.test_standalone_opt_in')
     if ($Profile -eq 'Quick') {
         Invoke-ValidationStep $run 'midi-cli' $python ($cli + 'WinMmCliTests.test_default') @('^Ran 6 tests in ', '^OK$')
-        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^PASS: overload cold recovery ', '^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$', '^PASS: ROBUSTNESS-001 boundaries and recovery$', '^PASS: NOJU live edits on both tones, held and sustained$', '^PASS: PANIC PCM, contention, saturation, tails and fresh notes$', '^PASS: 16 live factory pairs, pedal, tails and rapid recall$') -Requires $debugBuild
+        Invoke-ValidationStep $run 'amy-core' $python @('tools/test_amy_core.py') @('^PASS: overload cold recovery ', '^NOJU combined: AMY heap ', '^PASS: NOJU complete saved sound, PCM, rejection, reset and restart$', '^PASS: ROBUSTNESS-001 boundaries and recovery$', '^PASS: NOJU live edits on both tones, held and sustained$', '^PASS: PANIC PCM, contention, saturation, tails and fresh notes$', '^PASS: 256 live factory pairs, pedal, tails and rapid recall$') -Requires $debugBuild
     } else {
         Invoke-ValidationStep $run 'result-contract' $ps ($psFlags + 'tools/Test-ModulaValidation.ps1') @(
             '^Validation result contract passed\.$')

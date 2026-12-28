@@ -383,9 +383,23 @@ static void test_noju_presets(void) {
     assert(instrument_get_num_voices(1, voices) == NOJU_VOICE_COUNT);
     uint16_t bases[NOJU_VOICE_COUNT];
     for (unsigned i = 0; i < NOJU_VOICE_COUNT; ++i) bases[i] = voice_to_base_osc[voices[i]];
-    uint64_t signatures[4] = {noju_signature()};
-    const char *names[] = {"Init", "Bass", "Pluck", "Pad"};
-    for (int id = NOJU_PRESET_INIT; id <= NOJU_PRESET_PAD; ++id) {
+    uint64_t signatures[NOJU_FACTORY_COUNT] = {noju_signature()};
+    const char *names[] = {"Init", "Bass", "Pluck", "Pad",
+        "Low Tide", "Copper", "Drift Lead", "Hollow Lead", "Soft Keys", "Glass Keys",
+        "Wood Pluck", "Bell Dust", "Velvet", "Air Choir", "Amber String", "Night Bloom"};
+    for (unsigned slot = 0; slot < PRESET_COUNT; ++slot) {
+        noju_entry entry;
+        modula_noju_entry(slot, &entry);
+        if (slot < NOJU_FACTORY_COUNT)
+            assert(entry.status == PRESET_OK && !strcmp(entry.name, names[slot]));
+        else
+            assert(entry.status == PRESET_EMPTY);
+        if (slot < PRESET_USER) {
+            assert(modula_noju_save(slot) == PRESET_READ_ONLY);
+            if (slot >= NOJU_FACTORY_COUNT) assert(modula_noju_program(slot) == NOJU_RECALL_INVALID);
+        }
+    }
+    for (int id = NOJU_PRESET_INIT; id <= NOJU_FACTORY_COUNT; ++id) {
         assert(!strcmp(modula_noju_preset_name(id), names[id - 1]));
         assert(recall(id) == NOJU_RECALL_OK);
         assert(modula_noju_current_preset() == id);
@@ -462,14 +476,14 @@ static void test_noju_presets(void) {
     double max_us = 0, total_us = 0;
     for (int i = 0; i < 100; ++i) {
         QueryPerformanceCounter(&start);
-        assert(recall((noju_preset_id)(1 + i % 4)) == NOJU_RECALL_OK);
+        assert(recall((noju_preset_id)(1 + i % NOJU_FACTORY_COUNT)) == NOJU_RECALL_OK);
         QueryPerformanceCounter(&stop);
         double us = (stop.QuadPart - start.QuadPart) * 1000000.0 / frequency.QuadPart;
         if (us > max_us) max_us = us;
         total_us += us;
     }
     assert(allocation_attempts == heap_attempts);
-    printf("NOJU: four distinct renders, reproducible Init, idle guards, allocation failure and retry; "
+    printf("NOJU: 16 distinct renders, reproducible Init, idle guards, allocation failure and retry; "
            "100 recalls mean %.1f us, max %.1f us\n", total_us / 100, max_us);
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
     assert(modula_noju_current_preset() == NOJU_PRESET_NONE);
@@ -1681,21 +1695,37 @@ static void test_live_recall(void) {
     uint16_t voices[MAX_VOICES_PER_INSTRUMENT], bases[6];
     assert(instrument_get_num_voices(1, voices) == 6);
     for (unsigned v = 0; v < 6; ++v) bases[v] = voice_to_base_osc[voices[v]];
-    struct target { float pitch, gain, pan, cutoff, q, duty; unsigned wave, filter; } ref[5][2];
-    for (unsigned id = 1; id <= 4; ++id) {
+    struct target { float pitch, gain, pan, cutoff, q, duty; unsigned wave, filter; } ref[NOJU_FACTORY_COUNT + 1][2];
+    unsigned values[NOJU_FACTORY_COUNT + 1][NOJU_PARAM_TONE_B_RELEASE_MS];
+    for (unsigned id = 1; id <= NOJU_FACTORY_COUNT; ++id) {
         assert(recall(id) == NOJU_RECALL_OK);
+        for (unsigned p = 1; p <= NOJU_PARAM_TONE_B_RELEASE_MS; ++p)
+            assert(modula_noju_get_parameter(p, &values[id][p-1]));
+        live_set(NOJU_PARAM_TONE_A_PAN, 11);
+        assert(modula_noju_is_edited());
+        assert(modula_noju_reset() == NOJU_RECALL_OK && !modula_noju_is_edited());
+        for (unsigned p = 1; p <= NOJU_PARAM_TONE_B_RELEASE_MS; ++p)
+            assert_parameter_target(p, values[id][p-1]);
+        render_blocks(18);
         for (unsigned t = 0; t < 2; ++t) {
             struct synthinfo *s = synth[bases[0] + 5*t];
             ref[id][t] = (struct target){s->logfreq_coefs[0], s->amp_coefs[0], s->pan_coefs[0],
                 s->filter_logfreq_coefs[0], s->resonance, s->duty_coefs[0], s->wave, s->filter_type};
         }
+        noju_note(true);
+        assert(noju_peak(32));
+        win_midi_request_panic();
+        win_midi_service_channel();
+        assert(!noju_peak(2));
+        noju_note(false);
+        render_blocks(2);
     }
     unsigned edge = 0;
     LARGE_INTEGER freq, start;
     assert(QueryPerformanceFrequency(&freq));
     double worst = 0, owner = 0;
-    for (unsigned from = 1; from <= 4; ++from) {
-        for (unsigned to = 1; to <= 4; ++to) {
+    for (unsigned from = 1; from <= NOJU_FACTORY_COUNT; ++from) {
+        for (unsigned to = 1; to <= NOJU_FACTORY_COUNT; ++to) {
             assert(recall(from) == NOJU_RECALL_OK);
             noju_pedal(true);
             strong_chord(true);
@@ -1717,17 +1747,23 @@ static void test_live_recall(void) {
             assert(recall(to) == NOJU_RECALL_OK);
             double cost = elapsed_us(start, freq);
             if (cost > owner) owner = cost;
-            assert_noju_defaults(to);
+            assert(modula_noju_current_preset() == to && !modula_noju_is_edited());
+            if (to <= NOJU_PRESET_PAD) assert_noju_defaults(to);
+            for (unsigned p = 1; p <= NOJU_PARAM_TONE_B_RELEASE_MS; ++p)
+                assert_parameter_target(p, values[to][p-1]);
+            bool audible = false;
             for (unsigned b = 0; b < 18; ++b) {
                 assert(QueryPerformanceCounter(&start));
                 pcm = amy_simple_fill_buffer();
                 cost = elapsed_us(start, freq);
                 if (cost > worst) worst = cost;
+                for (unsigned i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i)
+                    if (pcm[i]) audible = true;
                 unsigned step = abs(pcm[0] - last);
                 if (step > edge) edge = step;
                 last = pcm[(AMY_BLOCK_SIZE - 1)*2];
             }
-            assert(allocation_attempts == allocations && !amy_global.delta_queue);
+            assert(audible && allocation_attempts == allocations && !amy_global.delta_queue);
             for (unsigned v = 0; v < 6; ++v) {
                 assert(voice_to_base_osc[voices[v]] == bases[v]);
                 for (unsigned k = 0; k < 6; ++k) assert(osc_to_voice[bases[v]+k] == voices[v]);
@@ -1784,7 +1820,7 @@ static void test_live_recall(void) {
     assert_released();
     printf("Live recall: edge %u, owner max %.2f us, render max %.2f us, pitch %.2f Hz\n",
            edge, owner, worst, pitch);
-    puts("PASS: 16 live factory pairs, pedal, tails and rapid recall");
+    puts("PASS: 256 live factory pairs, pedal, tails and rapid recall");
 }
 
 static void test_live_edits(void) {

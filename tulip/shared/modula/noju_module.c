@@ -67,7 +67,44 @@ static const noju_patch noju_bank[] = {
     [NOJU_PRESET_PAD] = {
         "Pad", 480, 730, 73, 820, {{NOJU_WAVE_TRIANGLE, 439, 21, 19, 1900}, {NOJU_WAVE_TRIANGLE, 442, 19, 81, 2300}},
     },
+    [NOJU_PRESET_LOW_TIDE] = {
+        "Low Tide", 16, 320, 82, 155, {{NOJU_WAVE_SINE, 220, 34, 50, 0}, {NOJU_WAVE_TRIANGLE, 440, 15, 50, 610}},
+    },
+    [NOJU_PRESET_COPPER] = {
+        "Copper", 4, 186, 49, 88, {{NOJU_WAVE_PULSE, 440, 19, 49, 1710}, {NOJU_WAVE_TRIANGLE, 220, 27, 51, 1150}},
+    },
+    [NOJU_PRESET_DRIFT_LEAD] = {
+        "Drift Lead", 37, 268, 84, 245, {{NOJU_WAVE_TRIANGLE, 438, 25, 39, 4700}, {NOJU_WAVE_PULSE, 441, 12, 61, 2850}},
+    },
+    [NOJU_PRESET_HOLLOW_LEAD] = {
+        "Hollow Lead", 9, 380, 64, 170, {{NOJU_WAVE_PULSE, 440, 20, 50, 3300}, {NOJU_WAVE_SINE, 1320, 10, 50, 0}},
+    },
+    [NOJU_PRESET_SOFT_KEYS] = {
+        "Soft Keys", 8, 890, 22, 360, {{NOJU_WAVE_SINE, 440, 31, 46, 0}, {NOJU_WAVE_TRIANGLE, 880, 11, 57, 1960}},
+    },
+    [NOJU_PRESET_GLASS_KEYS] = {
+        "Glass Keys", 3, 618, 12, 298, {{NOJU_WAVE_TRIANGLE, 440, 28, 44, 5900}, {NOJU_WAVE_SINE, 1761, 10, 62, 0}},
+    },
+    [NOJU_PRESET_WOOD_PLUCK] = {
+        "Wood Pluck", 2, 237, 0, 62, {{NOJU_WAVE_TRIANGLE, 440, 35, 50, 1450}, {NOJU_WAVE_SINE, 1318, 12, 50, 0}},
+    },
+    [NOJU_PRESET_BELL_DUST] = {
+        "Bell Dust", 21, 1530, 0, 750, {{NOJU_WAVE_SINE, 440, 25, 43, 0}, {NOJU_WAVE_SINE, 1194, 12, 63, 0}},
+    },
+    [NOJU_PRESET_VELVET] = {
+        "Velvet", 125, 570, 71, 465, {{NOJU_WAVE_TRIANGLE, 441, 24, 33, 1250}, {NOJU_WAVE_SINE, 439, 20, 67, 0}},
+    },
+    [NOJU_PRESET_AIR_CHOIR] = {
+        "Air Choir", 835, 850, 88, 1250, {{NOJU_WAVE_TRIANGLE, 440, 27, 28, 3100}, {NOJU_WAVE_SINE, 883, 14, 72, 0}},
+    },
+    [NOJU_PRESET_AMBER_STRING] = {
+        "Amber String", 206, 440, 76, 575, {{NOJU_WAVE_PULSE, 438, 13, 29, 1580}, {NOJU_WAVE_TRIANGLE, 443, 25, 71, 2900}},
+    },
+    [NOJU_PRESET_NIGHT_BLOOM] = {
+        "Night Bloom", 1110, 1160, 82, 1380, {{NOJU_WAVE_SINE, 220, 24, 42, 0}, {NOJU_WAVE_TRIANGLE, 331, 23, 62, 930}},
+    },
 };
+_Static_assert(sizeof(noju_bank) / sizeof(noju_bank[0]) == NOJU_FACTORY_COUNT + 1, "Factory IDs");
 
 /* Version 1 stores two base frequencies followed by A/B pairs in
  * parameter ID order. All 26 values are little-endian unsigned words. */
@@ -444,7 +481,7 @@ noju_recall_result modula_noju_recall(noju_preset_id id) {
 }
 
 noju_recall_result modula_noju_program(unsigned slot) {
-    if (slot >= PRESET_COUNT || (slot < PRESET_USER && slot >= NOJU_PRESET_PAD)) return NOJU_RECALL_INVALID;
+    if (slot >= PRESET_COUNT || (slot < PRESET_USER && slot >= NOJU_FACTORY_COUNT)) return NOJU_RECALL_INVALID;
     return modula_noju_recall(slot < PRESET_USER ? slot + NOJU_PRESET_INIT : slot);
 }
 

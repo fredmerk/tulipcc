@@ -928,6 +928,10 @@ static void test_navigation(lv_obj_t *selector) {
         char number[8];
         snprintf(number, sizeof(number), "%03u  ", i);
         assert(!strncmp(options, number, 5));
+        if (i < PRESET_USER) {
+            const char *name = i < NOJU_FACTORY_COUNT ? modula_noju_preset_name(i + 1) : "EMPTY";
+            assert(!strncmp(options + 5, name, strlen(name)) && options[5 + strlen(name)] == '\n');
+        }
         if (i < 127) {
             options = strchr(options, '\n');
             assert(options);
@@ -935,7 +939,7 @@ static void test_navigation(lv_obj_t *selector) {
         }
     }
     assert(strstr(lv_dropdown_get_options(selector), "065  INVALID\n066  INVALID"));
-    assert(strstr(lv_dropdown_get_options(selector), "004  EMPTY\n005  EMPTY"));
+    assert(strstr(lv_dropdown_get_options(selector), "016  EMPTY\n017  EMPTY"));
     send_midi(0x90, 1, 60, 99);
     render(16);
     send_midi(0xb0, 1, 64, 127);
@@ -950,10 +954,13 @@ static void test_navigation(lv_obj_t *selector) {
     noju_control_snapshot prior = accept_batch();
     assert(prior.edited);
     unsigned before = snapshot().save_completed;
-    const char *miss[] = {"128", "9999", "no-such", "7", "007", "063"};
+    query(selector, "bLoOm");
+    assert(lv_dropdown_get_selected(selector) == 15);
+    assert(modula_noju_view_key(NULL, LV_KEY_ESC));
+    const char *miss[] = {"128", "9999", "no-such", "16", "016", "063"};
     for (unsigned i = 0; i < 6; ++i) {
         query(selector, miss[i]);
-        if (i == 3 || i == 4) assert(lv_dropdown_get_selected(selector) == 7);
+        if (i == 3 || i == 4) assert(lv_dropdown_get_selected(selector) == 16);
         assert(modula_noju_view_key(NULL, LV_KEY_ENTER));
         if (i < 3) {
             assert(lv_dropdown_is_open(selector));
@@ -993,7 +1000,7 @@ static void test_navigation(lv_obj_t *selector) {
     lv_indev_t *device = lv_indev_get_next(NULL);
     pointer_at(device, 576, 272, LV_INDEV_STATE_PRESSED); // On-screen W
     pointer_at(device, 576, 272, LV_INDEV_STATE_RELEASED);
-    assert(lv_dropdown_is_open(selector) && lv_dropdown_get_selected(selector) == 64);
+    assert(lv_dropdown_is_open(selector) && lv_dropdown_get_selected(selector) == 4); // Low Tide
     assert(modula_noju_view_key("ArM", 0));
     click_at(820, 134);
     assert(modula_noju_view_key(NULL, LV_KEY_ENTER));
@@ -1003,6 +1010,14 @@ static void test_navigation(lv_obj_t *selector) {
     pointer_at(device, 300, 84, LV_INDEV_STATE_PRESSED);
     pointer_at(device, 300, 84, LV_INDEV_STATE_RELEASED);
     assert(!lv_dropdown_is_open(selector) && accept_batch().preset == 64);
+    for (unsigned slot = 0; slot < NOJU_FACTORY_COUNT; ++slot) {
+        char number[4];
+        snprintf(number, sizeof(number), "%03u", slot);
+        query(selector, number);
+        assert(lv_dropdown_get_selected(selector) == slot);
+        assert(modula_noju_view_key(NULL, LV_KEY_ENTER));
+        assert(accept_batch().preset == slot + 1);
+    }
     unsigned targets[] = {0, 64, 127};
     for (unsigned i = 0; i < 3; ++i) {
         query(selector, i == 0 ? "000" : i == 1 ? "064" : "127");
@@ -1150,7 +1165,7 @@ static void test_user_presets(void) {
     for (unsigned i = 0; i < 2000 && snapshot().remember_failed; ++i) Sleep(1);
     assert(!snapshot().remember_failed);
     frame();
-    unsigned invalid[] = {4,15,16,63,65};
+    unsigned invalid[] = {16,17,62,63,65};
     for (unsigned i = 0; i < 5; ++i) {
         program(invalid[i]);
         assert(snapshot().preset == NOJU_PRESET_PAD && snapshot().recall_result != NOJU_RECALL_OK);
@@ -1171,13 +1186,13 @@ static void test_user_presets(void) {
     uint8_t malformed[] = {0xc0,3,0};
     tulip_win_midi_route(malformed, 3);
     assert(snapshot().preset == NOJU_PRESET_INIT);
-    const unsigned slots[] = {0, 1, 2, 3, 64, 127};
+    const unsigned slots[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 64, 127};
     chord(true);
     render(8);
-    for (unsigned k = 0; k < 6; ++k) {
+    for (unsigned k = 0; k < sizeof(slots)/sizeof(slots[0]); ++k) {
         program(slots[k]);
         noju_control_snapshot before = snapshot();
-        assert(before.preset == (slots[k] < 4 ? slots[k]+1 : slots[k]));
+        assert(before.preset == (slots[k] < PRESET_USER ? slots[k]+1 : slots[k]));
         check_readback(&before);
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
             const noju_range *range = modula_noju_range(i + 1);

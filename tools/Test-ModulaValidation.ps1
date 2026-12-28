@@ -28,9 +28,9 @@ try {
     Assert-Equal $run.steps[1].allowedSkip $true
     Assert-Equal (Get-ValidationOutcome $run) 'INCOMPLETE'
 
-    Invoke-Fixture 'gain-zero' "Write-Output '556 cases', 'Soft / hard / rails: 0 0 0'" 'PASS' 0 -Expected $modulaGainEvidence
+    Invoke-Fixture 'gain-zero' "Write-Output '2670 cases', 'Soft / hard / rails: 0 0 0'" 'PASS' 0 -Expected $modulaGainEvidence
     foreach ($counts in '1 0 0', '0 1 0', '0 0 1') {
-        Invoke-Fixture "gain-nonzero-$($counts.Replace(' ', '-'))" "Write-Output '556 cases', 'Soft / hard / rails: $counts'" 'FAIL' 0 -Expected $modulaGainEvidence
+        Invoke-Fixture "gain-nonzero-$($counts.Replace(' ', '-'))" "Write-Output '2670 cases', 'Soft / hard / rails: $counts'" 'FAIL' 0 -Expected $modulaGainEvidence
     }
 
     Invoke-Fixture 'unexpected-skip' $skip 'FAIL' 0
