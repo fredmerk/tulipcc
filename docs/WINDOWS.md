@@ -118,7 +118,7 @@ Tests select playback/capture index 0 by default. Use process environment
 Manual acceptance requires instrument playback, mouse controls, sustained
 audio and closing during playback. Record device names and build identity.
 The simulator uses WinMM for short MIDI messages. Pass `--midi-list` to list
-ports, and `--midi-in N` or `--midi-out N` to select them. Ports are opt-in.
+ports, and `--midi-in N` or `--midi-out N` to select them. Output requires an explicit option.
 Indices can change when devices are connected. Since D3B4C,
 Windows interface removal releases the monitored input. Reconnect, refresh
 the list and select the device again to resume. SysEx remains disabled.
@@ -134,13 +134,21 @@ when full. TX send uses try-lock acquisition and drops on producer contention.
 RX and TX each use a manual-reset event for pending work. The worker and
 single audio-control consumer can wait for the short queue locks. Queued
 messages remain in FIFO order.
-Runtime input selection validates identity and closes old RX admission. The owner releases notes and sustain before the worker retires the one input handle. A failed new open leaves Unassigned. Unconfirmed closure prevents replacement. Matched removal triggers musical release independently of cleanup. Refresh updates the list only. [D3B5](../ROADMAP.md#additional-modula-100-requirements) is future startup behavior.
+Runtime input selection validates identity and closes old RX admission. The owner releases notes and sustain before the worker retires the one input handle. A failed new open leaves Unassigned. Unconfirmed closure prevents replacement. Matched removal triggers musical release independently of cleanup. Refresh updates the list only.
+
+#### Remembered MIDI settings
+
+Choose an input in the MIDI popup and a channel (1 through 16 or Omni). Modula saves confirmed changes automatically in `data/midi-v1.bin`, independently of the instrument and its sounds. The first session defaults to Unassigned and channel 1. An unreadable or invalid record also uses those defaults.
+
+At startup, a remembered input must have a unique matching interface. **Unavailable** leaves the instrument usable. The popup shows the preferred name. Reconnect, press Refresh and select the device, or press **Unassigned** to forget it even while absent. Changing the channel alone preserves the preference. **MIDI unsaved** warns that the live choice may be lost on restart. Allow shutdown to complete.
+
+An explicit `--midi-in N` overrides automatic input selection for that session only. The remembered channel still applies. A later successful popup selection changes the preference. Diagnostic `--native-midi-test` bypasses persistence. See [D3B5 evidence](NOJU_001D3B5_RESULTS.md).
 
 To run the MIDI queue tests without audio or physical MIDI hardware, add the
 workspace GCC directory to the current process PATH and run from the root:
 
 ```powershell
-gcc -std=c11 -Wall -Wextra -Werror tools/test_win_midi.c -o .idf/m0/test_win_midi.exe -lwinmm -luser32
+gcc -std=c11 -Wall -Wextra -Werror tools/test_win_midi.c tulip/shared/modula/midi_settings.c -o .idf/m0/test_win_midi.exe -lwinmm -luser32
 & ./.idf/m0/test_win_midi.exe
 ```
 

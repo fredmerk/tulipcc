@@ -65,6 +65,10 @@ in **6.841 seconds** total with zero skips. The helper retirement received
 human acceptance. The driver stall and internal join requirements above
 remain open for release qualification.
 
+### MIDI preferences and physical inputs
+
+The [D3B5 host tests](NOJU_001D3B5_RESULTS.md) cover identity matching and stalled writes. Exercise two physical WinMM inputs with held keys, pedal, channel changes, replacement failure, removal, refresh, clear and restart. R11 still needs an approved transport identity, measured stack margin, flash interference and interrupted-write qualification. Keep audio endpoint recovery separate.
+
 ### USB audio reconnect during playback
 
 During D3B4A the operator reported that MIDI was detected after reconnecting the USB audio interface and MIDI device, while audible output did not return. The MIDI diagnostic did not record the active audio backend, endpoint, device state or render callback activity. The audio failure mechanism and recovery remain unqualified.
