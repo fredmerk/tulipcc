@@ -63,6 +63,7 @@ struct mock_task {
 };
 static struct mock_task owner;
 void park_main(void);
+static bool main_script;
 static uint32_t wait_for_late_ui(void);
 
 TaskHandle_t xTaskGetCurrentTaskHandle(void) {
@@ -117,7 +118,7 @@ void xTaskNotifyGive(TaskHandle_t task) {
 
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks) {
     TaskHandle_t self = xTaskGetCurrentTaskHandle();
-    if (self == &owner) {
+    if (self == &owner && main_script) {
         assert(clear && ticks == portMAX_DELAY);
         return wait_for_late_ui();
     }
@@ -1081,6 +1082,7 @@ static int run_tests(int argc, char **argv) {
         return 0;
     }
     if (argc == 2 && !strncmp(argv[1], "main-", 5)) {
+        main_script = true;
         InterlockedExchange(&expected_capture, 0);
         if (!strcmp(argv[1], "main-runtime")) test_main_runtime();
         else if (!strcmp(argv[1], "main-ui-stall")) {
