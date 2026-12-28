@@ -2,7 +2,7 @@
 
 [Owner scope](https://github.com/fredmerk/tulipcc/issues/13#issuecomment-8149426158) · [Release contract](../ROADMAP.md#release-contract-and-remaining-work) · [Installation debt](TECHNICAL_DEBT.md#end-user-installation-and-recovery)
 
-**Audit awaiting review.** Modula 0.0.0-dev, TULIP4_R11, Windows host, accepted main `1272d4a6251a1c623d39c7e32e9f37f49291d24a`. Tracked tree clean at entry, unrelated untracked editor settings present. Documentation only. No device access, deployment, activation or new build.
+**Audit accepted in #13. Physical qualification remains open.** Modula 0.0.0-dev, TULIP4_R11, Windows host, accepted main `1272d4a6251a1c623d39c7e32e9f37f49291d24a`. Tracked tree clean at entry, unrelated untracked editor settings present. Documentation only. No device access, deployment, activation or new build.
 
 **Keep the existing bootloader, table and both OTA slots.** No original Tulip executable or asset was found on the native startup path. Two valid filesystems are compulsory. A blank board needs provisioning. An upgrade needs a working trial boot and a recoverable original. Neither path is qualified for users.
 
