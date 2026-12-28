@@ -4,6 +4,10 @@
 
 At 37ad1914 both supported targets start in C. [Windows main](../../tulip/windows/main.c) binds the store for normal playback and starts the native application. [R11 main](../../tulip/esp32s3/native_main.c) initializes the native platform, storage and UI. Audio is off by default. When enabled it binds the store before starting [the owner](../../tulip/esp32s3/native_audio.c). NOJU is the current static instrument. Host CPython is tooling only. See [current MIDI](#midi-and-instrument-lifecycle), [instrument ownership](#noju-arch-001-instrument-boundary-accepted), [storage](#preset-001-storage-and-selection-accepted) and [release dependencies](../../ROADMAP.md#release-dependencies).
 
+## R11 runtime supervision candidate
+
+[Runtime evidence](../R11_RUNTIME_001_RESULTS.md) covers main-task supervision with the existing notifications. UI errors latch independently of wake counts. Loss of the only approved controls takes priority over restart. The panel and touch consumers must confirm release before shared teardown. The supervised AMY overload callback requests backend stop and wakes main. The serialized owner performs checked core replacement, retains the accepted NOJU sound and drops stale notes and sustain. External MIDI, USB host and production audio activation remain gated.
+
 ## Historical M2-001A snapshot (2026-12-18)
 
 Sections 1–5 below describe that revision and its proposals. “Today” and “pending” in those sections refer to that date. Later host and board results are indexed by the [roadmap](../../ROADMAP.md#milestone-history-and-supporting-evidence).
