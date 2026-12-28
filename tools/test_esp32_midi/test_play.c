@@ -145,7 +145,11 @@ static void request_stop(void) {
     assert(play_stopping() && play_usb_command().hold && !play_usb_command().token);
     assert(!strcmp(lv_label_get_text(stop_label), "Stopping..."));
     lv_indev_read(input);
-    assert(reads == 1 && !select_input(scan, -1));
+    assert(reads == 2 && !select_input(scan, -1));
+    lv_obj_update_layout(lv_layer_top());
+    assert(lv_indev_search_obj(lv_layer_top(), &(lv_point_t){970, 20}) == stop_label);
+    assert(lv_indev_search_obj(lv_layer_top(), &(lv_point_t){50, 20}) == stop_label);
+    assert(lv_indev_search_obj(lv_layer_top(), &(lv_point_t){510, 350}) == stop_label);
     select_channel(channel == 1 ? 2 : 1);
     assert(desired == channel && service(play_usb_command()) && !freed);
 }
@@ -216,7 +220,8 @@ static void check_stop(const char *name) {
     if (failure) {
         exchange(NULL);
         lv_indev_read(lv_indev_get_next(NULL));
-        assert(reads == 1 && !strcmp(lv_label_get_text(stop_label), "STOP failed"));
+        lv_obj_send_event(stop_label, LV_EVENT_LONG_PRESSED, NULL);
+        assert(!play_usb_command().hold && reads == 3 && !strcmp(lv_label_get_text(stop_label), "STOP failed"));
     }
     puts("PASS: Hold STOP");
 }

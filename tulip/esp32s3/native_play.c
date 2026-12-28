@@ -161,15 +161,33 @@ static void panic(void) {
     play_usb_wake();
 }
 
+// Keep draining the native touch queue. The existing clickable label
+// intercepts new presses above the menus and the top-layer PANIC button.
+static void show_stop(const char *text) {
+    if (lv_obj_get_parent(stop_label) != lv_layer_top()) {
+        lv_obj_set_parent(stop_label, lv_layer_top());
+        lv_obj_set_pos(stop_label, 0, 0);
+        lv_obj_set_size(stop_label, lv_pct(100), lv_pct(100));
+        lv_obj_set_style_bg_color(stop_label, lv_color_hex(BACKGROUND), 0);
+        lv_obj_set_style_bg_opa(stop_label, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_align(stop_label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_pad_top(stop_label, lv_display_get_vertical_resolution(NULL) / 2 - 10, 0);
+    }
+    lv_label_set_text_static(stop_label, text);
+}
+
 static void stop(lv_event_t *event) {
     (void)event;
     mailbox_enter();
+    if (stopping) {
+        mailbox_leave();
+        return;
+    }
     stopping = true;
     fence();
     mailbox_leave();
     play_usb_wake();
-    lv_indev_enable(NULL, false);
-    lv_label_set_text_static(stop_label, "Stopping...");
+    show_stop("Stopping...");
 }
 
 void play_stop_failed(void) {
@@ -204,10 +222,7 @@ static void exchange(lv_timer_t *timer) {
     inputs.total = present;
     const char *label = mode;
     mailbox_leave();
-    if (show_failure) {
-        lv_indev_enable(NULL, false);
-        lv_label_set_text_static(stop_label, "STOP failed");
-    }
+    if (show_failure) show_stop("STOP failed");
     if (!enabled) return;
     modula_midi_input_view_sync(&inputs, &change);
     modula_midi_channel_view_sync(selected);
