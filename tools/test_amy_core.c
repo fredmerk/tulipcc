@@ -15,6 +15,7 @@
 #include "modula/noju_parameters.h"
 #include "modula/noju_presets.h"
 #include "../tulip/windows/win_midi.h"
+#include "../tulip/esp32s3/qualification_noju.h"
 
 enum { MAX_TRACKED = 4096 };
 static struct {
@@ -1560,6 +1561,56 @@ static void test_live_note(unsigned tone) {
            tone, base, high, worst_edge);
 }
 
+static void lab_command(char command) {
+    tulip_win_amy_control_lock();
+    int result = qualification_noju(command);
+    tulip_win_amy_control_unlock();
+    assert(result == 0);
+}
+
+static void test_qualification_noju(void) {
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    modula_noju_storage(NULL);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    lab_command('I');
+    lab_command('H');
+    assert(noju_peak(12));
+    lab_command('E');
+    assert_parameter_target(NOJU_PARAM_TONE_A_PITCH, NOJU_PITCH_CENTER + 7);
+    lab_command('S');
+    render_blocks(200);
+    assert(noju_peak(8));
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+    uint32_t onset[NOJU_VOICE_COUNT];
+    assert(instrument_get_num_voices(1, voices) == NOJU_VOICE_COUNT);
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v) {
+        onset[v] = synth[voice_to_base_osc[voices[v]]]->note_on_clock;
+        assert(AMY_IS_SET(onset[v]));
+    }
+    lab_command('C');
+    assert(modula_noju_current_preset() == NOJU_PRESET_PAD && noju_peak(12));
+    for (unsigned v = 0; v < NOJU_VOICE_COUNT; ++v)
+        assert(synth[voice_to_base_osc[voices[v]]]->note_on_clock == onset[v]);
+    lab_command('E');
+    amy_voice_request_panic();
+    assert(qualification_noju('H') == -2);
+    lab_command('X');
+    assert(!noju_peak(12) && modula_noju_is_edited());
+    lab_command('H');
+    assert(noju_peak(20));
+    lab_command('S');
+    lab_command('U');
+    render_blocks(600);
+    assert(!noju_peak(2));
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    puts("PASS: R11 NOJU lab commands, offline PCM");
+}
+
 static void test_panic(void) {
     begin(0, 0);
     assert(amy_core_init(offline_config()) == AMY_OK);
@@ -2093,6 +2144,7 @@ int main(void) {
     test_input_bounds();
     test_live_edits();
     test_panic();
+    test_qualification_noju();
     test_live_recall();
     return 0;
 }

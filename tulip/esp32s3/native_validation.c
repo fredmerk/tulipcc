@@ -2,6 +2,7 @@
 #include "native_validation.h"
 #ifdef MODULA_NATIVE_QUALIFICATION
 #include "native_qualification.h"
+#include "qualification_noju.h"
 #endif
 #include <limits.h>
 #include <stdint.h>
@@ -295,6 +296,22 @@ void native_validation_report(void) {
 #ifdef MODULA_NATIVE_QUALIFICATION
 void native_validation_before_recovery(void) {
     native_qualification_before_recovery(sample(&last_submit_us), sample(&last_failure_us));
+}
+#endif
+
+#ifdef MODULA_NATIVE_QUALIFICATION
+void native_validation_play(char command) {
+    if (command == 'N' && !amy_voice_panic_pending()) {
+        native_validation_note();
+        return;
+    }
+    if (command == 'H') __atomic_store_n(&observe_signal, 1, __ATOMIC_RELAXED);
+    int result = qualification_noju(command);
+    unsigned pitch = 0;
+    bool valid = modula_noju_get_parameter(NOJU_PARAM_TONE_A_PITCH, &pitch);
+    printf("B3C NOJU command=%c result=%d preset=%d edited=%d pitch_valid=%d pitch=%u pending=%d\n",
+           command, result, (int)modula_noju_current_preset(), modula_noju_is_edited(),
+           valid, pitch, amy_voice_panic_pending());
 }
 #endif
 

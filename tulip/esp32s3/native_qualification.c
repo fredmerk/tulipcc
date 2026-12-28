@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "native_qualification.h"
+#include "native_validation.h"
 #include "native_qualification_trace.h"
 #include "native_storage.h"
 
@@ -189,7 +190,7 @@ bool native_qualification_poll(void) {
         /* fall through */
     case 'D': arm_request(&writeback_fault); break;
     case 'T': return true;
-    default: puts("B3C qualification invalid runtime command"); break;
+    default: native_validation_play(command); break;
     }
     return false;
 }

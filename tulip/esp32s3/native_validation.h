@@ -17,6 +17,7 @@ void native_validation_display_flush(unsigned start_us, unsigned pixels, bool la
 void native_validation_scanout_event(bool frame_buffer_event);
 void native_validation_writeback(unsigned elapsed_us, bool success);
 #ifdef MODULA_NATIVE_QUALIFICATION
+void native_validation_play(char command);
 void native_validation_before_recovery(void);
 #endif
 

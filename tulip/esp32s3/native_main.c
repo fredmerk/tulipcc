@@ -74,7 +74,6 @@ static void own_audio(void) {
         if (notified != pdTRUE && wait == audio_healthy_wait &&
             amy_esp_audio_status() == AMY_OK) {
             native_validation_report();
-            native_validation_note();
 #ifdef MODULA_NATIVE_QUALIFICATION
             if (native_qualification_poll()) {
                 amy_err_t audio = native_audio_stop();
@@ -90,6 +89,8 @@ static void own_audio(void) {
                 native_validation_heap("qualification-stopped");
                 return;
             }
+#else
+            native_validation_note();
 #endif
             continue;
         }
@@ -135,7 +136,13 @@ static esp_err_t start_native(void) {
 #ifdef MODULA_NATIVE_VALIDATION
         native_validation_heap("platform-storage-display-touch-ready");
 #endif
+#ifdef MODULA_NATIVE_QUALIFICATION
+        // Factory recalls must never update the player's last-used slot.
+        modula_noju_storage(NULL);
+        puts("B3C-RESUME-001 NOJU lab: volatile presets, manual notes");
+#else
         modula_noju_storage(&native_preset_store);
+#endif
         // AMY_OK means a submitted first block and an active instrument.
         amy_err_t audio_result = native_audio_start(xTaskGetCurrentTaskHandle(), AUDIO_FAULT_BIT);
         if (audio_result != AMY_OK) printf("Native audio startup failed (%d)\n", audio_result);
@@ -181,7 +188,9 @@ void app_main(void) {
         puts("Modula platform, storage, display, touch and audio ready. Remaining startup pending.");
 #ifdef MODULA_NATIVE_VALIDATION
         native_validation_report();
+#ifndef MODULA_NATIVE_QUALIFICATION
         native_validation_note();
+#endif
 #endif
         own_audio();
 #else

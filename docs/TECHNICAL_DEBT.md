@@ -210,6 +210,8 @@ the cause of the reported compiler crashes.
 
 ## R11 hardware qualification and activation
 
+[Supervised NOJU development accepted](B3C_RESUME_001_RESULTS.md#supervised-r11-session-2026-12-28). Compare the quiet Init note against a level reference before considering gain changes. Preserve the one busy edit, retry and capture gap. Use one synchronized campaign on the installed firmware for the redraw, PANIC and timing checks below, including the observed 223.864/104.855/2.092 ms handler/flush/writeback peaks. Include scratch and fault windows only with specific approval.
+
 The tested Direct PSRAM R11 configuration has conditional development
 acceptance. Stage 2D background-only bounce is the validated development
 fallback and the native scanout default. The following items remain open.
