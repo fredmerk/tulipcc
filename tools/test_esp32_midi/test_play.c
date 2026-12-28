@@ -20,7 +20,7 @@ static HANDLE wake_event, blocked, resume;
 SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *s) { return s; }
 int xSemaphoreGive(SemaphoreHandle_t s) { return s->pending = TRUE; }
 int xSemaphoreTake(SemaphoreHandle_t s, TickType_t ticks) {
-    if (ticks) assert(s->pending);
+    if (ticks && ticks != pdMS_TO_TICKS(1500)) assert(s->pending);
     int result = s->pending;
     s->pending = FALSE;
     return result;
@@ -107,7 +107,121 @@ static void save(unsigned token) {
     cycle();
 }
 
-int main(void) {
+/* Drive the real main owner from the notification boundary. Hardware
+ * releases are counted in order; the USB task runs synchronously. */
+#include "native_audio.h"
+#include "../../tulip/esp32s3/native_storage.h"
+static const char *scenario;
+static unsigned releases, reads;
+static bool test_case(const char *name) { return !strcmp(scenario, name); }
+static void touch(lv_indev_t *input, lv_indev_data_t *data) {
+    (void)input;
+    data->state = LV_INDEV_STATE_RELEASED;
+    ++reads;
+}
+
+static void disconnect_input(void) {
+    event(&(usb_host_client_event_msg_t){.event = USB_HOST_CLIENT_EVENT_DEV_GONE,
+          .dev_gone.dev_hdl = device}, NULL);
+}
+
+static void request_stop(void) {
+    assert(!play_stopping());
+    if (test_case("transfer") || test_case("before") || test_case("during") || test_case("release") || test_case("task_wait")) {
+        assign();
+        packet(0x90, 64, 100);
+        cycle();
+        audible();
+        assert(in_flight && audible());
+        if (test_case("before")) disconnect_input();
+    }
+    exchange(NULL);
+    lv_indev_t *input = lv_indev_create();
+    lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(input, touch);
+    lv_indev_read(input);
+    assert(reads == 1);
+    lv_obj_send_event(stop_label, LV_EVENT_LONG_PRESSED, NULL);
+    assert(play_stopping() && play_usb_command().hold && !play_usb_command().token);
+    assert(!strcmp(lv_label_get_text(stop_label), "Stopping..."));
+    lv_indev_read(input);
+    assert(reads == 1 && !select_input(scan, -1));
+    select_channel(channel == 1 ? 2 : 1);
+    assert(desired == channel && service(play_usb_command()) && !freed);
+}
+
+amy_err_t native_audio_stop(void) {
+    assert(!releases++ && !audible() && play_usb_command().stop);
+    if (in_flight) {
+        assert(service(play_usb_command()) && !freed && in_flight);
+        assert(gone || flushing);
+        if (test_case("during")) disconnect_input();
+        if (test_case("task_wait")) return AMY_OK; // No completion before the owner deadline.
+        buffer.callback(&buffer);
+        assert(!in_flight && !audible());
+        fail_release = test_case("release");
+    }
+    run(NULL);
+    return AMY_OK;
+}
+bool native_ui_shutdown(void) { assert(releases++ == 1 && released); return true; }
+int modula_storage_unmount(modula_storage_volume v) {
+    assert(releases++ == (v == MODULA_STORAGE_USER ? 2u : 3u));
+    return 0;
+}
+esp_err_t modula_platform_shutdown(void) { assert(releases++ == 4); return ESP_OK; }
+
+#define MODULA_NATIVE_AUDIO
+#define MODULA_PLAYABLE
+#define AMY_ESP_ERR_DRIVER_STATE (-90)
+#define native_audio_release_attempts() 0
+#define native_audio_get_state() NATIVE_AUDIO_RUNNING
+#define native_audio_recover() AMY_OK
+#define native_audio_first_fault() 0
+#define native_audio_start(...) AMY_OK
+#define amy_esp_audio_fault() AMY_OK
+#define xTaskNotifyWait(a,b,c,d) ((void)(c), request_stop())
+#define uxTaskGetStackHighWaterMark(t) 0
+#define heap_caps_get_minimum_free_size(caps) 0
+#define modula_platform_ready() true
+#define modula_platform_init() ESP_OK
+#define modula_platform_cleanup_failed_startup() ESP_OK
+#define modula_storage_mount(v) ((void)(v), 0)
+#define native_ui_startup(q) ESP_OK
+#define native_ui_get_status() ((native_ui_status){0})
+#define vTaskSuspend(t) abort()
+#include "native_main.c"
+
+static void check_stop(const char *name) {
+    scenario = name;
+    grouped = test_case("grouped");
+    missing = test_case("missing");
+    if (grouped || missing || test_case("deferred")) free_result = ESP_ERR_NOT_FINISHED;
+    if (test_case("uninstall")) uninstall_result = ESP_ERR_INVALID_STATE;
+    lv_init();
+    assert(lv_display_create(1024, 600) && play_create_ui());
+    own_audio();
+    bool ok = released;
+    printf("%s: flags=%#x pumps=%u uninstalls=%u result=%#x usb=%d\n",
+           scenario, (unsigned)lib_flags, pumps, uninstalls, (unsigned)uninstall_result, ok);
+    fflush(stdout);
+    bool early = test_case("task_wait") || fail_release;
+    bool failure = early || missing || test_case("uninstall");
+    assert(ok == !failure && releases == (failure ? 1u : 5u));
+    assert(deregistrations == !early && uninstalls == (!early && !missing));
+    assert(pumps == (early ? 0u : missing || test_case("deferred") ? 2u : 1u));
+    assert(!lib_flags && in_flight == test_case("task_wait") && (transfer != NULL) == in_flight);
+    assert(claimed == early && (device != NULL) == early && (client != NULL) == early);
+    assert(freed == (test_case("transfer") || test_case("before") || test_case("during") || fail_release));
+    if (failure) {
+        exchange(NULL);
+        lv_indev_read(lv_indev_get_next(NULL));
+        assert(reads == 1 && !strcmp(lv_label_get_text(stop_label), "STOP failed"));
+    }
+    puts("PASS: Hold STOP");
+}
+
+int main(int argc, char **argv) {
     midi_endpoint found;
     for (unsigned n = 0; n < sizeof(descriptor); ++n)
         assert(!midi_descriptor(descriptor, n, &found));
@@ -142,6 +256,7 @@ int main(void) {
     assert(amy_core_init(config) == AMY_OK);
     play_init();
     assert(modula_module_load(0) == MODULA_MODULE_OK && modula_module_activate() == MODULA_MODULE_OK);
+    if (argc == 2) { check_stop(argv[1]); return 0; }
     assert(play_start());
     cycle();
     assert(!present && !audible());

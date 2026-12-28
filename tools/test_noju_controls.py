@@ -50,12 +50,21 @@ def run(configuration):
             play = obj / f"test_play_{mode}.exe"
             subprocess.run([*compile_command, "-DMODULA_PLAY_" + mode,
                             "-I../../tools/test_esp32_midi", "-I../../tools/test_esp32_platform",
-                            "-I../esp32s3", "../../tools/test_esp32_midi/test_play.c",
+                            "-I../esp32s3", "-idirafter", "../../tools/test_esp32_amy",
+                            "../../tools/test_esp32_midi/test_play.c",
                             "../esp32s3/native_midi_ingress.c", "@" + str(response), "-o", str(play)],
                            cwd=WINDOWS, env=env, check=True)
             run_with_evidence([str(play)], (
                 b"PASS: R11 USB, bounded owner, PCM fences, storage and retained cleanup",
             ), cwd=WINDOWS, env=env)
+            failures = {"release": "interface_release result=0xffffffff",
+                        "missing": "drain_events result=0x107",
+                        "uninstall": "uninstall result=0x103", "task_wait": "task_wait result=0x107"}
+            for case in ("empty", "transfer", "before", "during", "deferred", "grouped", *failures):
+                markers = [b"PASS: Hold STOP"]
+                if case in failures:
+                    markers.append(("Play USB failure step=" + failures[case]).encode())
+                run_with_evidence([str(play), case], markers, cwd=WINDOWS, env=env)
     subprocess.run([*compile_command, str(ROOT / "tools/test_noju_controls.c"),
                     "-Wl,--wrap=malloc,--wrap=lv_malloc_core,--wrap=lv_realloc_core,--wrap=lv_free_core",
                     "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)

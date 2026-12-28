@@ -24,7 +24,8 @@ typedef struct usb_transfer {
 } usb_transfer_t;
 
 enum { USB_HOST_CLIENT_EVENT_NEW_DEV, USB_HOST_CLIENT_EVENT_DEV_GONE, USB_SPEED_FULL,
-       ESP_ERR_TIMEOUT, ESP_ERR_NOT_FINISHED, USB_HOST_LIB_EVENT_FLAGS_ALL_FREE,
+       ESP_ERR_TIMEOUT = 0x107, ESP_ERR_NOT_FINISHED = 0x10c,
+       USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS = 1, USB_HOST_LIB_EVENT_FLAGS_ALL_FREE = 2,
        CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE = 256, USB_TRANSFER_STATUS_COMPLETED = 0 };
 static uint8_t descriptor[] = {9,2,25,0,1,1,0,128,50, 9,4,2,0,1,1,3,0,0, 7,5,129,2,64,0,0};
 static usb_transfer_t buffer;
@@ -44,10 +45,35 @@ static unsigned freed, flushed;
 #define usb_host_transfer_free(t) (++freed, ESP_OK)
 #define usb_host_interface_release(c, d, i) (fail_release ? ESP_FAIL : ESP_OK)
 #define usb_host_device_close(c, d) ESP_OK
-#define usb_host_client_deregister(c) ESP_OK
-#define usb_host_device_free_all() ESP_OK
-#define usb_host_uninstall() ESP_OK
-#define usb_host_lib_handle_events(t, p) ((void)(p), (int)ESP_ERR_TIMEOUT)
+/* IDF 5.4.1 keeps these flags pending until the library handler runs. */
+static uint32_t lib_flags;
+static unsigned deregistrations, uninstalls, pumps;
+static esp_err_t free_result, uninstall_result;
+static bool grouped, missing;
+static esp_err_t usb_host_client_deregister(usb_host_client_handle_t c) {
+    assert(c && ++deregistrations == 1);
+    lib_flags |= USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS;
+    return ESP_OK;
+}
+static esp_err_t usb_host_device_free_all(void) {
+    if (grouped) lib_flags |= USB_HOST_LIB_EVENT_FLAGS_ALL_FREE;
+    return free_result;
+}
+static esp_err_t usb_host_lib_handle_events(TickType_t ticks, uint32_t *flags) {
+    if (deregistrations) {
+        assert(ticks <= 500 && ++pumps <= 2);
+        if (pumps == 2 && !missing && free_result == ESP_ERR_NOT_FINISHED)
+            lib_flags |= USB_HOST_LIB_EVENT_FLAGS_ALL_FREE;
+    }
+    *flags = lib_flags;
+    lib_flags = 0;
+    return !ticks || *flags ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+static esp_err_t usb_host_uninstall(void) {
+    assert(++uninstalls == 1);
+    if (lib_flags) uninstall_result = ESP_ERR_INVALID_STATE;
+    return uninstall_result;
+}
 #define usb_host_client_handle_events(c, t) ESP_OK
 #define xTaskCreatePinnedToCore(f, ...) ((void)(f), pdPASS)
 #define vTaskDelete(t) ((void)0)
