@@ -1,6 +1,6 @@
 # NOJU-001D3B5 | Global MIDI preferences
 
-[Issue #21](https://github.com/fredmerk/tulipcc/issues/21) · 2026-12-28 · Modula 0.0.0-dev · awaiting human review
+[Issue #21](https://github.com/fredmerk/tulipcc/issues/21) · 2026-12-28 · Modula 0.0.0-dev · [accepted in software scope](https://github.com/fredmerk/tulipcc/issues/21#issuecomment-8149417244) at `83492fdd2725cb9393aaafb5566176852842ee9c`
 
 Base `23dfd4a3d4e920c8389d1cd5b3769112546e666c`, verified local and remote main. Tested `551ec2a5ec1d31722784b538a92dcfaf699f9282` on `task/21-midi-preferences`, dirty with the pre-existing untracked editor setting. Documentation follows separately. Targets are Windows x86-64 and offline TULIP4_R11.
 
