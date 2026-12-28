@@ -24,7 +24,7 @@ retained in [FINDINGS.md](audit/FINDINGS.md) and the linked reports.
 
 ## Sound storage and release evidence
 
-The [bank and synchronous timing results](PRESET_001_RESULTS.md) show a Windows save peak of 139 ms. Qualify continued editing, note release, audio and acknowledged storage outcomes under slow I/O and interrupted writes on both targets. [#12](https://github.com/fredmerk/tulipcc/issues/12) remains deferred. Startup repair never commits data. [Strict Reset evidence](ROBUSTNESS_001_RESULTS.md#reset-after-startup-recovery).
+The [bank and synchronous timing results](PRESET_001_RESULTS.md) show a Windows save peak of 139 ms. Qualify continued editing, note release, audio and acknowledged storage outcomes under slow I/O and interrupted writes on both targets. The [#12 candidate](PRESET_ASYNC_001_RESULTS.md) exercises delayed and failed writes on Windows. Physical R11 storage, stack and scheduling measurements remain open. Startup repair never commits data. [Strict Reset evidence](ROBUSTNESS_001_RESULTS.md#reset-after-startup-recovery).
 
 [Final Full](ROBUSTNESS_001_RESULTS.md#final-verification-and-acceptance) failed the PNG inventory check. Review the reference asset and its provenance before distribution. Successful R11 builds do not resolve the [Xtensa incidents](#xtensa-compiler-crashes-unresolved).
 
