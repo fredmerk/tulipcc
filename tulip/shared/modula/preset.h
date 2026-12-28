@@ -44,4 +44,39 @@ preset_result preset_reset(preset_bank *bank);
 /* Optional recovery sees a local copy only after structural validation.
  * A corrected record must pass normal instrument validation before apply. */
 preset_result preset_restore(preset_bank *bank, unsigned first_boot, bool (*recover)(uint8_t *));
+
+/* Owner-only cache. The storage worker receives only the detached job.
+ * One active bank per session, from startup until the worker has joined. */
+typedef struct {
+    preset_bank bank;
+    unsigned slot;
+    const uint8_t *data; // Immutable session snapshot until completion
+    bool save;
+    preset_result result;
+} preset_job;
+
+typedef struct {
+    preset_bank *bank;
+    const preset_job *active; // Unique completion identity until the storage owner hands it back.
+    uint8_t records[PRESET_COUNT - PRESET_USER][PRESET_MAX];
+    preset_result status[PRESET_COUNT - PRESET_USER];
+    uint8_t snapshot[PRESET_MAX];
+    unsigned target, remember;
+    bool switched, stopping;
+} preset_session;
+
+/* Initialize once at startup with exclusive access to the directory. Bank,
+ * store and session must outlive the final completion. Set stopping before drain.
+ * Cached reads retain the last commit. Conflicting live recall returns BUSY. */
+void preset_session_open(preset_session *session, preset_bank *bank);
+preset_result preset_cached_get(const preset_session *s, unsigned slot, uint8_t *data, size_t size);
+preset_result preset_cached_recall(preset_session *session, unsigned slot);
+/* OK accepts a snapshot. Only completion reports the durable result. */
+preset_result preset_submit(preset_session *session, unsigned slot, const void *data, size_t size,
+                            bool overwrite);
+/* Dispatch once, execute off-owner, then complete exactly once before reusing job.
+ * Completion returns true only when Save became the live reference. */
+bool preset_dispatch(preset_session *session, preset_job *job);
+void preset_execute(preset_job *job);
+bool preset_complete(preset_session *session, const preset_job *job);
 #endif

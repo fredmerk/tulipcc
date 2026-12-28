@@ -34,6 +34,9 @@ typedef struct {
     noju_preset_id preset;
     noju_recall_result recall_result;
     preset_result storage_result;
+    uint32_t save_completed;
+    preset_result save_result;
+    bool saving, remember_failed;
     uint8_t master;
     bool edited, invalid_request;
 } noju_control_snapshot;

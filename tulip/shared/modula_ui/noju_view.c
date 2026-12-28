@@ -334,7 +334,7 @@ static void update_selector(bool directory_changed) {
         lv_label_set_text(view.bar.bold[i], view.title);
         lv_obj_align(view.bar.bold[i], LV_ALIGN_CENTER, i, 0);
     }
-    lv_obj_set_state(view.bar.save, LV_STATE_DISABLED, !view.state.edited);
+    lv_obj_set_state(view.bar.save, LV_STATE_DISABLED, !view.state.edited || view.state.saving);
 }
 
 static void close_dialog(void) {
@@ -683,7 +683,10 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     noju_control_snapshot prior = view.state;
     bool ack = view.sent.token && state->acknowledged == view.sent.token;
     bool changed = prior.generation != state->generation;
-    if (ack) view.save_failed = view.sent.operation == NOJU_SAVE && state->storage_result != PRESET_OK;
+    bool completed = state->save_completed && state->save_completed != prior.save_completed;
+    bool saved_here = completed && state->save_result == PRESET_OK && prior.preset != state->preset;
+    if (ack) view.save_failed = false;
+    if (completed) view.save_failed = state->save_result != PRESET_OK;
     if (changed) {
         if (view.dialog) close_dialog();
         if (!view.pending.recall || view.pending.operation != NOJU_LOAD)
@@ -736,20 +739,22 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         }
         for (unsigned tone = 0; tone < 2; ++tone)
             if (refresh_envelope[tone]) update_envelope(tone);
-        if (changed && (state->midi || !prior.preset || view.sent.operation != NOJU_LOAD)) {
+        if (saved_here || (changed && (state->midi || !prior.preset || view.sent.operation != NOJU_LOAD))) {
             view.index = (unsigned)state->preset < PRESET_USER ? state->preset - 1 : state->preset;
             lv_label_set_text_static(view.browse, "MODULA");
         }
-        if (changed || prior.edited != state->edited)
+        if (changed || completed || prior.saving != state->saving || prior.edited != state->edited)
             update_selector(!prior.preset || memcmp(prior.users, state->users, sizeof(state->users)));
         for (unsigned i = 0; i < 2; ++i)
             if (!prior.preset || ((prior.filters ^ state->filters) & (1u << i)))
                 caption(view.filter[i], state->filters & (1u << i) ? "LPF" : "Bypass");
-        if (ack && view.sent.operation == NOJU_SAVE) {
-            status = state->storage_result == PRESET_OK ? "Preset saved." : "Save failed. Check storage.";
-            if (state->midi && state->recall_result == NOJU_RECALL_NOT_REMEMBERED)
-                status = state->storage_result == PRESET_OK ? "Saved. MIDI selection not remembered." :
-                                                              "Save failed. MIDI selection not remembered.";
+        if (completed) {
+            status = state->save_result == PRESET_OK ? "Preset saved." : "Save failed. Check storage.";
+            if (state->remember_failed && state->save_result == PRESET_OK)
+                status = "Saved. MIDI selection not remembered.";
+        } else if (ack && view.sent.operation == NOJU_SAVE) {
+            status = state->saving ? "Saving..." : "Save failed. Check storage.";
+            view.save_failed = !state->saving;
         } else if (state->midi || (ack && view.sent.recall)) {
             switch (state->recall_result) {
             case NOJU_RECALL_OK: break;
@@ -777,7 +782,9 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         }
     }
     // A MIDI-only refresh must not erase an unaddressed storage failure.
+    if (!*status && state->saving) status = "Saving...";
     if (!*status && view.save_failed) status = "Save failed. Check storage.";
+    if (!*status && state->remember_failed) status = "Loaded. Startup selection could not be saved.";
     if (state->filter_failed) status = "Filter busy. Try again.";
     if (state->invalid_request) status = "Invalid control request. No changes applied.";
     if (prior.master != state->master) {

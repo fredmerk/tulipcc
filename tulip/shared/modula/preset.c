@@ -121,11 +121,7 @@ preset_result preset_get(const preset_bank *b, unsigned slot, void *data, size_t
     return PRESET_OK;
 }
 
-preset_result preset_save(preset_bank *b, unsigned slot, const void *data, size_t size) {
-    if (!configured(b) || !data || size != b->size || slot >= PRESET_COUNT) return PRESET_INVALID;
-    if (slot < PRESET_USER) return PRESET_READ_ONLY;
-    if (!b->valid(data)) return PRESET_INVALID;
-    if (!b->store) return PRESET_IO;
+static preset_result commit_record(preset_bank *b, unsigned slot, const uint8_t *data) {
     uint8_t catalog[CATALOG];
     preset_result r = catalog_read(b, catalog);
     if (r != PRESET_OK) return r;
@@ -137,6 +133,14 @@ preset_result preset_save(preset_bank *b, unsigned slot, const void *data, size_
         !write_file(b, PRESET_COUNT, catalog)) return PRESET_IO;
     b->selected = slot;
     return PRESET_OK;
+}
+
+preset_result preset_save(preset_bank *b, unsigned slot, const void *data, size_t size) {
+    if (!configured(b) || !data || size != b->size || slot >= PRESET_COUNT) return PRESET_INVALID;
+    if (slot < PRESET_USER) return PRESET_READ_ONLY;
+    if (!b->valid(data)) return PRESET_INVALID;
+    if (!b->store) return PRESET_IO;
+    return commit_record(b, slot, data);
 }
 
 static preset_result select_sound(preset_bank *b, unsigned slot, bool startup,
@@ -173,4 +177,108 @@ preset_result preset_reset(preset_bank *b) {
 
 preset_result preset_restore(preset_bank *b, unsigned first_boot, bool (*recover)(uint8_t *)) {
     return select_sound(b, first_boot, true, recover);
+}
+
+void preset_session_open(preset_session *s, preset_bank *bank) {
+    s->bank = bank;
+    s->target = s->remember = PRESET_NONE;
+    s->stopping = s->switched = false;
+    s->active = NULL;
+    uint8_t catalog[CATALOG];
+    preset_result metadata = configured(bank) ? catalog_read(bank, catalog) : PRESET_INVALID;
+    for (unsigned i = 0; i < PRESET_COUNT - PRESET_USER; ++i) {
+        preset_result result = metadata;
+        if (result == PRESET_OK) result = load(bank, PRESET_USER + i, catalog, s->records[i]);
+        if (result == PRESET_OK && !bank->valid(s->records[i])) result = PRESET_CORRUPT;
+        s->status[i] = result;
+    }
+}
+
+preset_result preset_cached_get(const preset_session *s, unsigned slot, uint8_t *data, size_t size) {
+    if (slot >= PRESET_COUNT || !data || size != s->bank->size) return PRESET_INVALID;
+    if (slot < PRESET_USER) return preset_get(s->bank, slot, data, s->bank->size);
+    unsigned i = slot - PRESET_USER;
+    if (s->status[i] == PRESET_OK) memcpy(data, s->records[i], s->bank->size);
+    return s->status[i];
+}
+
+preset_result preset_cached_recall(preset_session *s, unsigned slot) {
+    if (slot >= PRESET_COUNT) return PRESET_INVALID;
+    if (s->stopping || slot == s->target) return PRESET_BUSY;
+    uint8_t data[PRESET_MAX];
+    preset_result r = preset_cached_get(s, slot, data, s->bank->size);
+    if (r != PRESET_OK) return r;
+    r = s->bank->apply(data);
+    if (r == PRESET_LOST) {
+        s->bank->selected = PRESET_NONE;
+        s->switched = true;
+    }
+    if (r == PRESET_OK) {
+        s->bank->selected = slot;
+        s->switched = true; // Includes returning to the same slot during Save.
+        if (s->bank->store) s->remember = slot;
+    }
+    return r;
+}
+
+preset_result preset_submit(preset_session *s, unsigned slot, const void *data, size_t size,
+                            bool overwrite) {
+    const preset_bank *b = s->bank;
+    if (s->stopping || s->target != PRESET_NONE) return PRESET_BUSY;
+    if (!configured(b) || !data || size != b->size || slot >= PRESET_COUNT ||
+        b->selected == PRESET_NONE || !b->valid(data)) return PRESET_INVALID;
+    if (slot < PRESET_USER) return PRESET_READ_ONLY;
+    preset_result status = s->status[slot - PRESET_USER];
+    if (!b->store || status == PRESET_IO || (!overwrite && status != PRESET_EMPTY)) return PRESET_IO;
+    memcpy(s->snapshot, data, size);
+    s->target = slot;
+    s->switched = false;
+    return PRESET_OK;
+}
+
+bool preset_dispatch(preset_session *s, preset_job *job) {
+    if (!job || s->active) return false;
+    bool save = s->target != PRESET_NONE;
+    if (!save && s->remember == PRESET_NONE) return false;
+    s->active = job;
+    job->bank = *s->bank;
+    job->save = save;
+    job->slot = save ? s->target : s->remember;
+    job->data = save ? s->snapshot : NULL;
+    if (!save) s->remember = PRESET_NONE;
+    return true;
+}
+
+void preset_execute(preset_job *job) {
+    preset_bank *b = &job->bank;
+    if (job->save) {
+        job->result = commit_record(b, job->slot, job->data);
+        return;
+    }
+    uint8_t catalog[CATALOG];
+    job->result = catalog_read(b, catalog);
+    if (job->result != PRESET_OK || catalog[LAST] == job->slot) return;
+    if (job->slot >= PRESET_USER && !occupied(catalog, job->slot)) {
+        job->result = PRESET_EMPTY;
+        return;
+    }
+    catalog[LAST] = (uint8_t)job->slot;
+    if (!write_file(b, PRESET_COUNT, catalog)) job->result = PRESET_IO;
+}
+
+bool preset_complete(preset_session *s, const preset_job *job) {
+    if (!job || s->active != job || s->bank->identity != job->bank.identity ||
+        s->bank->schema != job->bank.schema || s->bank->size != job->bank.size ||
+        s->bank->store != job->bank.store) return false;
+    s->active = NULL;
+    if (!job->save || s->target != job->slot) return false;
+    s->target = PRESET_NONE;
+    if (job->result != PRESET_OK) return false;
+    unsigned i = job->slot - PRESET_USER;
+    memcpy(s->records[i], job->data, s->bank->size);
+    s->status[i] = PRESET_OK;
+    if (s->switched) return false;
+    s->bank->selected = job->slot;
+    s->remember = PRESET_NONE;
+    return true;
 }

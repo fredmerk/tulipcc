@@ -43,6 +43,11 @@ typedef enum {
 /* Bind before activation. Original IDs 1..4 map to slots 0..3.
  * User IDs equal user slots 64..127. */
 void modula_noju_storage(const preset_store *store);
+/* Attach after activation, detach with NULL after draining the worker.
+ * Submit accepts a named snapshot. Deliver each completed Save exactly once. */
+bool modula_noju_session(preset_session *session);
+preset_result modula_noju_submit(unsigned slot, const char *name, bool overwrite);
+void modula_noju_saved(const preset_job *job);
 preset_result modula_noju_restore_status(void);
 const char *modula_noju_preset_name(noju_preset_id id);
 

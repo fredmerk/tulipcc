@@ -152,9 +152,9 @@ static noju_control_snapshot snapshot(void) {
 }
 
 static noju_control_snapshot await_owner(uint32_t old) {
-    for (unsigned i = 0; i < 40; ++i) {
+    for (unsigned i = 0; i < 2000; ++i) {
         noju_control_snapshot next;
-        if (win_noju_read(old, &next)) return next;
+        if (win_noju_read(old, &next) && !next.saving) return next;
         Sleep(1);
     }
     assert(!"Instrument owner did not acknowledge the batch");
@@ -863,12 +863,25 @@ static void program(unsigned slot) {
 }
 
 static const preset_store *disk;
-static bool fail_read, fail_catalog;
+static LONG fail_catalog;
+static DWORD storage_thread;
+static volatile LONG allocation_thread;
+static volatile LONG allocations;
+void *__real_malloc(size_t n);
+void *__wrap_malloc(size_t n) {
+    if ((DWORD)InterlockedCompareExchange(&allocation_thread, 0, 0) == GetCurrentThreadId())
+        InterlockedIncrement(&allocations);
+    return __real_malloc(n);
+}
+
+static void check_storage_thread(void) {
+    if (storage_thread) assert(GetCurrentThreadId() == storage_thread);
+}
 static double read_us, write_us;
 static unsigned reads, writes;
 
 static preset_result timed_read(const char *key, uint8_t *p, size_t cap, size_t *size) {
-    if (fail_read) return PRESET_IO;
+    check_storage_thread();
     if (strstr(key, "-003") || strstr(key, "-005")) return PRESET_CORRUPT;
     LARGE_INTEGER start = now();
     preset_result result = disk->read(key, p, cap, size);
@@ -878,11 +891,13 @@ static preset_result timed_read(const char *key, uint8_t *p, size_t cap, size_t 
 }
 
 static bool timed_write(const char *key, const uint8_t *p, size_t n) {
-    if (writing && strstr(key, "-128")) {
+    check_storage_thread();
+    if (strstr(key, "-128") && writing) {
+        storage_thread = GetCurrentThreadId();
         assert(SetEvent(writing));
         assert(WaitForSingleObject(resume_write, 5000) == WAIT_OBJECT_0);
     }
-    if (fail_catalog && strstr(key, "-128")) return false;
+    if (InterlockedCompareExchange(&fail_catalog, 0, 0) && strstr(key, "-128")) return false;
     LARGE_INTEGER start = now();
     bool result = disk->replace(key, p, n);
     write_us += elapsed_us(start);
@@ -924,7 +939,7 @@ static void test_navigation(lv_obj_t *selector) {
     edit(NOJU_PARAM_TONE_A_LEVEL, 26);
     noju_control_snapshot prior = accept_batch();
     assert(prior.edited);
-    unsigned before = writes;
+    unsigned before = snapshot().save_completed;
     const char *miss[] = {"128", "9999", "no-such", "7", "007", "063"};
     for (unsigned i = 0; i < 6; ++i) {
         query(selector, miss[i]);
@@ -942,18 +957,18 @@ static void test_navigation(lv_obj_t *selector) {
     click_at(143, 30);
     assert(has_label("062  EMPTY"));
     click_at(426, 30);
-    assert(has_label("063  EMPTY") && writes == before);
+    assert(has_label("063  EMPTY") && snapshot().save_completed == before);
     click_at(426, 30);
     assert(accept_batch().preset == 64);
     edit(NOJU_PARAM_TONE_A_LEVEL, 27);
     prior = accept_batch();
-    before = writes;
+    before = snapshot().save_completed;
     click_at(426, 30);
     assert(has_label("065  INVALID"));
     click_at(426, 30);
     assert(has_label("066  INVALID"));
     frame();
-    assert(snapshot().revision == prior.revision && writes == before && prior.edited && audible_block());
+    assert(snapshot().revision == prior.revision && snapshot().save_completed == before && prior.edited && audible_block());
     query(selector, "aRm k");
     assert(lv_dropdown_get_selected(selector) == 64);
     capture("dropdown");
@@ -962,7 +977,7 @@ static void test_navigation(lv_obj_t *selector) {
     assert(lv_dropdown_get_selected(selector) == 67);
     assert(modula_noju_view_key(NULL, LV_KEY_ESC));
     frame();
-    assert(snapshot().revision == prior.revision && writes == before);
+    assert(snapshot().revision == prior.revision && snapshot().save_completed == before);
     lv_dropdown_open(selector);
     lv_obj_update_layout(lv_screen_active());
     lv_indev_t *device = lv_indev_get_next(NULL);
@@ -1041,21 +1056,23 @@ static void test_user_presets(void) {
         frame();
         if (i) {
             assert(WaitForSingleObject(writing, 5000) == WAIT_OBJECT_0);
+            frame();
+            assert(snapshot().saving && has_label("Saving...") && lv_obj_has_state(save, LV_STATE_DISABLED));
             LARGE_INTEGER start = now();
             tap(982, 30);
-            assert(amy_voice_panic_pending());
             const int16_t *pcm = amy_simple_fill_buffer();
             assert(pcm);
             for (unsigned k = 0; k < AMY_BLOCK_SIZE * AMY_NCHANS; ++k) assert(!pcm[k]);
             printf("PANIC stalled storage, first silent block %d samples in %.2f us\n",
                    AMY_BLOCK_SIZE, elapsed_us(start));
             Sleep(100);
-            assert(!audible_block() && amy_voice_panic_pending());
+            assert(!audible_block() && !amy_voice_panic_pending());
             SetEvent(resume_write);
         }
         noju_control_snapshot state = await_owner(previous);
         frame();
         if (i) {
+            storage_thread = 0;
             CloseHandle(writing);
             CloseHandle(resume_write);
             writing = NULL;
@@ -1077,12 +1094,12 @@ static void test_user_presets(void) {
     click_at(477, 32);
     assert(modula_noju_view_key("Failed", 0));
     click_at(925, 116);
-    fail_catalog = true;
+    InterlockedExchange(&fail_catalog, 1);
     click_at(925, 116);
     noju_control_snapshot failed = accept_batch();
     assert(failed.storage_result == PRESET_IO && failed.edited && failed.values[20] == 30);
     assert(!strcmp(failed.name, "Nightfall"));
-    fail_catalog = false;
+    InterlockedExchange(&fail_catalog, 0);
     lv_dropdown_open(find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30));
     tap(778, 85);
     noju_control_snapshot state = accept_batch();
@@ -1112,15 +1129,17 @@ static void test_user_presets(void) {
     frame();
     assert(!modula_noju_view_key("x", 0));
     assert(snapshot().preset == NOJU_PRESET_PAD);
-    fail_read = true;
+    // Runtime programs use committed memory even during a catalog failure.
+    InterlockedExchange(&fail_catalog, 1);
     program(64);
-    assert(snapshot().recall_result == NOJU_RECALL_STORAGE && snapshot().preset == NOJU_PRESET_PAD);
-    fail_read = false;
-    fail_catalog = true;
-    program(64);
-    assert(snapshot().recall_result == NOJU_RECALL_NOT_REMEMBERED && snapshot().preset == 64);
-    fail_catalog = false;
+    assert(snapshot().preset == 64);
+    for (unsigned i = 0; i < 2000 && !snapshot().remember_failed; ++i) Sleep(1);
+    assert(snapshot().remember_failed);
+    InterlockedExchange(&fail_catalog, 0);
     program(3);
+    for (unsigned i = 0; i < 2000 && snapshot().remember_failed; ++i) Sleep(1);
+    assert(!snapshot().remember_failed);
+    frame();
     unsigned invalid[] = {4,15,16,63,65};
     for (unsigned i = 0; i < 5; ++i) {
         program(invalid[i]);
@@ -1173,8 +1192,7 @@ static void test_user_presets(void) {
     double maximum[2] = {0}, total[2] = {0};
     for (unsigned kind = 0; kind < 2; ++kind) {
         program(64);
-        read_us = write_us = 0;
-        reads = writes = 0;
+
         for (unsigned i = 0; i < 20; ++i) {
             uint8_t bytes[] = {0xc0, kind && !(i & 1) ? 127 : 64};
             LARGE_INTEGER start = now();
@@ -1185,9 +1203,6 @@ static void test_user_presets(void) {
             assert(snapshot().preset == bytes[1] && snapshot().recall_result == NOJU_RECALL_OK);
             render(1);
         }
-        assert(reads == 40 && writes == kind * 20);
-        printf("Storage %u: %u reads %.2f us total, %u writes %.2f us total\n",
-               kind, reads, read_us, writes, write_us);
     }
     printf("Live user recall us mean/max: same %.2f/%.2f alternating %.2f/%.2f\n",
            total[0]/20, maximum[0], total[1]/20, maximum[1]);
@@ -1206,7 +1221,12 @@ static noju_control_snapshot service_view(void) {
     assert(modula_noju_view_take_request(&request) && request.token);
     win_noju_submit(&request);
     win_noju_service();
+    for (unsigned i = 0; i < 2000 && snapshot().saving; ++i) {
+        Sleep(1);
+        win_noju_service();
+    }
     noju_control_snapshot state = snapshot();
+    assert(!state.saving);
     assert(state.acknowledged == request.token && !state.invalid_request);
     return state;
 }
@@ -1220,6 +1240,11 @@ static void test_save_then_midi(void) {
         noju_control_snapshot state = snapshot();
         modula_noju_view_sync(&state);
         assert(state.preset == 127 && !strcmp(state.name, "Midnight"));
+        // Drain the preceding Program Change before targeting Save publication.
+        assert(win_noju_stop(2000));
+        assert(win_noju_started());
+        state = snapshot();
+        modula_noju_view_sync(&state);
         edit(NOJU_PARAM_TONE_A_SUSTAIN, 70);
         state = service_view();
         modula_noju_view_sync(&state);
@@ -1228,9 +1253,9 @@ static void test_save_then_midi(void) {
         assert(modula_noju_view_key("New name", 0));
         click_at(925, 116);
         click_at(925, 116);
-        fail_catalog = fail;
+        InterlockedExchange(&fail_catalog, fail);
         noju_control_snapshot saved = service_view();
-        fail_catalog = false;
+        InterlockedExchange(&fail_catalog, 0);
         assert(saved.storage_result == (fail ? PRESET_IO : PRESET_OK));
         assert(saved.edited == !!fail);
         select[1] = 0;
@@ -1266,6 +1291,137 @@ static void test_save_then_midi(void) {
         assert(state.values[20] == (fail ? 80 : 70));
     }
     puts("PASS: Save completion survives MIDI before LVGL read");
+}
+
+static void replay_pedal(bool paced) {
+    double max_render = 0, max_route = 0;
+    unsigned blocks = 0, messages = 0;
+    LARGE_INTEGER start, held = now();
+    uint8_t sequence[][3] = {{0x9d,60,100}, {0xbd,64,127}, {0x8d,60,0}, {0xbd,64,0}};
+    unsigned render_allocations = 0, high_water = 0;
+    for (unsigned cycle = 0; cycle < 10; ++cycle) {
+        for (unsigned i = 0; i < 4; ++i) {
+            start = now();
+            tulip_win_midi_route(sequence[i], 3);
+            double route = elapsed_us(start);
+            if (route > max_route) max_route = route;
+            ++messages;
+            if (amy_global.delta_qsize > high_water) high_water = amy_global.delta_qsize;
+            assert(instrument_idle() == (i == 3));
+            for (unsigned j = 0; j < 5; ++j) {
+                start = now();
+                LONG before = allocations;
+                render(1);
+                render_allocations += allocations - before;
+                double cost = elapsed_us(start);
+                if (cost > max_render) max_render = cost;
+                ++blocks;
+                if (paced) Sleep(5);
+            }
+            if (i == 2) assert(audible_block());
+        }
+    }
+    render(400);
+    assert(!audible_block());
+    printf("Async paced=%d %.1f ms MIDI %u peak %.2f us blocks %u peak %.2f us queue %u malloc %ld render %u\n",
+           paced, elapsed_us(held)/1000, messages, max_route, blocks, max_render, high_water,
+           allocations, render_allocations);
+}
+
+// The control owner thread has joined. Drive the real control and MIDI entry points
+// in a single deterministic order while only the storage thread is blocked.
+static void test_async_save(void) {
+    win_midi_request_panic();
+    win_midi_service_channel();
+    uint8_t init[] = {0xcd, 0};
+    tulip_win_midi_route(init, 2);
+    render(32);
+    assert(snapshot().preset == NOJU_PRESET_INIT && instrument_idle() && !audible_block());
+    assert(win_noju_stop(2000));
+    DWORD handles_before, handles_active, handles_after;
+    assert(GetProcessHandleCount(GetCurrentProcess(), &handles_before));
+    assert(win_noju_started());
+    assert(GetProcessHandleCount(GetCurrentProcess(), &handles_active));
+    printf("Async bytes session=%u job=%u snapshot=%u\n", (unsigned)sizeof(preset_session),
+           (unsigned)sizeof(preset_job), (unsigned)sizeof(noju_control_snapshot));
+    InterlockedExchange(&allocation_thread, (LONG)GetCurrentThreadId());
+    InterlockedExchange(&allocations, 0);
+    replay_pedal(false);
+    InterlockedExchange(&allocation_thread, 0);
+    for (unsigned race = 0; race < 2; ++race) {
+        noju_control_request change = {.token = 400, .edits = 4, .values = {[2] = 31 + race}};
+        win_noju_submit(&change);
+        win_noju_service();
+        noju_control_snapshot prior = snapshot();
+        assert(prior.edited);
+        writing = CreateEvent(NULL, TRUE, FALSE, NULL);
+        resume_write = CreateEvent(NULL, TRUE, FALSE, NULL);
+        assert(writing && resume_write);
+        noju_control_request save = {.operation = NOJU_SAVE, .token = 500 + race, .recall = 64,
+            .name = "Captured", .generation = prior.generation, .source_revision = prior.revision,
+            .overwrite = true};
+        InterlockedExchange(&allocation_thread, (LONG)GetCurrentThreadId());
+        InterlockedExchange(&allocations, 0);
+        LARGE_INTEGER start = now();
+        win_noju_submit(&save);
+        win_noju_service();
+        double submit = elapsed_us(start);
+        assert(WaitForSingleObject(writing, 2000) == WAIT_OBJECT_0);
+        assert(storage_thread && storage_thread != GetCurrentThreadId());
+        assert(snapshot().saving && snapshot().edited && snapshot().preset == prior.preset);
+        assert(!strcmp(snapshot().users[0].name, prior.users[0].name));
+        save.token = 600;
+        win_noju_submit(&save);
+        win_noju_service();
+        assert(snapshot().storage_result == PRESET_BUSY && snapshot().acknowledged == 600);
+        if (!race) {
+            assert(!allocations);
+            replay_pedal(true);
+            change.values[2] = 35;
+            win_noju_submit(&change);
+            win_noju_service();
+            assert(snapshot().values[2] == 35 && snapshot().saving);
+            printf("Async Save submit %.2f us\n", submit);
+        } else {
+            uint8_t program[] = {0xcd, 3};
+            tulip_win_midi_route(program, 2);
+            assert(snapshot().preset == NOJU_PRESET_PAD && snapshot().saving);
+            assert(!win_noju_stop(10));
+            assert(modula_module_deactivate() == MODULA_MODULE_DEACTIVATE_FAILED);
+        }
+        printf("Async control/render malloc calls %ld\n", allocations);
+        InterlockedExchange(&allocation_thread, 0);
+        SetEvent(resume_write);
+        if (race) assert(win_noju_stop(2000));
+        else for (unsigned i = 0; i < 2000 && snapshot().saving; ++i) {
+            Sleep(1);
+            win_noju_service();
+        }
+        noju_control_snapshot state = snapshot();
+        assert(!state.saving && state.save_completed == 500 + race && state.save_result == PRESET_OK);
+        assert(!strcmp(state.users[0].name, "Captured"));
+        if (race) assert(state.preset == NOJU_PRESET_PAD && !state.edited);
+        else {
+            assert(state.preset == 64 && state.edited && state.values[2] == 35);
+            change.values[2] = 31;
+            win_noju_submit(&change);
+            win_noju_service();
+            assert(!snapshot().edited);
+        }
+        CloseHandle(writing);
+        CloseHandle(resume_write);
+        writing = resume_write = NULL;
+        storage_thread = 0;
+    }
+    assert(GetProcessHandleCount(GetCurrentProcess(), &handles_after));
+    printf("Async handles before/active/after %lu/%lu/%lu\n", handles_before, handles_active, handles_after);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    assert(modula_noju_current_preset() == NOJU_PRESET_PAD);
+    assert(modula_noju_program(64) == NOJU_RECALL_OK);
+    unsigned value;
+    assert(modula_noju_get_parameter(NOJU_PARAM_TONE_A_LEVEL, &value) && value == 32);
+    puts("PASS: asynchronous Save, edited reference, MIDI switch, retained stop and restart");
 }
 
 static void test_invalid_requests(void) {
@@ -1345,7 +1501,7 @@ int main(void) {
     assert(modula_noju_save_named(66, "Bad B") == PRESET_OK);
     assert(modula_noju_save_named(67, "Warm Keys") == PRESET_OK);
     assert(modula_noju_recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
-    win_noju_started();
+    assert(win_noju_started());
     test_invalid_requests();
     HANDLE owner = CreateThread(NULL, 0, control_owner, NULL, 0, NULL);
     assert(owner);
@@ -1447,6 +1603,9 @@ int main(void) {
     test_midi_channels();
     join(owner_stop, owner);
     test_save_then_midi();
+    test_async_save();
+    assert(win_noju_stop(2000));
+    printf("Storage total %u reads %.2f us, %u writes %.2f us\n", reads, read_us, writes, write_us);
     win_midi_bind_control(NULL);
     CloseHandle(owner_stop);
     CloseHandle(owner_wake);
@@ -1454,7 +1613,7 @@ int main(void) {
     assert(modula_module_deactivate() == MODULA_MODULE_OK);
     assert(modula_module_unload() == MODULA_MODULE_OK);
     assert(amy_core_deinit() == AMY_OK);
-    for (unsigned key = 1; key <= 128; key = key < 7 ? key + 2 : key == 7 ? 126 : key + 1) {
+    for (unsigned key = 0; key <= 128; key = key == 0 ? 1 : key < 7 ? key + 2 : key == 7 ? 126 : key + 1) {
         wchar_t path[MAX_PATH];
         swprintf(path, MAX_PATH, L"%ls\\p4e4f4a55-%03u", directory, key);
         assert(DeleteFileW(path));

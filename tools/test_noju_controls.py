@@ -46,11 +46,12 @@ def run(configuration):
         "-I" + str(lvgl), "-I" + str(lvgl / "lvgl/src"),
     ]
     subprocess.run([*compile_command, str(ROOT / "tools/test_noju_controls.c"),
-                    "-Wl,--wrap=lv_malloc_core,--wrap=lv_realloc_core,--wrap=lv_free_core",
+                    "-Wl,--wrap=malloc,--wrap=lv_malloc_core,--wrap=lv_realloc_core,--wrap=lv_free_core",
                     "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)
     run_with_evidence([str(executable)], (
         b"PASS: NO-JU and NO-55 RGB332, PANIC touch, MIDI pulses, losses and review",
         b"PASS: PANIC during blocked Save",
+        b"PASS: asynchronous Save, edited reference, MIDI switch, retained stop and restart",
         b"PASS: circular 128 slots, numeric and duplicate name lookup",
         b"PASS: Save completion survives MIDI before LVGL read",
         b"PASS: unified selector, named Save and MIDI programs",

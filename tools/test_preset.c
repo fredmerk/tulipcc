@@ -167,6 +167,42 @@ int main(void) {
     }
     for (unsigned i = 64; i < 128; ++i)
         assert(preset_recall(&b, i) == PRESET_OK && playing[0] == i);
+    preset_session session, other;
+    preset_session_open(&session, &b);
+    preset_session_open(&other, &a);
+    preset_job job;
+    for (unsigned step = 1; step <= 2; ++step) {
+        memset(data, 42, sizeof(data));
+        data[0] = 25;
+        fail_at = writes + step;
+        assert(preset_submit(&session, 64, data, sizeof(data), true) == PRESET_OK);
+        assert(preset_submit(&session, 65, data, sizeof(data), true) == PRESET_BUSY);
+        assert(preset_cached_recall(&session, 64) == PRESET_BUSY);
+        assert(preset_dispatch(&session, &job));
+        assert(!preset_dispatch(&session, &job));
+        assert(preset_cached_get(&session, 64, data, sizeof(data)) == PRESET_OK && data[0] == 64);
+        preset_execute(&job);
+        assert(job.result == PRESET_IO && !preset_complete(&session, &job));
+        assert(preset_get(&b, 64, data, sizeof(data)) == PRESET_OK && data[0] == 64);
+        assert(b.selected == 127);
+    }
+    fail_at = 0;
+    data[0] = 25;
+    assert(preset_submit(&session, 64, data, sizeof(data), false) == PRESET_IO);
+    assert(preset_submit(&session, 64, data, sizeof(data), true) == PRESET_OK);
+    assert(preset_dispatch(&session, &job));
+    assert(preset_cached_recall(&session, 65) == PRESET_OK);
+    assert(preset_cached_recall(&session, 127) == PRESET_OK);
+    preset_execute(&job);
+    assert(job.result == PRESET_OK && !preset_complete(&other, &job));
+    assert(!preset_complete(&session, &job) && b.selected == 127);
+    assert(preset_cached_get(&session, 64, data, sizeof(data)) == PRESET_OK && data[0] == 25);
+    assert(preset_dispatch(&session, &job) && !job.save && job.slot == 127);
+    preset_execute(&job);
+    assert(job.result == PRESET_OK && !preset_complete(&session, &job));
+    assert(!preset_dispatch(&session, &job));
+    b.selected = PRESET_NONE;
+    assert(preset_restore(&b, 0, NULL) == PRESET_OK && b.selected == 127);
     puts("PASS: independent preset banks, boundaries, recovery and faults");
     return 0;
 }

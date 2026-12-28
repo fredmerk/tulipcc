@@ -53,6 +53,7 @@ static volatile LONG audio_failed;
 static HANDLE audio_stop_event;
 static HANDLE audio_ready_event;
 static HANDLE audio_control_event;
+static bool preset_retained; // Read by main only after joining the control owner.
 static volatile LONG audio_stop_requested;
 static volatile LONG shutdown_requested = 0;
 
@@ -173,7 +174,10 @@ static unsigned __stdcall run_native_audio(void *unused) {
         amy_stop();
         return 0;
     }
-    win_noju_started();
+    if (!win_noju_started()) {
+        audio_start_failed("Unable to start preset storage", MODULA_MODULE_INIT_FAILED, false);
+        goto stop_instrument;
+    }
     if (InterlockedCompareExchange(&audio_status, AUDIO_READY, AUDIO_STARTING) != AUDIO_STARTING)
         goto stop_instrument;
     if (run_mode == RUN_NATIVE_TEST) {
@@ -222,6 +226,12 @@ wait_for_stop:
             Sleep(STOP_CHECK_MS);
     }
 stop_instrument:
+    if (!win_noju_stop(1000)) {
+        preset_retained = true;
+        fprintf(stderr, "Preset storage shutdown unconfirmed. Retaining session.\n");
+        InterlockedExchange(&audio_failed, 1);
+        return 0;
+    }
     result = modula_module_deactivate();
     if (result == MODULA_MODULE_OK) result = modula_module_unload();
     if (result != MODULA_MODULE_OK) {
@@ -533,6 +543,13 @@ int main(int argc, char **argv) {
 audio_exit:
     win_midi_quiesce();
     stop_audio_owner(audio_thread);
+    if (preset_retained) {
+        // The control thread has exited. Keep the store and wake handles alive
+        // while main owns the final drain, including any newer selection.
+        while (!win_noju_stop(STOP_CHECK_MS)) SDL_PumpEvents();
+        if (modula_module_deactivate() == MODULA_MODULE_OK) modula_module_unload();
+        amy_stop();
+    }
     CloseHandle(audio_ready_event);
     CloseHandle(audio_stop_event);
     if (audio_has_failed()) win_exit_code = 1;

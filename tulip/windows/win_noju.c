@@ -2,7 +2,9 @@
 #include "win_noju.h"
 #include "win_midi.h"
 #include "amy.h"
+#include "modula/preset_worker.h"
 #include <string.h>
+#include <stdio.h>
 
 static SRWLOCK mailbox_lock = SRWLOCK_INIT;
 static HANDLE wake;
@@ -11,6 +13,11 @@ static noju_control_snapshot published;
 static uint8_t master_volume;
 static noju_entry users[PRESET_COUNT - PRESET_USER];
 static uint32_t generation, acknowledged;
+static preset_session storage;
+static preset_job job;
+static bool attached, remember_failed;
+static uint32_t save_token, save_completed;
+static preset_result save_result;
 
 static void changed(void) {
     if (!++generation) ++generation;
@@ -50,6 +57,10 @@ static void publish(noju_control_snapshot *snapshot) {
     memcpy(snapshot->users, users, sizeof(users));
     memcpy(snapshot->name, modula_noju_name(), sizeof(snapshot->name));
     snapshot->master = master_volume;
+    snapshot->saving = attached && storage.target != PRESET_NONE;
+    snapshot->save_completed = save_completed;
+    snapshot->save_result = save_result;
+    snapshot->remember_failed = remember_failed;
     for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
         unsigned value;
         if (modula_noju_get_parameter(i + 1, &value)) snapshot->values[i] = (uint16_t)value;
@@ -69,7 +80,18 @@ static void apply_parameter(noju_control_request *request, noju_control_snapshot
     request->edits &= ~bit;
 }
 
-void win_noju_started(void) {
+bool win_noju_started(void) {
+    if (attached) return false;
+    if (modula_noju_session(&storage)) {
+        if (!preset_worker_start(wake)) {
+            modula_noju_session(NULL);
+            return false;
+        }
+        attached = true;
+    }
+    remember_failed = false;
+    save_completed = 0;
+    save_result = PRESET_OK;
     AcquireSRWLockExclusive(&mailbox_lock);
     pending = (noju_control_request){0};
     ReleaseSRWLockExclusive(&mailbox_lock);
@@ -83,6 +105,57 @@ void win_noju_started(void) {
         modula_noju_entry(slot, &users[slot - PRESET_USER]);
     publish(&snapshot);
     tulip_win_amy_control_unlock();
+    return true;
+}
+
+static void finish_job(void) {
+    noju_control_snapshot state = published;
+    if (job.save) {
+        modula_noju_saved(&job);
+        save_completed = save_token;
+        save_result = job.result;
+        state.storage_result = save_result;
+        if (job.result == PRESET_OK) {
+            modula_noju_entry(job.slot, &users[job.slot - PRESET_USER]);
+            if (!storage.switched) remember_failed = false;
+        }
+    } else {
+        preset_complete(&storage, &job);
+        bool failed = job.result != PRESET_OK;
+        if (storage.remember != PRESET_NONE || failed == remember_failed) return;
+        remember_failed = failed;
+    }
+    publish(&state);
+}
+
+static void dispatch(void) {
+    while (attached && preset_dispatch(&storage, &job)) {
+        if (preset_worker_send(&job)) return;
+        job.result = PRESET_IO;
+        finish_job();
+    }
+}
+
+bool win_noju_stop(DWORD timeout_ms) {
+    if (!attached) return true;
+    storage.stopping = true;
+    // No AMY or mailbox lock while draining a job and the last selection.
+    DWORD start = GetTickCount();
+    dispatch();
+    while (storage.active) {
+        DWORD elapsed = GetTickCount() - start;
+        if (!preset_worker_take(elapsed < timeout_ms ? timeout_ms - elapsed : 0)) return false;
+        finish_job();
+        dispatch();
+    }
+    DWORD elapsed = GetTickCount() - start;
+    if (!preset_worker_stop(elapsed < timeout_ms ? timeout_ms - elapsed : 0)) return false;
+    if (save_result != PRESET_OK || remember_failed)
+        fprintf(stderr, "Preset persistence failed before shutdown (save=%d selection=%d)\n",
+                save_result, remember_failed);
+    modula_noju_session(NULL);
+    attached = false;
+    return true;
 }
 
 /* Reject malformed batches before applying even the first edit. Runtime
@@ -129,6 +202,7 @@ void win_noju_program(unsigned slot) {
     snapshot.recall_result = modula_noju_program(slot);
     selected(&snapshot);
     publish(&snapshot);
+    dispatch();
 }
 
 void win_noju_service(void) {
@@ -136,11 +210,26 @@ void win_noju_service(void) {
     noju_control_request request = pending;
     pending = (noju_control_request){0};
     ReleaseSRWLockExclusive(&mailbox_lock);
-    if (!request.edits && !request.filter_mask && !request.filters && !request.recall && request.operation == NOJU_LOAD) return;
-
-    noju_control_snapshot snapshot = {0};
     tulip_win_amy_control_lock();
+    bool complete = attached && storage.active && preset_worker_take(0);
+    bool empty = !request.edits && !request.filter_mask && !request.filters &&
+                 !request.recall && request.operation == NOJU_LOAD;
+    noju_control_snapshot snapshot = {0};
+    if (complete) {
+        finish_job();
+        dispatch();
+    }
+    if (empty) {
+        tulip_win_amy_control_unlock();
+        return;
+    }
     acknowledged = request.token;
+    if (request.operation == NOJU_SAVE && attached && (storage.stopping || storage.target != PRESET_NONE)) {
+        snapshot.storage_result = PRESET_BUSY;
+        publish(&snapshot);
+        tulip_win_amy_control_unlock();
+        return;
+    }
     if (!valid_request(&request) ||
         (request.generation && request.generation != generation &&
          !(request.recall && request.operation == NOJU_LOAD))) {
@@ -155,15 +244,11 @@ void win_noju_service(void) {
     }
     if (request.recall != NOJU_PRESET_NONE) {
         if (request.operation == NOJU_SAVE) {
-            noju_entry entry;
-            modula_noju_entry(request.recall, &entry);
-            if (entry.status == PRESET_IO || (entry.status != PRESET_EMPTY && !request.overwrite))
-                snapshot.storage_result = PRESET_IO;
-            else snapshot.storage_result = modula_noju_save_named(request.recall, request.name);
+            snapshot.storage_result = attached ?
+                modula_noju_submit(request.recall, request.name, request.overwrite) : PRESET_IO;
             if (snapshot.storage_result == PRESET_OK) {
-                users[request.recall - PRESET_USER] = (noju_entry){.status = PRESET_OK};
-                strcpy(users[request.recall - PRESET_USER].name, request.name);
-                changed();
+                save_token = request.token;
+                snapshot.storage_result = PRESET_BUSY;
             }
         } else {
             snapshot.recall_result = request.operation == NOJU_RESET ?
@@ -190,5 +275,6 @@ void win_noju_service(void) {
         master_volume = request.master;
     }
     publish(&snapshot);
+    dispatch();
     tulip_win_amy_control_unlock();
 }

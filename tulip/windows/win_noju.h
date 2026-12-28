@@ -10,8 +10,9 @@ void win_noju_bind_wake(HANDLE handle);
 void win_noju_submit(const noju_control_request *request);
 bool win_noju_read(uint32_t revision, noju_control_snapshot *state);
 
-/* Existing audio control thread only. */
-void win_noju_started(void);
+/* Serialized control owner. A failed stop retains the session for retry after join. */
+bool win_noju_started(void);
+bool win_noju_stop(DWORD timeout_ms);
 void win_noju_program(unsigned slot);
 void win_noju_service(void);
 

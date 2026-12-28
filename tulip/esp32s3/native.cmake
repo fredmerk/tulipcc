@@ -42,6 +42,7 @@ idf_component_register(
         ${DISPLAY_SOURCES}
         ${TULIP_SHARED_DIR}/amy_connector.c
         ${TULIP_SHARED_DIR}/modula/preset.c
+        ${TULIP_SHARED_DIR}/modula/preset_worker.c
         ${TULIP_SHARED_DIR}/modula/module.c
         ${TULIP_SHARED_DIR}/modula/module_registry.c
         ${TULIP_SHARED_DIR}/amy_voice_control.c
@@ -168,6 +169,8 @@ foreach(symbol IN ITEMS
     native_audio_get_state native_audio_first_fault
     modula_platform_ready
     modula_platform_confirm_boot
+    preset_worker_start preset_worker_send preset_worker_take preset_worker_stop
+    preset_dispatch preset_complete modula_noju_session modula_noju_saved modula_noju_submit
     modula_storage_open
     modula_storage_read modula_storage_write modula_storage_seek
     modula_storage_sync modula_storage_close modula_storage_mkdir modula_storage_remove

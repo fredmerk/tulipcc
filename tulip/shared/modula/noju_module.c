@@ -347,8 +347,27 @@ static preset_bank bank = {
     .factory = factory, .valid = valid_sound, .apply = apply_sound, .selected = PRESET_NONE
 };
 
+static preset_session *session;
+
+bool modula_noju_session(preset_session *next) {
+    if (!next && session && (session->active || session->target != PRESET_NONE ||
+                             session->remember != PRESET_NONE)) return false;
+    if (next && (!bank.store || session || bank.selected == PRESET_NONE)) return false;
+    if (next) preset_session_open(next, &bank);
+    session = next;
+    return true;
+}
+
+void modula_noju_saved(const preset_job *job) {
+    if (session && preset_complete(session, job)) {
+        decode(job->data, &saved, NULL);
+        memcpy(sound.name, saved.name, sizeof(sound.name));
+        recovered = false;
+    }
+}
+
 void modula_noju_storage(const preset_store *store) {
-    bank.store = store;
+    if (!session) bank.store = store;
 }
 
 preset_result modula_noju_restore_status(void) {
@@ -357,7 +376,8 @@ preset_result modula_noju_restore_status(void) {
 
 void modula_noju_entry(unsigned slot, noju_entry *entry) {
     uint8_t data[SOUND_BYTES];
-    *entry = (noju_entry){.status = preset_get(&bank, slot, data, sizeof(data))};
+    *entry = (noju_entry){.status = session ? preset_cached_get(session, slot, data, sizeof(data)) :
+                                            preset_get(&bank, slot, data, sizeof(data))};
     if (entry->status == PRESET_OK) {
         memcpy(entry->name, data + V1_BYTES, NOJU_NAME);
     }
@@ -370,6 +390,11 @@ preset_result modula_noju_save(unsigned slot) {
 }
 
 preset_result modula_noju_save_named(unsigned slot, const char *name) {
+    if (session) return PRESET_BUSY;
+    return modula_noju_submit(slot, name, true);
+}
+
+preset_result modula_noju_submit(unsigned slot, const char *name, bool overwrite) {
     if (!modula_noju_name_valid(name)) return PRESET_INVALID;
     if (bank.selected == PRESET_NONE) return PRESET_INVALID;
     uint8_t data[SOUND_BYTES];
@@ -377,6 +402,7 @@ preset_result modula_noju_save_named(unsigned slot, const char *name) {
     memset(next.name, 0, sizeof(next.name));
     strcpy(next.name, name);
     encode(&next, data);
+    if (session) return preset_submit(session, slot, data, sizeof(data), overwrite);
     preset_result result = preset_save(&bank, slot, data, sizeof(data));
     if (result == PRESET_OK) {
         saved = sound = next;
@@ -398,7 +424,7 @@ static noju_recall_result recall_result(preset_result result) {
 
 noju_recall_result modula_noju_reset(void) {
     if (bank.selected == PRESET_NONE) return NOJU_RECALL_INACTIVE;
-    return recall_result(preset_reset(&bank));
+    return recall_result(session ? preset_cached_recall(session, bank.selected) : preset_reset(&bank));
 }
 
 noju_recall_result modula_noju_recall(noju_preset_id id) {
@@ -407,7 +433,7 @@ noju_recall_result modula_noju_recall(noju_preset_id id) {
     else if ((unsigned)id >= PRESET_USER && (unsigned)id < PRESET_COUNT) slot = id;
     else return NOJU_RECALL_INVALID;
     if (bank.selected == PRESET_NONE) return NOJU_RECALL_INACTIVE;
-    return recall_result(preset_recall(&bank, slot));
+    return recall_result(session ? preset_cached_recall(session, slot) : preset_recall(&bank, slot));
 }
 
 noju_recall_result modula_noju_program(unsigned slot) {
@@ -437,7 +463,7 @@ static bool noju_activate(unsigned char *state) {
 
 static bool noju_deactivate(unsigned char *state) {
     (void)state;
-    if (!amy_voice_close()) return false;
+    if (session || !amy_voice_close()) return false;
     bank.selected = PRESET_NONE;
     return true;
 }
