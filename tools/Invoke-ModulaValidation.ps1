@@ -177,7 +177,7 @@ try {
             ) -Requires "windows-$config"
         }
         Invoke-ValidationStep $run 'windows-shutdown' $python @('tools/test_windows_display_shutdown.py') @(
-            '^normal: exit 0 ', '^midi-retention-wait-failure: exit 77 .*retention backoff verified$'
+            '^preset-stall: exit 1 .*teardown verified$', '^normal: exit 0 ', '^midi-retention-wait-failure: exit 77 .*retention backoff verified$'
         ) -Requires @($debugBuild, $releaseBuild)
         $coverageArgs = $psFlags + 'tools/Measure-WindowsCoverage.ps1'
         $smoke = '^OK$'

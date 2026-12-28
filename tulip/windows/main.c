@@ -226,6 +226,10 @@ wait_for_stop:
             Sleep(STOP_CHECK_MS);
     }
 stop_instrument:
+    // Silence held and sustained notes before storage can stall. If the
+    // render lock is busy, the pending PANIC also silences the next block.
+    win_midi_request_panic();
+    win_midi_service_channel();
     if (!win_noju_stop(1000)) {
         preset_retained = true;
         fprintf(stderr, "Preset storage shutdown unconfirmed. Retaining session.\n");

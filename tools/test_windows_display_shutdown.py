@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,20 +27,22 @@ def run():
     shutil.copy2(NATIVE / "SDL2.dll", OUT)
     exe = OUT / "test_display_shutdown.exe"
     env = dict(os.environ, PATH=str(gcc.parent.resolve()) + os.pathsep + os.environ["PATH"])
-    symbols = ("SDL_LockTexture", "miniaudio_start", "miniaudio_stop", "amy_stop", "display_teardown",
+    symbols = ("native_preset_store", "win_noju_started", "win_noju_stop",
+               "SDL_LockTexture", "miniaudio_start", "miniaudio_stop", "amy_stop", "display_teardown",
                "native_lvgl_init", "modula_module_activate", "modula_module_unload", "__imp_SetEvent",
                "__imp_MsgWaitForMultipleObjectsEx", "__imp_midiOutOpen", "__imp_midiOutShortMsg",
                "__imp_midiOutReset", "__imp_midiOutClose", "__imp_CloseHandle", "__imp_Sleep")
     subprocess.run([
         str(gcc.resolve()), "-std=c11", "-Wall", "-Wextra", "-Werror",
         "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DGAMMA9001",
-        "-I" + str(LINK_ARGS.parent / "amy_core"),
+        "-I.", "-I../shared", "-I" + str(LINK_ARGS.parent / "amy_core"),
         "-I" + str((sdl / "include/SDL2").resolve()),
         str(ROOT / "tools/test_windows_display_shutdown.c"), "@" + str(LINK_ARGS),
         *("-Wl,--wrap=" + symbol for symbol in symbols), "-o", str(exe),
     ], cwd=WINDOWS, env=env, check=True)
 
     cases = (
+        ("preset-stall", True, b"Preset storage shutdown unconfirmed"),
         ("normal", True, b""),
         ("texture-fault", True, b"Cannot lock display texture: injected texture lock failure"),
         ("delayed-readiness", True, b""),
@@ -62,8 +65,12 @@ def run():
         command = [str(exe), "--native-midi-test"]
         if name.startswith("midi-"):
             command += ["--midi-out", "0"]
-        result = subprocess.run(command, cwd=OUT, env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
+        stalled = name == "preset-stall"
+        if stalled:
+            command = [str(exe), "--native-midi", "--midi-out", "0"]
+        with tempfile.TemporaryDirectory() as bank:
+            result = subprocess.run(command, cwd=OUT, env=dict(env, MODULA_TEST_BANK=bank),
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
         elapsed = time.monotonic() - started
         output = result.stdout
         (OUT / f"{name}.log").write_bytes(output)
@@ -75,7 +82,7 @@ def run():
         if not ready:
             assert b"Native instrument noju active" not in output and b"Native MIDI Note On" not in output, output
 
-        markers = []
+        markers = [b"Held and sustained PCM audible"] if stalled else []
         if name == "delayed-readiness":
             markers.append(b"Delayed audio backend ready")
         if ready:
@@ -86,7 +93,14 @@ def run():
             markers.append(b"Startup close acknowledged before the owner returned")
         if name == "startup-timeout":
             markers.extend((error, b"Startup timeout requested stop before the owner returned"))
-        if ready or name == "late-readiness":
+        if stalled:
+            markers.extend((b"Shutdown before drain: 0/6",
+                            error, b"Silent through storage timeout", b"Worker joined and durable Save verified",
+                            b"Retained instrument unloaded"))
+            for item in (b"Worker joined", b"Retained instrument unloaded", b"Audio teardown complete",
+                         b"Display teardown complete", error):
+                assert output.count(item) == 1, output
+        elif ready or name == "late-readiness":
             markers.append(b"Native instrument unloaded (channel 1 voices 0)")
         if name == "shutdown-timeout":
             markers.extend((b"Holding audio owner inside teardown", error))
@@ -96,13 +110,15 @@ def run():
             markers.append(b"Audio teardown complete")
         if name == "midi-shutdown-timeout":
             markers.extend((b"Holding MIDI worker inside port close", error))
-        if name.startswith("midi-"):
+        if name.startswith("midi-") or stalled:
             markers.append(b"MIDI port closed")
         if retained:
             assert b"Display teardown complete" not in output, output
             markers.extend((error, b"Three retained wait failures each requested a sleep fallback"))
         else:
-            markers.extend((b"Native LVGL stopped", b"Display teardown complete"))
+            if not stalled:
+                markers.append(b"Native LVGL stopped")
+            markers.append(b"Display teardown complete")
         offset = 0
         for marker in markers:
             assert marker in output[offset:], output
