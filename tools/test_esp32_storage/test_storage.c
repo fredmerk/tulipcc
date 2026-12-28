@@ -5,6 +5,14 @@
 extern const preset_store native_preset_store;
 #include "lfs2.h"
 #include <assert.h>
+#ifdef NDEBUG
+#error "Host storage fixtures require assertions"
+#endif
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -493,11 +501,74 @@ static void test_preset_storage(void) {
     puts("PASS: LittleFS preset replacement and failed write across remount");
 }
 
-int main(void) {
+// Host only. Reload the exported bytes, then mutate only the RAM copy.
+static void empty_volume(unsigned volume, bool generate) {
+    image *img = &images[volume];
+    const char *name = volume == MODULA_STORAGE_SYSTEM ? "system.bin" : "vfs.bin";
+    size_t size = img->partition.size;
+    struct lfs2_config cfg = fixture_config(img, 0x00020000);
+    lfs2_t fs;
+    if (generate) {
+        assert(lfs2_format(&fs, &cfg) == 0);
+#ifdef _WIN32
+        // This host CRT does not implement the C11 exclusive fopen mode.
+        int fd = _open(name, _O_BINARY | _O_WRONLY | _O_CREAT | _O_EXCL, _S_IREAD | _S_IWRITE);
+        assert(fd >= 0);
+        FILE *out = _fdopen(fd, "wb");
+#else
+        FILE *out = fopen(name, "wbx");
+#endif
+        assert(out && fwrite(img->bytes, 1, size, out) == size);
+        assert(fclose(out) == 0);
+    }
+    FILE *in = fopen(name, "rb");
+    assert(in && fread(img->bytes, 1, size, in) == size);
+    assert(fgetc(in) == EOF && !ferror(in));
+    assert(fclose(in) == 0);
+    for (int pass = 0; pass < 2; ++pass) {
+        cfg.disk_version = 0;
+        struct lfs2_fsinfo info;
+        assert(lfs2_mount(&fs, &cfg) == 0);
+        assert(lfs2_fs_stat(&fs, &info) == 0 && info.disk_version == 0x00020000);
+        assert(info.block_size == BLOCK_SIZE && info.block_count == size / BLOCK_SIZE);
+        if (!pass) {
+            lfs2_dir_t dir;
+            struct lfs2_info entry;
+            assert(lfs2_dir_open(&fs, &dir, "/") == 0);
+            assert(lfs2_dir_read(&fs, &dir, &entry) == 1 && !strcmp(entry.name, "."));
+            assert(lfs2_dir_read(&fs, &dir, &entry) == 1 && !strcmp(entry.name, ".."));
+            assert(lfs2_dir_read(&fs, &dir, &entry) == 0);
+            assert(lfs2_dir_close(&fs, &dir) == 0);
+        }
+        assert(lfs2_unmount(&fs) == 0);
+        assert(modula_storage_mount(volume) == 0);
+        int32_t fd = modula_storage_open(volume, "probe", pass ? MODULA_STORAGE_READ : MODULA_STORAGE_WRITE);
+        assert(fd > 0);
+        char byte = 0;
+        if (pass) {
+            assert(modula_storage_read(fd, &byte, 1) == 1 && byte == 'x');
+        } else {
+            assert(modula_storage_write(fd, "x", 1) == 1);
+        }
+        assert(modula_storage_close(fd) == 0);
+        assert(modula_storage_unmount(volume) == 0);
+    }
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 1 || (argc == 2 && (!strcmp(argv[1], "--empty") || !strcmp(argv[1], "--verify"))));
     for (unsigned i = 0; i < VOLUME_COUNT; ++i) {
         images[i].bytes = malloc(images[i].partition.size);
         assert(images[i].bytes);
         memset(images[i].bytes, 0xff, images[i].partition.size);
+    }
+    if (argc == 2) {
+        for (unsigned i = 0; i < VOLUME_COUNT; ++i) {
+            empty_volume(i, !strcmp(argv[1], "--empty"));
+            free(images[i].bytes);
+        }
+        puts("Empty LittleFS 2.0 volumes and disposable native write/remount passed");
+        return 0;
     }
     test_mount_failure();
     test_files(MODULA_STORAGE_SYSTEM, 0x00020000);
