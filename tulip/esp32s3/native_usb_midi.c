@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 
+#include <stdio.h>
 #include "native_play.h"
 #include "native_usb_packets.h"
 #include "native_midi_ingress.h"
@@ -20,6 +21,12 @@ static uint8_t address;
 static StaticSemaphore_t done_storage;
 static SemaphoreHandle_t done;
 static bool released;
+
+static bool usb_ok(const char *step, esp_err_t result) {
+    if (result == ESP_OK) return true;
+    printf("Play USB failure step=%s result=%#x\n", step, (unsigned)result);
+    return false;
+}
 
 static void event(const usb_host_client_event_msg_t *msg, void *arg) {
     (void)arg;
@@ -80,11 +87,11 @@ static bool open_input(void) {
 }
 
 static bool retire(void) {
-    if (transfer && usb_host_transfer_free(transfer) != ESP_OK) return false;
+    if (transfer && !usb_ok("transfer_free", usb_host_transfer_free(transfer))) return false;
     transfer = NULL;
-    if (claimed && usb_host_interface_release(client, device, ep.number) != ESP_OK) return false;
+    if (claimed && !usb_ok("interface_release", usb_host_interface_release(client, device, ep.number))) return false;
     claimed = false;
-    if (device && usb_host_device_close(client, device) != ESP_OK) return false;
+    if (device && !usb_ok("device_close", usb_host_device_close(client, device))) return false;
     device = NULL;
     closing = gone = flushing = false;
     return true;
@@ -96,13 +103,13 @@ static bool service(play_command cmd) {
     if (in_flight) {
         if (!gone && !flushing && (closing || submitted != cmd.token)) {
             flushing = true;
-            if (usb_host_endpoint_halt(device, ep.endpoint) != ESP_OK ||
-                usb_host_endpoint_flush(device, ep.endpoint) != ESP_OK) return false;
+            if (!usb_ok("endpoint_halt", usb_host_endpoint_halt(device, ep.endpoint)) ||
+                !usb_ok("endpoint_flush", usb_host_endpoint_flush(device, ep.endpoint))) return false;
         }
         return true;
     }
     if (closing) return retire();
-    if (flushing && usb_host_endpoint_clear(device, ep.endpoint) != ESP_OK) return false;
+    if (flushing && !usb_ok("endpoint_clear", usb_host_endpoint_clear(device, ep.endpoint))) return false;
     flushing = false;
     bool fresh = false;
     if (address && !device) {
@@ -126,20 +133,33 @@ static bool service(play_command cmd) {
 static bool pump(void) {
     uint32_t flags = 0;
     esp_err_t r = usb_host_lib_handle_events(0, &flags);
-    if (r != ESP_OK && r != ESP_ERR_TIMEOUT) return false;
+    if (r != ESP_ERR_TIMEOUT && !usb_ok("lib_events", r)) return false;
     r = usb_host_client_handle_events(client, 1);
-    return r == ESP_OK || r == ESP_ERR_TIMEOUT;
+    return r == ESP_ERR_TIMEOUT || usb_ok("client_events", r);
 }
 
 static bool shutdown_host(void) {
-    if (client && usb_host_client_deregister(client) != ESP_OK) return false;
+    // The last client posts NO_CLIENTS even when there are no devices.
+    uint32_t pending = 0;
+    if (client) {
+        if (!usb_ok("deregister", usb_host_client_deregister(client))) return false;
+        client = NULL;
+        pending = USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS;
+    }
     esp_err_t r = usb_host_device_free_all();
-    if (r == ESP_ERR_NOT_FINISHED) {
+    if (r == ESP_ERR_NOT_FINISHED) pending |= USB_HOST_LIB_EVENT_FLAGS_ALL_FREE;
+    else if (!usb_ok("free_all", r)) return false;
+
+    TickType_t start = xTaskGetTickCount();
+    while (pending) {
+        TickType_t elapsed = xTaskGetTickCount() - start;
+        if (elapsed >= pdMS_TO_TICKS(500)) return usb_ok("drain_events", ESP_ERR_TIMEOUT);
         uint32_t flags = 0;
-        while (!(flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE))
-            if (usb_host_lib_handle_events(pdMS_TO_TICKS(500), &flags) != ESP_OK) return false;
-    } else if (r != ESP_OK) return false;
-    return usb_host_uninstall() == ESP_OK;
+        r = usb_host_lib_handle_events(pdMS_TO_TICKS(500) - elapsed, &flags);
+        if (!usb_ok("drain_events", r)) return false;
+        pending &= ~flags;
+    }
+    return usb_ok("uninstall", usb_host_uninstall());
 }
 
 static void run(void *arg) {
@@ -171,5 +191,7 @@ bool usb_midi_start(void) {
 }
 
 bool play_usb_stop(void) {
-    return !done ? !failed : xSemaphoreTake(done, pdMS_TO_TICKS(1500)) && released;
+    if (!done) return !failed;
+    if (!xSemaphoreTake(done, pdMS_TO_TICKS(1500))) return usb_ok("task_wait", ESP_ERR_TIMEOUT);
+    return released;
 }

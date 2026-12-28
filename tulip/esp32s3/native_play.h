@@ -8,6 +8,7 @@ bool play_create_ui(void);
 bool play_start(void);
 bool play_service(void);
 bool play_stopping(void);
+void play_stop_failed(void);
 bool play_quiesce(bool terminal);
 bool play_drain(void);
 bool play_usb_stop(void);

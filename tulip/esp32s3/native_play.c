@@ -37,7 +37,7 @@ static void owner_midi_finish_settings(void) { midi_preferences_complete(&prefer
 /* The mailbox protects small snapshots and admission only. Never call
  * the host driver, engine, worker or LVGL with the mailbox locked. */
 static play_command command;
-static bool running, stopping, present, assigned, host_started, ingress;
+static bool running, stopping, stop_failed, present, assigned, host_started, ingress;
 static uint8_t channel, desired;
 static uint32_t scan = 1;
 static modula_midi_change_status status = {.active_port = -1};
@@ -146,7 +146,7 @@ static bool select_input(uint32_t revision, int port) {
 static void select_channel(unsigned next) {
     if (next > MODULA_MIDI_LAST_CHANNEL) return;
     mailbox_enter();
-    if (running && desired != next) {
+    if (running && !stopping && desired != next) {
         desired = next;
         fence();
     }
@@ -156,7 +156,7 @@ static void select_channel(unsigned next) {
 
 static void panic(void) {
     mailbox_enter();
-    if (running) fence();
+    if (running && !stopping) fence();
     mailbox_leave();
     play_usb_wake();
 }
@@ -168,7 +168,14 @@ static void stop(lv_event_t *event) {
     fence();
     mailbox_leave();
     play_usb_wake();
+    lv_indev_enable(NULL, false);
     lv_label_set_text_static(stop_label, "Stopping...");
+}
+
+void play_stop_failed(void) {
+    mailbox_enter();
+    stopping = stop_failed = true;
+    mailbox_leave();
 }
 
 bool play_stopping(void) {
@@ -188,6 +195,8 @@ static void exchange(lv_timer_t *timer) {
     static noju_control_snapshot state;
     mailbox_enter();
     bool enabled = running && !stopping;
+    bool show_failure = stop_failed;
+    stop_failed = false;
     uint8_t selected = channel;
     modula_midi_change_status change = status;
     modula_midi_counters stats = counts;
@@ -195,6 +204,10 @@ static void exchange(lv_timer_t *timer) {
     inputs.total = present;
     const char *label = mode;
     mailbox_leave();
+    if (show_failure) {
+        lv_indev_enable(NULL, false);
+        lv_label_set_text_static(stop_label, "STOP failed");
+    }
     if (!enabled) return;
     modula_midi_input_view_sync(&inputs, &change);
     modula_midi_channel_view_sync(selected);

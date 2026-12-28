@@ -99,6 +99,7 @@ static void own_audio(void) {
     while (active && native_ui_fault() == ESP_OK && !play_stopping()) {
         if (native_audio_get_state() != NATIVE_AUDIO_RUNNING) {
             if (!play_quiesce(false)) {
+                play_stop_failed();
                 puts("Play recovery retained: silence not confirmed");
                 return;
             }
@@ -122,6 +123,7 @@ static void own_audio(void) {
         xTaskNotifyWait(0, UINT32_MAX, &events, portMAX_DELAY);
     }
     if (!play_quiesce(true)) {
+        play_stop_failed();
         puts("Play stopped with unconfirmed silence. Retaining dependencies.");
         return;
     }
@@ -140,8 +142,11 @@ static void own_audio(void) {
         unmount_storage(MODULA_STORAGE_SYSTEM, "system")) {
         esp_err_t result = modula_platform_ready() ? modula_platform_shutdown()
                                                   : modula_platform_cleanup_failed_startup();
-        printf("Play stopped, platform=%d\n", result);
-    } else puts("Play shutdown unconfirmed. Retaining dependencies.");
+        printf("Play platform shutdown result=%d\n", result);
+    } else {
+        play_stop_failed();
+        puts("Play shutdown unconfirmed. Retaining dependencies.");
+    }
 }
 #else
 // The main task still owns the UI after audio recovery ends. Notifications
