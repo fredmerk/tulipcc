@@ -153,7 +153,7 @@ static void select_channel(unsigned next) {
     play_usb_wake();
 }
 
-static void panic(void) {
+void play_panic(void) {
     mailbox_enter();
     if (running && !stopping) fence();
     mailbox_leave();
@@ -206,19 +206,6 @@ bool play_stopping(void) {
     return result;
 }
 
-static void sync_controls(const noju_control_snapshot *state) {
-    bool loading = modula_noju_view_loading();
-    modula_noju_view_sync(state);
-    if (loading && !modula_noju_view_loading()) {
-        // Snapshot only after READY. On this LVGL task no input can run
-        // between sync and the drain. Shield just that bounded backlog,
-        // keeping PANIC and the existing wait-for-release handler active.
-        lv_obj_add_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
-        native_ui_drain_touch();
-        lv_obj_remove_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
-    }
-}
-
 static void exchange(lv_timer_t *timer) {
     (void)timer;
     static modula_midi_inputs inputs;
@@ -238,7 +225,7 @@ static void exchange(lv_timer_t *timer) {
     mailbox_leave();
     if (show_failure) show_stop("STOP failed");
     if (!enabled) {
-        sync_controls(NULL);
+        modula_noju_view_sync(NULL);
         return;
     }
     if (refresh_names) {
@@ -250,7 +237,7 @@ static void exchange(lv_timer_t *timer) {
     modula_midi_channel_view_sync(selected);
     modula_header_midi(change.active_state, stats, lv_tick_get());
     static const char *shown;
-    if (owner_read(state.revision, &state)) sync_controls(&state);
+    if (owner_read(state.revision, &state)) modula_noju_view_sync(&state);
     if (shown != label) {
         shown = label;
         lv_label_set_text_fmt(stop_label, "%s | Hold STOP", label);
@@ -261,7 +248,7 @@ static void exchange(lv_timer_t *timer) {
 
 bool play_create_ui(void) {
     lv_obj_t *screen = lv_screen_active(), *button, *selector;
-    if (!modula_noju_view_create(screen, &button, &selector, panic) ||
+    if (!modula_noju_view_create(screen, &button, &selector, play_panic, native_ui_set_loading) ||
         !modula_midi_input_view_create(screen, button, selector, refresh, select_input, select_channel))
         return false;
     stop_label = header_label(screen, "Starting...", 674, 570, &lv_font_montserrat_18, AMBER);

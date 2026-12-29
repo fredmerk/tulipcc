@@ -2,6 +2,7 @@
 #include "native_ui.h"
 #ifdef MODULA_PLAYABLE
 #include "native_play.h"
+#include "modula_ui/header.h"
 #endif
 #include "display.h"
 #include "polyfills.h"
@@ -134,6 +135,34 @@ bool native_ui_hold_inside(int x1, int y1, int x2, int y2) {
     return valid;
 }
 
+#ifdef MODULA_PLAYABLE
+static bool loading;
+
+static bool panic_at(int x, int y) {
+    return x >= PANIC_X && x < PANIC_X + PANIC_WIDTH &&
+           y >= PANIC_Y && y < PANIC_Y + PANIC_HEIGHT;
+}
+
+void native_ui_set_loading(bool busy) {
+    bool panic = false;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    loading = busy;
+    if (busy && (count || published.pressed)) {
+        // The selecting release was just consumed. Preserve a queued
+        // PANIC press, never a drag into PANIC, when cancelling the tail.
+        bool down = consumed.pressed;
+        for (unsigned i = 0; i < count; ++i) {
+            touch_sample sample = samples[(head + i) % TOUCH_CAPACITY];
+            if (!down && sample.pressed && panic_at(sample.x, sample.y)) panic = true;
+            down = sample.pressed;
+        }
+        cancel_gesture(wait_release || published.pressed);
+    }
+    xSemaphoreGive(mutex);
+    if (panic) play_panic();
+}
+#endif
+
 esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed) {
     if (!mutex) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(mutex, portMAX_DELAY);
@@ -142,6 +171,15 @@ esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed) {
         result = ESP_ERR_INVALID_STATE;
     } else if (wait_release) {
         wait_release = pressed;
+#ifdef MODULA_PLAYABLE
+    } else if (loading) {
+        // Only a fresh press can trigger PANIC. A held contact stays
+        // excluded across reopening until the physical release arrives.
+        wait_release = pressed;
+        xSemaphoreGive(mutex);
+        if (pressed && panic_at(x, y)) play_panic();
+        return ESP_OK;
+#endif
     } else {
         if (pressed) last_contact = get_ticks_ms();
         bool move = pressed && published.pressed;
@@ -190,18 +228,6 @@ static void read_touch(lv_indev_t *indev, lv_indev_data_t *data) {
     xSemaphoreGive(mutex);
     if (reset) lv_indev_reset(indev, NULL);
 }
-
-#ifdef MODULA_PLAYABLE
-void native_ui_drain_touch(void) {
-    // Snapshot the length, then deliver through the normal LVGL path with
-    // PANIC still reachable. Never hold the producer mutex across callbacks.
-    xSemaphoreTake(mutex, portMAX_DELAY);
-    read_budget = count;
-    bool pending = reset_input || count;
-    xSemaphoreGive(mutex);
-    if (pending) lv_indev_read(lv_indev_get_next(NULL));
-}
-#endif
 
 static TickType_t wait_ticks(uint32_t delay_ms) {
     if (delay_ms == LV_NO_TIMER_READY) return portMAX_DELAY;

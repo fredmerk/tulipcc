@@ -155,6 +155,12 @@ static void chord(void) {
 
 void start_touch(lv_indev_t *input);
 void pump_touch(lv_indev_t *input);
+void assert_touch_empty(void);
+
+static void publish_touch(int x, int y, bool pressed) {
+    assert(native_ui_publish_touch(x, y, pressed) == ESP_OK);
+    if (modula_noju_view_loading()) assert_touch_empty();
+}
 
 // Deterministic producer interleaving just before LVGL consumes the ACK.
 // On 3757693d this is after the drain snapshot, while still LOADING.
@@ -164,9 +170,9 @@ static void sync_at_barrier(const noju_control_snapshot *state) {
         assert(modula_noju_view_loading() && state && state->acknowledged);
         int x = inject_touch == CUT ? 980 : inject_touch == STOP_HOLD ? 735 : 426;
         int y = inject_touch == STOP_HOLD ? 580 : 30;
-        assert(native_ui_publish_touch(x, y, true) == ESP_OK);
+        publish_touch(x, y, true);
         if (inject_touch == TAP || inject_touch == CUT)
-            assert(native_ui_publish_touch(x, y, false) == ESP_OK);
+            publish_touch(x, y, false);
         inject_touch = NONE;
     }
     modula_noju_view_sync(state);
@@ -175,7 +181,7 @@ static void sync_at_barrier(const noju_control_snapshot *state) {
 static void point(lv_indev_t *input, int x, int y, bool pressed) {
     lv_obj_update_layout(lv_screen_active());
     lv_obj_update_layout(lv_layer_top());
-    assert(native_ui_publish_touch(x, y, pressed) == ESP_OK);
+    publish_touch(x, y, pressed);
     pump_touch(input);
 }
 
@@ -195,6 +201,7 @@ static void check_ack(lv_indev_t *input, enum arrival arrival) {
         int x = arrival == HOLD ? 426 : 735, y = arrival == HOLD ? 30 : 580;
         lv_tick_inc(650);
         point(input, x, y, true);
+        assert_touch_empty(); // still held after ACK
         point(input, x, y, false);
     }
     exchange(NULL);
@@ -298,7 +305,22 @@ static void check_pointer(void) {
     lv_indev_reset(input, NULL);
     point(input, 426, 30, false);
     assert(lv_dropdown_get_selected(selector) == 0);
-    tap(input, 426);
+    // A second contact is already queued behind the selecting release.
+    // Close and discard it before the owner even sees the load.
+    publish_touch(426, 30, true);
+    publish_touch(426, 30, false);
+    publish_touch(735, 580, true);
+    pump_touch(input);
+    assert(modula_noju_view_loading() && !pending.token);
+    assert_touch_empty();
+    publish_touch(980, 30, true); // drag into PANIC is not a fresh press
+    publish_touch(980, 30, false);
+    assert(!play_usb_command().hold);
+    for (int i = 0; i < 64; ++i) {
+        publish_touch(426, 30, true);
+        publish_touch(426, 30, false);
+    }
+    assert(!native_ui_get_status().touch_overflows);
     exchange(NULL);
     assert(modula_noju_view_loading() && lv_obj_has_state(selector, LV_STATE_DISABLED));
     uint32_t token = pending.token;
@@ -356,7 +378,14 @@ static void check_pointer(void) {
     cycle();
     exchange(NULL);
     assert(lv_dropdown_get_selected(selector) == 7);
-    tap(input, 426);
+    publish_touch(426, 30, true);
+    publish_touch(426, 30, false);
+    publish_touch(980, 30, true);
+    publish_touch(980, 30, false);
+    pump_touch(input);
+    assert_touch_empty();
+    assert(play_usb_command().hold); // preserve a queued PANIC when closing
+    cycle();
     exchange(NULL);
     tap(input, 980);
     assert(play_usb_command().hold && modula_noju_view_loading());
@@ -384,7 +413,7 @@ static void check_pointer(void) {
     cycle();
     exchange(NULL);
     assert(published.invalid_request && published.cursor == 8 && !pending.token);
-    panic();
+    play_panic();
     cycle();
     assert(!audible());
     assert(select_input(scan, TRS_PORT));
@@ -602,7 +631,7 @@ static void check_trs(bool missing_driver) {
         cycle();
         audible();
         assert(audible());
-        panic();
+        play_panic();
         cycle();
         assert(!audible() && !polls && trs_midi_stop() && !deleted);
         puts("PASS: TRS unavailable, explicit USB only");
@@ -625,7 +654,7 @@ static void check_trs(bool missing_driver) {
     MIDI(60, 0, 64, 0);
     cycle();
     assert(!key_sources[60] && !key_sources[64]);
-    panic();
+    play_panic();
     cycle();
     assert(!audible());
     MIDI(0x9f, 61, 110, 0xf0, 1, 2, 0xf7, 0xf8, 0xb0, 7, 0, 0xe0, 1, 64);
@@ -656,7 +685,7 @@ static void check_trs(bool missing_driver) {
     MIDI(0x9f, 63, 100, 0x90, 63, 100, 0x8f, 63, 0);
     cycle();
     assert(key_sources[63] == 1);
-    panic();
+    play_panic();
     cycle();
     assert(!audible());
     chord();
@@ -688,7 +717,7 @@ static void check_trs(bool missing_driver) {
     // No cable signal. Inactivity must not force a disconnect.
     for (int i = 0; i < 100; ++i) cycle();
     assert(audible() && !counts.disconnects);
-    panic();
+    play_panic();
     cycle();
     assert(!audible());
     int faults[] = {UART_FIFO_OVF, UART_BUFFER_FULL, UART_FRAME_ERR, UART_PARITY_ERR, UART_BREAK, -1, -2};
@@ -765,7 +794,7 @@ static void check_trs(bool missing_driver) {
     assert(!audible());
     chord();
     fail_flush = true;
-    panic();
+    play_panic();
     cycle();
     assert(rx_stats.flush == 1 && !trs_ready && !audible() && !trs_token && !select_input(scan, TRS_PORT));
     assert(play_quiesce(true) && play_drain() && trs_midi_stop());
@@ -871,7 +900,7 @@ int main(int argc, char **argv) {
     assert(!play_service());
     uint32_t old = submitted;
     packet(0x90, 70, 100);
-    panic();
+    play_panic();
     cycle();
     assert(!audible() && flushing);
     packet(0x90, 71, 100);

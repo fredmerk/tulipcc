@@ -46,6 +46,7 @@ static struct {
     noju_control_request pending, sent;
     uint8_t retries[NOJU_CONTROL_COUNT];
     bool syncing, loading;
+    void (*gate_touch)(bool);
 } view;
 
 static const slider_spec oscillator[] = {
@@ -312,14 +313,19 @@ static void ignore_press(lv_event_t *event) {
     if (input) lv_indev_wait_release(input);
 }
 
-static void navigation_busy(bool busy) {
-    view.loading = busy;
-    lv_label_set_text_static(view.ready, busy ? "LOADING" : "READY");
+static void shield_touch(bool busy) {
     if (busy) lv_obj_add_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
     else lv_obj_remove_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
+}
+
+static void navigation_busy(bool busy) {
+    if (busy) view.gate_touch(true);
+    view.loading = busy;
+    lv_label_set_text_static(view.ready, busy ? "LOADING" : "READY");
     lv_obj_set_state(view.bar.minus, LV_STATE_DISABLED, busy);
     lv_obj_set_state(view.bar.plus, LV_STATE_DISABLED, busy);
     lv_obj_set_state(view.bar.preset, LV_STATE_DISABLED, busy || !view.state.preset);
+    if (!busy) view.gate_touch(false);
 }
 
 static void select_index(unsigned index) {
@@ -619,7 +625,7 @@ static void master_reset(lv_event_t *event) {
 }
 
 bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t **midi_channel,
-                             void (*panic)(void)) {
+                             void (*panic)(void), void (*gate_touch)(bool loading)) {
     memset(&view, 0, sizeof(view));
     view.state.master = 100;
     lv_obj_remove_style_all(screen);
@@ -631,7 +637,8 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     const modula_module_descriptor *instrument = modula_module_at(0);
     if (!instrument || !modula_header_create(&view.bar, screen, &instrument->mark,
                                               midi_input, midi_channel, panic)) return false;
-    lv_obj_add_event_cb(lv_layer_top(), ignore_press, LV_EVENT_PRESSED, NULL);
+    view.gate_touch = gate_touch ? gate_touch : shield_touch;
+    if (!gate_touch) lv_obj_add_event_cb(lv_layer_top(), ignore_press, LV_EVENT_PRESSED, NULL);
     lv_obj_set_style_opa(view.bar.minus, LV_OPA_50, LV_STATE_DISABLED);
     lv_obj_set_style_opa(view.bar.plus, LV_OPA_50, LV_STATE_DISABLED);
     lv_obj_add_event_cb(view.bar.save, user_action, LV_EVENT_CLICKED, NULL);
@@ -712,10 +719,11 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     if (!state) {
         view.pending = view.sent = (noju_control_request){0};
         if (view.loading) {
-            navigation_busy(false);
+            view.loading = false;
             view.index = view.state.cursor;
             update_selector(false);
             lv_label_set_text_static(view.status, "ERROR. Owner stopped.");
+            navigation_busy(false);
         }
         return;
     }
@@ -736,7 +744,8 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     }
     view.state = *state;
     view.syncing = true;
-    if (loaded || (!state->preset && view.loading)) navigation_busy(false);
+    bool finish = loaded || (!state->preset && view.loading);
+    if (finish) view.loading = false;
     const char *status = !prior.revision && state->storage_result != PRESET_OK ?
                          "Preset restore failed. Using Init." : "";
     if (state->recovered)
@@ -836,6 +845,7 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     if (lv_label_get_text(view.status) != status) lv_label_set_text_static(view.status, status);
     if (ack) view.sent = (noju_control_request){0};
     view.syncing = false;
+    if (finish) navigation_busy(false);
 }
 
 bool modula_noju_view_take_request(noju_control_request *request) {

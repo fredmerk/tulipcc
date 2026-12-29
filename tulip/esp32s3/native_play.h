@@ -21,6 +21,7 @@ bool trs_midi_stop(void);
 void trs_midi_report(void);
 
 void play_init(void);
+void play_panic(void);
 bool play_create_ui(void);
 bool play_start(void);
 bool play_service(void);

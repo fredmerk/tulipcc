@@ -9,6 +9,7 @@ enum {
     BACKGROUND = 0x12100e, PANEL = 0x402b25, BORDER = 0x796047,
     AMBER = 0xffb65c, CREAM = 0xf5d9b1, MUTED_CREAM = 0xdbb688,
     SLIDER_HEIGHT = 4,
+    PANIC_X = 947, PANIC_Y = 10, PANIC_WIDTH = 70, PANIC_HEIGHT = 44,
 };
 
 typedef struct {

@@ -292,11 +292,11 @@ bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mar
     lv_obj_set_style_bg_color(bar->restore_volume, lv_color_hex(BORDER), LV_STATE_PRESSED);
 
     // Top layer stays above dropdown lists and both touch keyboards.
-    lv_obj_t *stop = header_field(lv_layer_top(), "PANIC", 947, 70);
+    lv_obj_t *stop = header_field(lv_layer_top(), "PANIC", PANIC_X, PANIC_WIDTH);
     if (!stop) return false;
     lv_obj_set_style_text_font(stop, &lv_font_montserrat_18, 0);
-    lv_obj_set_y(stop, 10);
-    lv_obj_set_height(stop, 44);
+    lv_obj_set_y(stop, PANIC_Y);
+    lv_obj_set_height(stop, PANIC_HEIGHT);
     lv_obj_set_style_bg_color(stop, lv_color_hex(0xc00000), 0);
     lv_obj_set_style_border_color(stop, lv_color_hex(0xff8060), 0);
     lv_obj_set_style_text_color(lv_obj_get_child(stop, 0), lv_color_white(), 0);

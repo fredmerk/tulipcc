@@ -56,7 +56,7 @@ bool native_lvgl_init(bool report_volume) {
     tfb_active = 0;
     lv_obj_t *midi_button, *midi_channel;
     lv_obj_t *screen = lv_screen_active();
-    if (!modula_noju_view_create(screen, &midi_button, &midi_channel, win_midi_request_panic) ||
+    if (!modula_noju_view_create(screen, &midi_button, &midi_channel, win_midi_request_panic, NULL) ||
         !modula_midi_input_view_create(screen, midi_button, midi_channel,
                                        win_midi_refresh_inputs, win_midi_request_input,
                                        win_midi_request_channel)) return false;

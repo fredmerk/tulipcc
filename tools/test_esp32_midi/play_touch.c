@@ -21,6 +21,12 @@ void start_touch(lv_indev_t *input) {
     lv_indev_set_read_cb(input, read_touch);
 }
 
+// The deterministic bench has no concurrent writer. Check before LVGL
+// can consume anything, including contacts injected at the ACK barrier.
+void assert_touch_empty(void) {
+    assert(count == 0 && !published.pressed);
+}
+
 void pump_touch(lv_indev_t *input) {
     read_budget = TOUCH_CAPACITY;
     lv_indev_read(input);
