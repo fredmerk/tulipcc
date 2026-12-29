@@ -52,6 +52,7 @@ def run(configuration):
                             "-I../../tools/test_esp32_midi", "-I../../tools/test_esp32_platform",
                             "-I../esp32s3", "-idirafter", "../../tools/test_esp32_amy",
                             "../../tools/test_esp32_midi/test_play.c",
+                            "../../tools/test_esp32_midi/play_touch.c",
                             "../esp32s3/native_midi_ingress.c", "@" + str(response), "-o", str(play)],
                            cwd=WINDOWS, env=env, check=True)
             run_with_evidence([str(play)], (

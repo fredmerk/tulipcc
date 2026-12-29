@@ -26,7 +26,11 @@ int xSemaphoreTake(SemaphoreHandle_t s, TickType_t ticks) {
     return result;
 }
 
+#include "modula_ui/noju_view.h"
+static void sync_at_barrier(const noju_control_snapshot *state);
+#define modula_noju_view_sync sync_at_barrier
 #include "native_play.c"
+#undef modula_noju_view_sync
 #include "native_usb_midi.c"
 #define MAKERFABS
 #define TULIP4_R11
@@ -149,20 +153,30 @@ static void chord(void) {
     assert(audible());
 }
 
-static lv_point_t finger;
-static bool down;
-static void sample(lv_indev_t *input, lv_indev_data_t *data) {
-    (void)input;
-    data->point = finger;
-    data->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+void start_touch(lv_indev_t *input);
+void pump_touch(lv_indev_t *input);
+
+// Deterministic producer interleaving just before LVGL consumes the ACK.
+// On 3757693d this is after the drain snapshot, while still LOADING.
+static enum arrival { NONE, TAP, HOLD, CUT, STOP_HOLD } inject_touch;
+static void sync_at_barrier(const noju_control_snapshot *state) {
+    if (inject_touch) {
+        assert(modula_noju_view_loading() && state && state->acknowledged);
+        int x = inject_touch == CUT ? 980 : inject_touch == STOP_HOLD ? 735 : 426;
+        int y = inject_touch == STOP_HOLD ? 580 : 30;
+        assert(native_ui_publish_touch(x, y, true) == ESP_OK);
+        if (inject_touch == TAP || inject_touch == CUT)
+            assert(native_ui_publish_touch(x, y, false) == ESP_OK);
+        inject_touch = NONE;
+    }
+    modula_noju_view_sync(state);
 }
 
 static void point(lv_indev_t *input, int x, int y, bool pressed) {
     lv_obj_update_layout(lv_screen_active());
     lv_obj_update_layout(lv_layer_top());
-    finger = (lv_point_t){x, y};
-    down = pressed;
-    lv_indev_read(input);
+    assert(native_ui_publish_touch(x, y, pressed) == ESP_OK);
+    pump_touch(input);
 }
 
 static void tap(lv_indev_t *input, int x) {
@@ -171,10 +185,25 @@ static void tap(lv_indev_t *input, int x) {
     point(input, x, 30, false);
 }
 
-static bool queued_tap;
-void native_ui_drain_touch(void) {
-    if (queued_tap) tap(lv_indev_get_next(NULL), 426);
-    queued_tap = false;
+static void check_ack(lv_indev_t *input, enum arrival arrival) {
+    uint32_t ack = published.acknowledged;
+    inject_touch = arrival;
+    exchange(NULL);
+    assert(!inject_touch && !modula_noju_view_loading());
+    pump_touch(input); // next display pass, after READY
+    if (arrival == HOLD || arrival == STOP_HOLD) {
+        int x = arrival == HOLD ? 426 : 735, y = arrival == HOLD ? 30 : 580;
+        lv_tick_inc(650);
+        point(input, x, y, true);
+        point(input, x, y, false);
+    }
+    exchange(NULL);
+    if (pending.token || play_stopping())
+        fprintf(stderr, "Unexpected action after ACK %u: arrival=%d load=%u stop=%d\n",
+                (unsigned)ack, arrival, pending.recall, play_stopping());
+    assert(!pending.token && !play_stopping() && !modula_noju_view_loading());
+    assert(published.acknowledged == ack);
+    if (arrival == CUT) assert(play_usb_command().hold);
 }
 
 static unsigned flushes;
@@ -259,7 +288,7 @@ static void check_pointer(void) {
     exchange(NULL);
     lv_indev_t *input = lv_indev_create();
     lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
-    lv_indev_set_read_cb(input, sample);
+    start_touch(input);
     lv_point_t location = {270, 30};
     lv_obj_update_layout(lv_screen_active());
     lv_obj_t *selector = lv_indev_search_obj(lv_screen_active(), &location);
@@ -288,16 +317,13 @@ static void check_pointer(void) {
     cycle();
     assert(published.cursor == 1 && published.acknowledged == token);
     MIDI(0xc0, 4);
-    queued_tap = true;
     cycle();
-    exchange(NULL);
-    cycle();
-    exchange(NULL);
+    check_ack(input, TAP);
     printf("Rapid taps + MIDI: cursor=%u sound=%u\n", (unsigned)lv_dropdown_get_selected(selector),
            (unsigned)published.preset - 1);
     fflush(stdout);
     assert(lv_dropdown_get_selected(selector) == 4 && published.preset == 5);
-    assert(!queued_tap && !pending.token && !modula_noju_view_loading() && published.master == 100);
+    assert(!inject_touch && !pending.token && !modula_noju_view_loading() && published.master == 100);
     unsigned slot = 4;
     for (int direction = 1; direction >= -1; direction -= 2) {
         for (int i = 0; i < 128; ++i) {
@@ -305,8 +331,11 @@ static void check_pointer(void) {
             slot = (slot + direction + 128) % 128;
             assert(lv_dropdown_get_selected(selector) == slot);
             exchange(NULL);
+            assert(pending.token && pending.recall == slot);
+            uint32_t request = pending.token;
             cycle();
-            exchange(NULL);
+            assert(published.acknowledged == request);
+            check_ack(input, i % 2 ? TAP : HOLD);
             assert(lv_dropdown_get_selected(selector) == slot);
             assert((unsigned)published.preset == (slot < 16 ? slot + 1 : NOJU_PRESET_INIT));
             if (slot >= 16) {
@@ -344,7 +373,7 @@ static void check_pointer(void) {
     exchange(NULL);
     pending.recall = PRESET_COUNT; // force a terminal rejection
     cycle();
-    exchange(NULL);
+    check_ack(input, STOP_HOLD);
     assert(published.invalid_request && !modula_noju_view_loading() && lv_dropdown_get_selected(selector) == 8);
     tap(input, 426);
     exchange(NULL);
@@ -401,7 +430,7 @@ static void check_pointer(void) {
     storage.stopping = true; // both target and fallback refuse
     cycle();
     storage.stopping = false;
-    exchange(NULL);
+    check_ack(input, HOLD);
     assert(!modula_noju_view_loading() && published.navigation == NAV_FAILED &&
            published.recall_result == NOJU_RECALL_BUSY && published.acknowledged == token);
     tap(input, 142);
@@ -409,12 +438,25 @@ static void check_pointer(void) {
     cycle();
     exchange(NULL);
     assert(published.preset == 64 && !strcmp(published.name, "R11") && published.navigation == NAV_OK);
+    storage.status[1] = users[1].status = PRESET_CORRUPT;
+    tap(input, 426);
+    exchange(NULL);
+    cycle();
+    check_ack(input, TAP);
+    assert(published.cursor == 65 && published.navigation == NAV_INVALID && published.preset == NOJU_PRESET_INIT);
     CloseHandle(blocked);
     CloseHandle(resume);
     blocked = resume = NULL;
 #else
     assert(published.read_only && !records[0].size);
 #endif
+    tap(input, 426);
+    exchange(NULL);
+    cycle();
+    check_ack(input, CUT);
+    cycle();
+    assert(!audible());
+    puts("PASS: native touch ACK boundary");
     point(input, 735, 580, true);
     lv_tick_inc(20);
     point(input, 735, 580, false);
