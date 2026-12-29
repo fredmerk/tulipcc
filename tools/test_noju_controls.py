@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -23,6 +24,24 @@ def run_with_evidence(command, markers, **kwargs):
         if lines.count(marker) != 1:
             raise RuntimeError(f"Expected exactly one {marker.decode()!r} from {command}")
     return lines
+
+
+def check_trs_stop(lines):
+    """Check one continuous capture. Gesture, cabling and silence need an observer."""
+    stages = (
+        rb"Play exit reason=hold-stop ui=0 panel=0 touch=0 audio=0 recovery=0 hold=1 "
+        rb"moves_merged=[0-9]+ touch_overflows=0 touch_resets=0",
+        rb"Play TRS wakes=[1-9][0-9]* fifo=0 ring=0 queue=0 frame=0 parity=0 break=0 read=0 flush=0 other=0",
+        rb"Play MIDI messages=[1-9][0-9]* overflows=0 errors=0 disconnects=0",
+        rb"Play end audio=1 usb=1 first_fault=0 trs=1 main_stack_free=[0-9]+ internal_heap_low=[0-9]+",
+        rb"Play platform shutdown result=0",
+    )
+    records = [line for line in lines if line.startswith(b"Play ")]
+    if len(records) != len(stages) or any(not re.fullmatch(p, line) for p, line in zip(stages, records)):
+        raise ValueError("Missing, repeated, out-of-order or faulted TRS stop evidence")
+    first = lines.index(records[0])
+    if any(line.startswith((b"rst:", b"ESP-ROM:", b"Modula platform")) for line in lines[first:]):
+        raise ValueError("Restart during or after shutdown")
 
 
 def run(configuration):
@@ -61,7 +80,10 @@ def run(configuration):
             for case, marker in (("pointer", b"PASS: pointer navigation"),
                                  ("serial", b"PASS: TRS framing, six voices, faults, switching, silence and restart"),
                                  ("no_uart", b"PASS: TRS unavailable, explicit USB only")):
-                run_with_evidence([str(play), case], (marker,), cwd=WINDOWS, env=env)
+                markers = [marker]
+                if case == "pointer":
+                    markers.append(b"PASS: TRS programs 0-127 and titles 001-128")
+                run_with_evidence([str(play), case], markers, cwd=WINDOWS, env=env)
             run_with_evidence([str(play), "ui_fault"], (
                 b"PASS: UI fault",
                 b"Play exit reason=ui-fault ui=-1 panel=0 touch=0 audio=0 recovery=0 hold=0 "
@@ -75,7 +97,9 @@ def run(configuration):
                 markers = [b"PASS: Hold STOP"]
                 if case in failures:
                     markers.append(("Play USB failure step=" + failures[case]).encode())
-                run_with_evidence([str(play), case], markers, cwd=WINDOWS, env=env)
+                lines = run_with_evidence([str(play), case], markers, cwd=WINDOWS, env=env)
+                if case == "trs":
+                    check_trs_stop(lines)
     subprocess.run([*compile_command, str(ROOT / "tools/test_noju_controls.c"),
                     "-Wl,--wrap=malloc,--wrap=lv_malloc_core,--wrap=lv_realloc_core,--wrap=lv_free_core",
                     "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)
@@ -86,6 +110,8 @@ def run(configuration):
         b"PASS: MIDI settings coalesce across stalled storage, Save, Program Change, Revert and PANIC",
         b"PASS: asynchronous Save, edited reference, MIDI switch, retained stop and restart",
         b"PASS: circular 128 slots, numeric and duplicate name lookup",
+        b"PASS: Windows programs 0-127 and titles 001-128",
+        b"PASS: previous slot, name and parameters preserved across Save and restart",
         b"PASS: Save completion survives MIDI before LVGL read",
         b"PASS: unified selector, named Save and MIDI programs",
         b"PASS: user preset save, reset, selection and Windows storage",
@@ -121,4 +147,10 @@ def run(configuration):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("configuration", choices=("debug", "release"), default="debug", nargs="?")
-    run(parser.parse_args().configuration)
+    parser.add_argument("--stop-log", type=Path, help="Only inspect one private UART capture offline")
+    args = parser.parse_args()
+    if args.stop_log:
+        check_trs_stop(args.stop_log.read_bytes().splitlines())
+        print("PASS: shutdown log only, physical observations still required")
+    else:
+        run(args.configuration)

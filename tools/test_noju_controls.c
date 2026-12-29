@@ -1212,6 +1212,21 @@ static void test_user_presets(void) {
     assert(state.preset == 127 && !state.edited && !strcmp(state.name, "Midnight"));
     lv_obj_t *selector = find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30);
     test_navigation(selector);
+    for (unsigned slot = 0; slot < PRESET_COUNT; ++slot) {
+        program(slot);
+        noju_control_snapshot ack = snapshot();
+        bool saved = slot == 64 || slot == 67 || slot == 127;
+        unsigned expected = slot < NOJU_FACTORY_COUNT ? slot + 1 : saved ? slot : NOJU_PRESET_INIT;
+        assert(ack.midi && ack.cursor == slot && (unsigned)ack.preset == expected);
+        const char *name = "EMPTY";
+        if (slot < NOJU_FACTORY_COUNT) name = modula_noju_preset_name(expected);
+        else if (slot == 65 || slot == 66) name = "INVALID";
+        else if (saved) name = slot == 127 ? "Midnight" : "Warm Keys";
+        char title[48];
+        snprintf(title, sizeof(title), "%03u  %s", slot + 1, name);
+        assert(lv_dropdown_get_selected(selector) == slot && visible_label(selector, title));
+    }
+    puts("PASS: Windows programs 0-127 and titles 001-128");
     const unsigned programs[] = {63, 64, 127, 0};
     const unsigned sounds[] = {NOJU_PRESET_INIT, 64, 127, NOJU_PRESET_INIT};
     const char *labels[] = {"064  EMPTY", "065  Warm Keys", "128  Midnight", "001  Init"};
@@ -1788,6 +1803,9 @@ int main(void) {
     win_midi_bind_control(owner_wake);
     assert(modula_noju_save_named(65, "Bad A") == PRESET_OK);
     assert(modula_noju_save_named(66, "Bad B") == PRESET_OK);
+    unsigned original[NOJU_CONTROL_COUNT];
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
+        assert(modula_noju_get_parameter(i + 1, &original[i]));
     assert(modula_noju_save_named(67, "Warm Keys") == PRESET_OK);
     assert(modula_noju_recall(NOJU_PRESET_INIT) == NOJU_RECALL_OK);
     assert(win_noju_started());
@@ -1895,6 +1913,14 @@ int main(void) {
     test_async_save();
     test_midi_storage(&timed);
     assert(win_noju_stop(2000));
+    // Slot 068 predates the session and shares its name with another sound.
+    assert(modula_noju_program(67) == NOJU_RECALL_OK && modula_noju_current_preset() == 67);
+    assert(!strcmp(modula_noju_name(), "Warm Keys"));
+    for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
+        unsigned value;
+        assert(modula_noju_get_parameter(i + 1, &value) && value == original[i]);
+    }
+    puts("PASS: previous slot, name and parameters preserved across Save and restart");
     printf("Storage total %u reads %.2f us, %u writes %.2f us\n", reads, read_us, writes, write_us);
     win_midi_bind_control(NULL);
     CloseHandle(owner_stop);

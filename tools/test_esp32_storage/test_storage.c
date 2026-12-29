@@ -595,7 +595,37 @@ static void empty_volume(unsigned volume, bool generate) {
     }
 }
 
+// Read only the two LittleFS ranges into RAM. Never run the write fixtures
+// on these buffers, or print filenames and contents from a private capture.
+static void check_snapshot(const char *path) {
+    FILE *in = fopen(path, "rb");
+    assert(in && !fseek(in, 0, SEEK_END) && ftell(in) == 0x2000000);
+    for (unsigned i = 0; i < VOLUME_COUNT; ++i) {
+        image *img = &images[i];
+        size_t size = img->partition.size;
+        img->fail_write = true;
+        img->bytes = malloc(size);
+        assert(img->bytes && !fseek(in, img->partition.address, SEEK_SET));
+        assert(fread(img->bytes, 1, size, in) == size);
+        assert(!modula_storage_mount(i));
+        if (i == MODULA_STORAGE_USER) {
+            uint8_t byte;
+            size_t length;
+            assert(native_preset_store.read("modula-preset.tmp", &byte, 1, &length) == PRESET_EMPTY);
+        }
+        assert(!modula_storage_unmount(i));
+        assert(!img->write_calls && !img->erase_calls);
+        free(img->bytes);
+    }
+    assert(!fclose(in));
+    puts("PASS: both snapshot volumes mounted without writes, no pending preset replacement");
+}
+
 int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--snapshot")) {
+        check_snapshot(argv[2]);
+        return 0;
+    }
     assert(argc == 1 || (argc == 2 && (!strcmp(argv[1], "--empty") || !strcmp(argv[1], "--verify"))));
     for (unsigned i = 0; i < VOLUME_COUNT; ++i) {
         images[i].bytes = malloc(images[i].partition.size);

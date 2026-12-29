@@ -1,5 +1,7 @@
 # R11-PLAYABLE-003 | MIDI IN TRS and Hold STOP
 
+[RC1 qualification, host measurements and remaining physical checks](RELEASE_QUALIFICATION_001_RESULTS.md)
+
 ## Internal candidate scope and evidence, 29 December 2026
 
 [Freeze and checks](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191622460) and [internal lot](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191731893). Windows x86-64 Release and TULIP4_R11 Writes share the UI. The lot label is Modula 1.0.0-rc.1 internal. Embedded VERSION remains 0.0.0-dev. The following contract supersedes earlier UI numbering, touch admission and trial plans in this report. Historical measurements retain their original labels.

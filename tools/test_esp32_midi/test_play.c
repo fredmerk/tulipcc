@@ -434,6 +434,25 @@ static void check_pointer(void) {
     assert(!audible());
     assert(select_input(scan, TRS_PORT));
     cycle();
+    // Exercise the wire values independently of the circular touch walk.
+    unsigned received = counts.received;
+    // End on the original sound to preserve the dense test's envelope sequence.
+    unsigned initial = published.cursor;
+    for (unsigned i = 1; i <= PRESET_COUNT; ++i) {
+        unsigned program = (initial + i) % PRESET_COUNT;
+        MIDI(0xc0, program);
+        cycle();
+        exchange(NULL);
+        assert(published.midi && published.cursor == program && !modula_noju_view_loading());
+        assert(lv_dropdown_get_selected(selector) == program);
+        assert(published.preset == (program < NOJU_FACTORY_COUNT ? program + 1 : NOJU_PRESET_INIT));
+        char title[48];
+        snprintf(title, sizeof(title), "%03u  %s", program + 1,
+                 program < NOJU_FACTORY_COUNT ? modula_noju_preset_name(program + 1) : "EMPTY");
+        assert(!strcmp(lv_label_get_text(lv_obj_get_child(selector, 0)), title));
+    }
+    assert(counts.received - received == PRESET_COUNT && !counts.rx_errors && !counts.rx_dropped);
+    puts("PASS: TRS programs 0-127 and titles 001-128");
     check_dense(input);
     // A full TRS fragment still services the UI before the next batch.
     uint8_t burst[64];
