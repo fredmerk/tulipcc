@@ -2,13 +2,56 @@
 
 *A little computer with a musical purpose.*
 
-Modula turns the Tulip Creative Computer into a small, standalone electronic instrument.
-Plug in a MIDI keyboard and play **NOJU**, a six-voice synth with two tones and 24 controls on a single screen.
-You can also play it on Windows.
+Modula is a small, open-source instrument host for the Tulip Creative Computer and Windows.
+The idea is to play a whole collection of electronic instruments on the same little machine, one at a time.
+Plug in a MIDI keyboard and meet **NOJU**, the first instrument in the collection.
 
 ![NOJU on a Tulip R11 with a MIDI keyboard in the foreground](docs/design/modula-noju.webp)
 
 [Build and play on Windows](docs/WINDOWS.md#build-and-run) · [R11 hardware status](#playing-on-the-r11) · [Build an instrument](docs/INSTRUMENTS.md) · [Roadmap](ROADMAP.md)
+
+## One computer, many instruments
+
+Imagine a small box that could be a polyphonic synthesizer today, a vintage string machine tomorrow
+and a rather primitive drum machine the day after.
+
+**The hardware stays the same. The instrument changes.**
+
+Modula takes care of MIDI, the screen, preset storage and audio output. Each instrument brings its own
+sound, controls and bank of presets. That leaves the person building it free to decide what happens
+when you turn a knob or hold a note a little longer.
+
+## The instrument collection
+
+**NOJU is the only instrument you can play today.** It comes built into Modula.
+We plan to explore switching between built-in instruments after the first stable release.
+
+| Instrument | Inspiration | Status |
+| --- | --- | --- |
+| [NO-JU](#meet-noju) | Early polyphonic analogue synthesizers | Playable now |
+| NO-NA | Logan String Melody II | Planned |
+| Pocket synth | Casio VL-1 | Idea |
+| Rhythm machine | Early analogue drum machines | Idea |
+| Tape player | The wobble of an old tape | Idea |
+
+```mermaid
+flowchart TB
+    K[MIDI keyboard] --> M["Modula<br/>Instrument host"]
+    T[Touchscreen or mouse] --> M
+    M <--> P[Preset storage]
+    M --> N[NO-JU]
+    M -.-> S[NO-NA]
+    M -.-> D[Rhythm machine]
+    M -.-> X[Your instrument]
+    N --> A["AMY sound engine"]
+    S -.-> A
+    D -.-> A
+    X -.-> A
+    A --> O[Stereo audio]
+```
+
+The solid lines show how NOJU works today. Dotted lines show where future instruments could fit.
+Only one instrument plays at a time.
 
 ## Small is beautiful
 
@@ -23,7 +66,8 @@ choose a few controls that make it interesting to play and see how far we can ta
 
 ## Meet NOJU
 
-NOJU is our first attempt. It makes round bass sounds, soft pads, slightly imperfect strings
+NOJU is a six-voice synth with two tones and 24 controls on a single screen.
+It makes round bass sounds, soft pads, slightly imperfect strings
 and a few other noises we happen to like.
 
 Each row on the screen shapes one of the two tones. Pick a sine, triangle or pulse wave on the left.
@@ -49,31 +93,6 @@ With a single keystroke you get a pluck that opens into a pad.
 
 AMY can also play samples and use one wave to change the pitch of another, a technique called FM synthesis.
 There’s plenty left for us to explore on this little board.
-
-## One instrument at a time
-
-NOJU is the only instrument built in today. Modula takes care of MIDI, the screen, presets and audio output.
-We’d like someone building the next instrument to spend most of their time deciding how it should sound
-and what each knob should do.
-
-```mermaid
-flowchart LR
-    K[MIDI keyboard] --> M[Modula]
-    T[Touch or mouse] --> M
-    P[Preset bank] <--> M
-    M --> N[NOJU]
-    N --> A[AMY]
-    A --> S[Stereo out]
-```
-
-### A few ideas for later
-
-- A pocket synth inspired by the Casio VL-1.
-- A string machine inspired by the Logan String Melody II.
-- A simple rhythm box in the spirit of early analogue drum machines.
-- A sample player that makes a little music out of the wobble of an old tape.
-
-These are sketches for instruments we’d enjoy playing.
 
 ## From Tulip to Modula
 
