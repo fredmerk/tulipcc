@@ -8,6 +8,56 @@ TULIP4_R11 (ESP32-S3) is the product and real-time design reference. Native Wind
 
 Use standard C, existing bounded services and serialized ownership. Both native targets boot without embedded MicroPython or TinyCC. Host CPython remains build and test tooling. Instruments define musical policy and use the [public AMY boundary](docs/INSTRUMENTS.md). Keep driver waits, storage and unbounded work out of rendering.
 
+### Sequential product objectives
+
+Owner decision, 2026-12-29. The product reference is a stage instrument, not a feature demonstration: audio and MIDI take priority over display, touch, preset operations and storage. A delayed non-musical operation is acceptable when its state is visible and musical behavior remains correct. A crash, stuck note, lost musical input within the supported workload, false Save acknowledgement or audible interruption attributable to a secondary operation is a release blocker. Do not add features merely to complete the roadmap.
+
+The following three objectives are sequential. Only Objective 1 is active. The detailed release gates below remain authoritative; this section groups them into product decisions, not a replacement qualification plan. An issue or a passing offline test does not authorize the next objective, hardware activation, integration or release.
+
+#### Objective 1 — Modula 1.0.0: a trustworthy NOJU instrument (active)
+
+**Scope:** Finish the current preset work in [#30](https://github.com/fredmerk/tulipcc/issues/30), including the separately approved Writes path, and complete the existing 1.0.0 release contract on native Windows and TULIP4_R11. Do not add another instrument or begin the modularity review now.
+
+Acceptance checklist:
+
+- [ ] **Presets — functional contract:** selection, live recall, Program Change, edit indication, Save, Reset and restart behave as documented. Factory slots 000–063 remain read-only, user slots 064–127 writable, and empty/invalid slots retain the last valid playing sound. No false success, silent data loss or partial publication on rejected/interrupted operations.
+- [ ] **Presets — predictable UX:** while a load is pending, disable/grey the relevant controls as specified in #30; ignore rather than accumulate repeated LVGL preset-navigation events during the load. Acknowledged selection, visible pending state and actual audible sound remain consistent. Preserve the accepted MIDI Program Change and live musical continuity contracts; do not conflate the UI event policy with a change to MIDI ingress semantics.
+- [ ] **Presets — reusable service:** the shared host owns navigation/selection coordination, persistence, record identity and structural validation; the instrument owns its musical payload, schema and validation. Demonstrate via an existing host fixture or minimal test descriptor with a different ID/schema that the same service works without NOJU-specific logic or duplicated persistence. Reject incompatible records and isolate banks. Document the instrument-facing contract. No second musical instrument or new framework is required for this proof.
+- [ ] **Audio/MIDI priority:** matched combined-load measurements cover held chords, sustain, fresh notes and releases, Program Change, touch and slow/failed storage. Meet existing target-specific deadlines and documented operating envelope; no attributable audible gap, stuck note, unexpected retrigger, unacknowledged loss or render-path blocking I/O. Record worst observed time against the block period, queue peaks/loss, memory and before/after evidence. PANIC remains immediately available.
+- [ ] **Actual musical use:** perform one owner-observed free-play session of at least 60 minutes on each supported target after the necessary authorized preflight, including repeated preset changes during playing, touch/mouse, MIDI, Save where approved, and restart/restore. No crashes, stuck notes, unintended sound changes or unusable UI. Record actual duration, workload, observed defects and artifact identity. This supplements, not replaces, formal physical qualification.
+- [ ] **Release gate:** all applicable existing Quick/Integration/Full checks and formal M4 prerequisites are satisfied, including B3C → B4 → B5, #13 standalone installation/recovery, supported Windows endpoints, both clean builds, compatibility, provenance/licensing and explicit owner sign-off. No unresolved release-blocking defects. Reuse applicable evidence; do not rerun unchanged campaigns without justification.
+
+**Exit:** owner accepts the documented candidate on both targets and separately authorizes VERSION/tag/distribution as appropriate. Preserve the accepted 1.0.0 reference. Clear blockers only; defer non-blocking enhancements and speculative optimizations.
+
+#### Objective 2 — A robust minimal instrument framework (post-1.0.0; deferred)
+
+**Scope:** Make modularity dependable, since it is the core of Modula. Begin with the explicitly scheduled feasibility review [#26](https://github.com/fredmerk/tulipcc/issues/26); retain its review-first gate. Select the simplest architecture supported by actual R11/Windows constraints. One active instrument, sequential stop-before-load, existing AMY/MIDI and services. Independent module builds, runtime installation and exclusive maintenance/web workflows remain feasibility decisions, not mandatory implementation features assumed here. No broad framework rewrite or simultaneous instruments.
+
+Acceptance checklist:
+
+- [ ] **Contract:** document a minimal versioned descriptor and instrument API (identity, compatibility, resource requirements, initialization, activation, stop/quiescence, release, parameter/preset interface and failure reporting). Verify incompatibility rejection before activation, with bounded ownership and no private AMY access.
+- [ ] **Lifecycle:** prove cold start, activate, switch, deactivate, restart and repeated switching using NOJU plus a minimal non-musical test module where needed; exercise rejected/failed activation, pending callbacks, MIDI input and sustain, timeout/failed release and safe recovery. No stale event replay, stuck notes, double release, use-after-release, leaked resources or false readiness. Retain resources if release cannot be confirmed; restore a known valid selection where safe, otherwise explicit silence.
+- [ ] **Reuse and isolation:** reuse the Objective 1 generic preset and MIDI services, isolate banks by stable instrument identity, reject mismatched schemas, preserve saved data and preferences through transitions. Verify that one instrument cannot alter another instrument's stored bank.
+- [ ] **Bounded resources and performance:** run at least 100 deterministic automated switch cycles with representative failure cases separately; record memory/resource counters and timing, and demonstrate no growth attributable to lifecycle leaks. On both targets, measure normal playback and controlled transition behavior against 1.0.0, with no regression of accepted audio/MIDI deadlines or playing behavior. A deliberate instrument switch may interrupt sound; it must do so predictably and safely.
+- [ ] **Developer workflow:** provide a short instrument template, build/test instructions on Windows and R11, and a documented registration/installation path for the chosen architecture. A minimal fixture can be added without duplicating shared services or altering unrelated host internals. Run applicable regression checks on both targets and perform authorized physical lifecycle checks on R11.
+
+**Exit:** owner approves #26's architecture before implementation, then separately accepts the evidence and framework before starting Objective 3. Do not introduce a web UI, dynamic executable loader or optional engine features solely to satisfy an imagined future instrument; schedule only concrete requirements explicitly accepted by the owner.
+
+#### Objective 3 — NONA: validate the framework through a real second instrument (deferred)
+
+**Scope:** Build NONA, an original string-machine-inspired instrument, with its own synthesis and UI through the accepted instrument framework. Define its musical controls, sound and resource envelope in one later task. Reuse AMY, MIDI, preset services, lifecycle and validation; establish the first repeatable instrument-development workflow rather than a new host architecture.
+
+Acceptance checklist:
+
+- [ ] **Instrument delivery:** NONA builds and plays on native Windows and R11, with the agreed original sounds and controls; all controls behave as specified. Preserve third-party provenance and licenses.
+- [ ] **Framework proof:** register/activate/switch between NOJU and NONA using the same documented path; retain independent banks, correct MIDI behavior and clean shutdown. No parallel active instruments, forked preset service, duplicate lifecycle or instrument-specific host workarounds.
+- [ ] **Musical acceptance:** owner approves sound, responsiveness, live control and practical free play; meet the existing audio/MIDI and resource envelope on both targets. Run applicable regression checks including NOJU and authorized R11 physical play and switching.
+- [ ] **Development cost:** record actual effort/time if available, changes by instrument versus shared core, and reasons for every required shared API change. Compare with documented NOJU effort where evidence permits, otherwise mark the baseline unavailable. Most new implementation work should be instrument-specific; do not manufacture a numeric speedup or compare unlike scope.
+
+**Exit:** owner accepts NONA and the reusable development workflow. Address only demonstrated framework gaps with minimal, reviewed and tested shared changes; queue other ideas for later prioritization.
+
+**Scope control for all three objectives:** one active objective, one coherent task at a time, one final human review per task. Park unrelated findings and feature ideas in the existing backlog. Reopen accepted work only for a concrete regression, unmet acceptance criterion or owner-approved need. Use targeted checks during development, one applicable final campaign, and qualified evidence reuse; no repetitive full audits merely for reassurance. No new instrument before both predecessor gates are accepted. No automatic scheduling, merge, flash, activation or release.
+
 ### Playable behavior required on both targets
 
 Run the same musical checks on Windows with mouse, audio and physical MIDI, then on R11 with touch, onboard audio and supported physical transports. Record acknowledged controls, rendered output, listening results, queue loss, memory and deadline margins under combined load. Host evidence alone cannot qualify R11.
@@ -204,7 +254,7 @@ Ordinary playback, MIDI, USB, touch and recovery checks need the supported equip
 
 ## M5 — Ambient machine
 
-After both 1.0.0 targets are accepted, broaden ESP32-S3 hardware support as needed. Add FM, string machine, sampler, granular, MIDI controller and local web interface progressively. Common parameters and presets, slow modulation and effects; extend the module API only when required.
+After both 1.0.0 targets are accepted, follow the [sequential product objectives](#sequential-product-objectives): first qualify the minimal instrument framework, then validate it with NONA. Other instruments (FM, sampler, granular, MIDI controller), broader ESP32-S3 hardware support, local web interface, modulation and effects remain backlog ideas to prioritize separately after those gates. Extend the module API only for concrete requirements.
 
 - **Deferred — Versioned component interfaces and compatibility handshake.** Review at the next module API architecture milestone, before introducing multiple instrument implementations. Track the product version, each component's version and the interface version it implements separately. Reuse the existing module descriptor and lifecycle for a minimal pre-activation check of interface compatibility and required capabilities. Apply the principle to instruments, hardware backends and graphical interfaces. Reject incompatible components explicitly before activation.
 
