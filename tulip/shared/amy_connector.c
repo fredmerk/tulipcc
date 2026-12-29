@@ -652,7 +652,12 @@ void amyboard_set_midi_out(uint8_t midi_out_pin) {
 
 #elif defined TULIP_DESKTOP
 
+#ifdef TULIP_WINDOWS_PORT
+void run_amy(bool capture_requested, int8_t capture_device_id, int8_t playback_device_id) {
+#else
 void run_amy(uint8_t capture_device_id, uint8_t playback_device_id) {
+    const bool capture_requested = true;
+#endif
     amy_config_t amy_config = amy_default_config();
     amy_config.amy_external_midi_input_hook = tulip_midi_input_hook;
     #ifdef TULIP_WINDOWS_PORT
@@ -667,7 +672,7 @@ void run_amy(uint8_t capture_device_id, uint8_t playback_device_id) {
     amy_config.features.default_synths = 0;
     amy_config.capture_device_id = capture_device_id;
     amy_config.playback_device_id = playback_device_id;
-    amy_config.features.audio_in = 1;
+    amy_config.features.audio_in = capture_requested;
     amy_config.audio = AMY_AUDIO_IS_MINIAUDIO;
     //amy_config.i2s_din = 0;  // Dummy to indicate has audio in.
     amy_config.features.startup_bleep = 1;

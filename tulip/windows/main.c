@@ -38,6 +38,7 @@
 
 // Command line options, with their defaults
 static int win_exit_code = 0;
+static bool capture_requested;
 static int capture_device_id = -1;
 static int playback_device_id = -1;
 static int midi_input_id = -1;
@@ -69,7 +70,7 @@ static bool audio_has_failed(void) {
 int tulip_win_shutdown_requested(void) {
     return InterlockedCompareExchange(&shutdown_requested, 0, 0) != 0;
 }
-extern void run_amy(uint8_t capture_device_id, uint8_t playback_device_id);
+extern void run_amy(bool capture_requested, int8_t capture_device_id, int8_t playback_device_id);
 
 extern int unix_display_draw(void);
 extern void unix_display_init(void);
@@ -147,7 +148,7 @@ static unsigned __stdcall run_native_audio(void *unused) {
     (void)unused;
     if (audio_status_get() == AUDIO_CANCELLED) return 0;
     // Open the audio backend in a separate COM apartment from the SDL window.
-    run_amy(capture_device_id, playback_device_id);
+    run_amy(capture_requested, capture_device_id, playback_device_id);
     if (!amy_global.running) {
         audio_start_failed("Unable to start native audio", 0, false);
         amy_stop();
@@ -455,11 +456,13 @@ int main(int argc, char **argv) {
                 return 2;
             }
             *id = (int)value;
+            if (id == &capture_device_id) capture_requested = true;
         } else if (strcmp(argv[a], "-h") == 0) {
             fprintf(stderr, "usage: tulip ["
                     "--native-storage-test | "
                     "--native-midi | --native-midi-test] "
-                    "[-d playback_id] [-C capture_id] [-l] [--midi-list] [--midi-in id] [--midi-out id]\n");
+                    "[-d playback_id] [-C capture_id] [-l] [--midi-list] [--midi-in id] [--midi-out id]\n"
+                    "Playback only by default. -C enables duplex. -1 selects the default device.\n");
             return 0;
         }
     }

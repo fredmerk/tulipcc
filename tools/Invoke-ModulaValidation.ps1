@@ -132,8 +132,9 @@ try {
     $env:MODULA_WINDOWS_TEST_OUTPUT = $null
     $env:MODULA_WINDOWS_TEST_OBJECTS = $null
     $env:MODULA_WINDOWS_AUDIO_SKIP = $null
-    $env:M0_PLAYBACK_DEVICE = '-1'
-    $env:M0_CAPTURE_DEVICE = '-1'
+    # Exercise the same audio defaults as the desktop launcher.
+    $env:M0_PLAYBACK_DEVICE = $null
+    $env:M0_CAPTURE_DEVICE = $null
     $toolchain = if ($env:TULIP_DESKTOP_TOOLCHAIN) { $env:TULIP_DESKTOP_TOOLCHAIN } else {
         Join-Path $root '.idf/host/w64devkit/bin'
     }

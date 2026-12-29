@@ -68,6 +68,18 @@ input device or select one in the MIDI popup. The master slider controls
 AMY bus volume. Its own reset button restores 100%. Close the SDL window or press Ctrl-C in an attached
 console to exit.
 
+### Windows audio devices
+
+The launcher and an ordinary `tulip.exe` start use the default output only. NOJU synthesizes its tones without a microphone. The AMY callback zeroes its allocated input block when Miniaudio passes no input and renders at the same block boundary.
+
+| Option | Effect |
+| --- | --- |
+| `-l` | List devices in the same backend order as startup. Recheck indices after device changes. |
+| `-d N` | Select output N. Omit it or use `-d -1` for the default output. |
+| `-C N` | Request duplex with input N. `-C -1` explicitly requests the default input. Omit `-C` for output only. |
+
+An unavailable output or explicitly requested capture fails startup. Check the device list and omit `-C` for normal NOJU playback. Device indices are local to the current Windows setup.
+
 ### Editing while playing
 
 Hold notes or sustain them with the pedal while changing either tone. Readouts show accepted targets, including during glides. Attack changes during sustain apply to the next key. Pulse width is retained for the next pulse. Tap Bypass or LPF on each mixer to engage or bypass the filter. Editing cutoff or resonance leaves that switch unchanged. A zero-level tone stays muted until you raise its level.
@@ -113,9 +125,9 @@ SDL windows, initializes audio, verifies the build identity, checks startup
 failures, plays scripted NOJU MIDI notes, exercises LVGL volume controls and
 closes the window during a held note. It can emit sound. It does not certify
 perceptual audio quality, physical MIDI delivery or audio deadlines.
-Tests select playback/capture index 0 by default. Use process environment
-`M0_PLAYBACK_DEVICE` and `M0_CAPTURE_DEVICE` to select different indices, or
-`-1` for system defaults. Enumerate devices with `tulip.exe -l` first.
+Standalone smoke tests pass no audio options by default. Set `M0_PLAYBACK_DEVICE`
+to pass `-d` or `M0_CAPTURE_DEVICE` to opt into duplex with `-C`, including
+`-1` for default capture. The validation profiles clear both overrides during the run.
 
 Manual acceptance requires instrument playback, mouse controls, sustained
 audio and closing during playback. Record device names and build identity.
@@ -182,11 +194,11 @@ controls, shutdown, result-contract tests, Windows coverage, ESP32-S3 host
 checks and the license inventory. Coverage supplies the Windows smoke, default WinMM, module and
 AMY checks in Integration and Full. Full adds the synthetic MIDI benchmark,
 legacy DMA host configuration, the NOJU gain gate and two offline R11 builds.
-The gain gate requires all 556 cases and zero soft, hard and rail samples.
+The gain gate requires all 2,670 cases and zero soft, hard and rail samples.
 See [profile membership and observed times](QA_001B2_RESULTS.md).
 
-Integration and Full use the default desktop audio endpoints for the
-automated playback smoke cases. Where those endpoints are unavailable,
+Integration and Full use the default desktop output for the
+automated playback smoke cases. Where that output is unavailable,
 append `-SkipAudioReason 'No usable audio endpoint in this session'`.
 The result records the two omitted cases as an explicit skip. An otherwise
 successful run with skipped playback reports INCOMPLETE and exits zero.
