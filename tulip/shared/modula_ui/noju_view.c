@@ -37,7 +37,7 @@ static struct {
     lv_obj_t *dialog, *commit, *occupied, *name;
     bool confirm, save_failed;
     char title[24], options[PRESET_COUNT * 19];
-    lv_obj_t *search, *query, *next, *go, *cancel, *hint, *browse;
+    lv_obj_t *search, *query, *next, *go, *cancel, *hint, *ready;
     unsigned index, match;
     uint32_t token;
     lv_obj_t *status;
@@ -45,7 +45,7 @@ static struct {
     noju_control_snapshot state;
     noju_control_request pending, sent;
     uint8_t retries[NOJU_CONTROL_COUNT];
-    bool syncing;
+    bool syncing, loading;
 } view;
 
 static const slider_spec oscillator[] = {
@@ -127,7 +127,7 @@ static void restore_control(unsigned slot) {
 static void queue_parameter(unsigned slot, int32_t value) {
     const uint32_t bit = UINT32_C(1) << slot;
     if (lv_obj_has_state(view.slots[slot].control, LV_STATE_DISABLED) ||
-        view.pending.recall || view.sent.recall) return;
+        view.pending.operation || view.sent.operation) return;
     if (view.pending.edits & bit) {
         if (view.pending.values[slot] == value) return;
     } else if ((view.sent.edits & bit) && view.sent.values[slot] == value) {
@@ -269,7 +269,7 @@ static void caption(lv_obj_t *button, const char *text) {
 }
 
 static void filter_input(lv_event_t *event) {
-    if (!view.state.preset || view.pending.recall || view.sent.recall) return;
+    if (!view.state.preset || view.pending.operation || view.sent.operation) return;
     unsigned bit = lv_event_get_target(event) == view.filter[0] ? 1 : 2;
     view.pending.filter_mask |= bit;
     view.pending.filters = (view.pending.filters & ~bit) | (~view.state.filters & bit);
@@ -287,14 +287,15 @@ static const char *unavailable(unsigned slot) {
 }
 
 static void show_selection(void) {
-    unsigned active = (unsigned)view.state.preset < PRESET_USER ? view.state.preset - 1 : view.state.preset;
-    if (!slot_name(view.index))
-        lv_snprintf(view.title, sizeof(view.title), "%03u  %s / %03u", view.index, unavailable(view.index), active);
-    else if (view.index != active)
-        lv_snprintf(view.title, sizeof(view.title), "%03u  %s", view.index, slot_name(view.index));
-    else
-        lv_snprintf(view.title, sizeof(view.title), "%03u  %s%s", active, view.state.name,
-                    view.state.edited ? "*" : "");
+    const char *label = NULL;
+    switch (view.state.navigation) {
+    case NAV_EMPTY: label = "EMPTY"; break;
+    case NAV_INVALID: label = "INVALID"; break;
+    case NAV_ERROR: case NAV_FAILED: label = "ERROR"; break;
+    case NAV_OK: break;
+    }
+    lv_snprintf(view.title, sizeof(view.title), "%03u  %s%s", view.index,
+                label ? label : view.state.name, view.state.edited ? "*" : "");
     for (int i = 0; i < 2; ++i) {
         lv_obj_set_style_text_font(view.bar.bold[i],
             lv_text_get_width(view.title, strlen(view.title), &lv_font_montserrat_18, 0) > 230 ?
@@ -304,22 +305,33 @@ static void show_selection(void) {
     }
 }
 
-// Browsing a gap never enters the owner mailbox or replaces an accepted sound.
+// The existing transparent top layer catches every press except its
+// PANIC child. A contact begun here cannot migrate to Hold STOP on ACK.
+static void ignore_press(lv_event_t *event) {
+    lv_indev_t *input = lv_event_get_indev(event);
+    if (input) lv_indev_wait_release(input);
+}
+
+static void navigation_busy(bool busy) {
+    view.loading = busy;
+    lv_label_set_text_static(view.ready, busy ? "LOADING" : "READY");
+    if (busy) lv_obj_add_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
+    else lv_obj_remove_flag(lv_layer_top(), LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_state(view.bar.minus, LV_STATE_DISABLED, busy);
+    lv_obj_set_state(view.bar.plus, LV_STATE_DISABLED, busy);
+    lv_obj_set_state(view.bar.preset, LV_STATE_DISABLED, busy || !view.state.preset);
+}
+
 static void select_index(unsigned index) {
     if (index >= PRESET_COUNT || !view.state.preset || view.dialog ||
-        (view.sent.recall && view.sent.operation != NOJU_LOAD) ||
-        (view.pending.recall && view.pending.operation != NOJU_LOAD)) return;
+        view.loading || view.pending.operation) return;
     view.index = index;
-    lv_dropdown_set_selected(view.bar.preset, index);
-    show_selection();
-    if (!slot_name(index)) {
-        lv_label_set_text_fmt(view.browse, "%03u  %s", index, unavailable(index));
-        return;
-    }
-    lv_label_set_text_static(view.browse, "MODULA");
-    view.pending = (noju_control_request){.operation = NOJU_LOAD,
-        .recall = index < PRESET_USER ? index + NOJU_PRESET_INIT : index,
+    view.pending = (noju_control_request){.operation = NOJU_LOAD, .recall = index,
         .edits = view.pending.edits & NOJU_MASTER_EDIT, .master = view.pending.master};
+    lv_dropdown_set_selected(view.bar.preset, index);
+    navigation_busy(true);
+    for (int i = 0; i < 2; ++i)
+        lv_label_set_text_fmt(view.bar.bold[i], "%03u  Loading...", index);
     lv_label_set_text_static(view.status, "Loading...");
 }
 
@@ -342,7 +354,7 @@ static void update_selector(bool directory_changed) {
     }
     if (!view.search) lv_dropdown_set_selected(view.bar.preset, view.index);
     lv_dropdown_set_text(view.bar.preset, "");
-    show_selection();
+    if (!view.loading) show_selection();
     lv_obj_set_state(view.bar.save, LV_STATE_DISABLED, view.state.read_only || !view.state.edited || view.state.saving);
 }
 
@@ -524,7 +536,7 @@ bool modula_noju_view_key(const char *text, int key) {
 }
 
 static void user_action(lv_event_t *event) {
-    if (!view.state.preset || view.sent.recall || view.pending.recall || view.dialog) return;
+    if (!view.state.preset || view.sent.operation || view.pending.operation || view.dialog) return;
     if (lv_event_get_target(event) == view.revert) {
         lv_dropdown_close(view.bar.preset);
         view.pending = (noju_control_request){.operation = NOJU_RESET, .recall = view.state.preset,
@@ -586,7 +598,7 @@ static void user_action(lv_event_t *event) {
 }
 
 static void queue_master(int32_t value) {
-    if (view.state.preset == NOJU_PRESET_NONE) return;
+    if (!view.state.preset || view.loading) return;
     if ((view.sent.edits & NOJU_MASTER_EDIT) ? value == view.sent.master : value == view.state.master) {
         view.pending.edits &= ~NOJU_MASTER_EDIT;
     } else {
@@ -619,6 +631,9 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     const modula_module_descriptor *instrument = modula_module_at(0);
     if (!instrument || !modula_header_create(&view.bar, screen, &instrument->mark,
                                               midi_input, midi_channel, panic)) return false;
+    lv_obj_add_event_cb(lv_layer_top(), ignore_press, LV_EVENT_PRESSED, NULL);
+    lv_obj_set_style_opa(view.bar.minus, LV_OPA_50, LV_STATE_DISABLED);
+    lv_obj_set_style_opa(view.bar.plus, LV_OPA_50, LV_STATE_DISABLED);
     lv_obj_add_event_cb(view.bar.save, user_action, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(view.bar.minus, preset_input, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(view.bar.plus, preset_input, LV_EVENT_CLICKED, NULL);
@@ -631,9 +646,10 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     lv_obj_add_event_cb(view.bar.master.slider, master_input, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(view.bar.restore_volume, master_reset, LV_EVENT_CLICKED, NULL);
     if (!tone_row(screen, false, 76) || !tone_row(screen, true, 324)) return false;
-    view.browse = header_label(screen, "MODULA", 470, 570, &lv_font_montserrat_18, AMBER);
-    lv_obj_set_width(view.browse, 192);
-    lv_obj_set_style_text_align(view.browse, LV_TEXT_ALIGN_CENTER, 0);
+    view.ready = header_label(screen, "READY", 470, 570, &lv_font_montserrat_18, AMBER);
+    if (!view.ready) return false;
+    lv_obj_set_width(view.ready, 192);
+    lv_obj_set_style_text_align(view.ready, LV_TEXT_ALIGN_CENTER, 0);
     view.status = header_label(screen, "Waiting for instrument", 16, 572, &lv_font_montserrat_18, MUTED_CREAM);
     view.edited = header_label(screen, "", 848, 572, &lv_font_montserrat_18, MUTED_CREAM);
     if (!view.status || !view.edited) return false;
@@ -688,30 +704,44 @@ static const char *parameter_status(noju_parameter_result result) {
     }
 }
 
+bool modula_noju_view_loading(void) {
+    return view.loading;
+}
+
 void modula_noju_view_sync(const noju_control_snapshot *state) {
+    if (!state) {
+        view.pending = view.sent = (noju_control_request){0};
+        if (view.loading) {
+            navigation_busy(false);
+            view.index = view.state.cursor;
+            update_selector(false);
+            lv_label_set_text_static(view.status, "ERROR. Owner stopped.");
+        }
+        return;
+    }
     noju_control_snapshot prior = view.state;
     bool ack = view.sent.token && state->acknowledged == view.sent.token;
     bool changed = prior.generation != state->generation;
     bool completed = state->save_completed && state->save_completed != prior.save_completed;
     if (ack && view.sent.operation == NOJU_SAVE && state->save_completed != view.sent.token)
         completed = false;
-    bool saved_here = completed && state->save_result == PRESET_OK && prior.preset != state->preset;
+    bool loaded = ack && view.sent.operation == NOJU_LOAD;
     if (ack) view.save_failed = false;
     if (completed) view.save_failed = state->save_result != PRESET_OK;
     if (changed) {
         if (view.dialog) close_dialog();
-        if (!view.pending.recall || view.pending.operation != NOJU_LOAD)
+        if (view.pending.operation != NOJU_LOAD)
             view.pending = (noju_control_request){.edits = view.pending.edits & NOJU_MASTER_EDIT,
                                                   .master = view.pending.master};
     }
     view.state = *state;
     view.syncing = true;
+    if (loaded || (!state->preset && view.loading)) navigation_busy(false);
     const char *status = !prior.revision && state->storage_result != PRESET_OK ?
                          "Preset restore failed. Using Init." : "";
     if (state->recovered)
         status = "One preset value reset. File unchanged.";
-    if (prior.preset && state->preset && changed &&
-        (state->recall_result == NOJU_RECALL_OK || state->recall_result == NOJU_RECALL_NOT_REMEMBERED))
+    if (prior.preset && state->preset && changed)
         invalidate_recall_panels(&prior, state);
     if (prior.edited != state->edited || prior.recovered != state->recovered)
         lv_label_set_text_static(view.edited, state->recovered ? "Recovered *" :
@@ -749,16 +779,9 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         }
         for (unsigned tone = 0; tone < 2; ++tone)
             if (refresh_envelope[tone]) update_envelope(tone);
-        // A MIDI publication can acknowledge an earlier load while a newer
-        // tap is waiting. Keep the cursor on that newer target.
-        bool navigating = (view.pending.recall && view.pending.operation == NOJU_LOAD) ||
-                          (!ack && view.sent.recall && view.sent.operation == NOJU_LOAD);
-        if (!navigating && (saved_here || (changed && (state->midi || !prior.preset ||
-                                                     view.sent.operation != NOJU_LOAD)))) {
-            view.index = (unsigned)state->preset < PRESET_USER ? state->preset - 1 : state->preset;
-            lv_label_set_text_static(view.browse, "MODULA");
-        }
-        if (changed || completed || prior.saving != state->saving || prior.edited != state->edited)
+        if (!view.loading) view.index = state->cursor;
+        if (loaded || changed || completed || prior.navigation != state->navigation ||
+            prior.cursor != state->cursor || prior.saving != state->saving || prior.edited != state->edited)
             update_selector(!prior.preset || memcmp(prior.users, state->users, sizeof(state->users)));
         for (unsigned i = 0; i < 2; ++i)
             if (!prior.preset || ((prior.filters ^ state->filters) & (1u << i)))
@@ -770,11 +793,10 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         } else if (ack && view.sent.operation == NOJU_SAVE) {
             status = state->saving ? "Saving..." : "Save failed. Check storage.";
             view.save_failed = !state->saving;
-        } else if (state->midi || (ack && view.sent.recall)) {
+        } else if ((state->midi || (ack && view.sent.operation)) && state->navigation == NAV_OK) {
             switch (state->recall_result) {
             case NOJU_RECALL_OK: break;
             case NOJU_RECALL_BUSY: status = "Audio busy. Try again."; break;
-            case NOJU_RECALL_EMPTY: status = "Empty user slot."; break;
             case NOJU_RECALL_STORAGE: status = "Unreadable or incompatible preset."; break;
             case NOJU_RECALL_NOT_REMEMBERED: status = "Loaded. Startup selection could not be saved."; break;
             default: status = "Preset recall failed."; break;
@@ -785,7 +807,7 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
             if (!ack || state->midi || !(view.sent.edits & bit) || state->results[i] == NOJU_PARAM_OK) continue;
             bool live = edit_mode(i, state) == NOJU_LIVE;
             bool transient = state->results[i] == NOJU_PARAM_BUSY || state->results[i] == NOJU_PARAM_QUEUE_FULL;
-            if ((view.pending.edits & bit) || view.pending.recall) continue;
+            if ((view.pending.edits & bit) || view.pending.operation) continue;
             // Retry short render/queue contention on the GUI cadence.
             if (transient && live && view.retries[i] < 2) {
                 ++view.retries[i];
@@ -802,6 +824,11 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     if (!*status && state->remember_failed) status = "Loaded. Startup selection could not be saved.";
     if (state->filter_failed) status = "Filter busy. Try again.";
     if (state->invalid_request) status = "Invalid control request. No changes applied.";
+    if ((loaded || state->midi) && state->preset && state->navigation == NAV_ERROR) status = "ERROR. Init applied.";
+    if ((loaded || state->midi) && state->navigation == NAV_FAILED)
+        status = !state->preset ? "ERROR. Instrument unavailable." :
+                 state->recall_result == NOJU_RECALL_BUSY ? "ERROR. Init busy. Try again." : "ERROR. Init failed.";
+    if (view.loading) status = "Loading...";
     if (prior.master != state->master) {
         lv_slider_set_value(view.bar.master.slider, state->master, LV_ANIM_OFF);
         lv_label_set_text_fmt(view.bar.master.value, "%u%%", (unsigned)state->master);
@@ -812,12 +839,14 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
 }
 
 bool modula_noju_view_take_request(noju_control_request *request) {
-    if (view.sent.token || (!view.pending.edits && !view.pending.filter_mask && !view.pending.recall)) return false;
+    if (view.sent.token || (!view.pending.edits && !view.pending.filter_mask && !view.pending.operation)) return false;
     if (!++view.token) ++view.token;
     view.pending.token = view.token;
     if (!view.pending.generation) view.pending.generation = view.state.generation;
-    if (view.pending.recall && view.pending.operation == NOJU_LOAD)
-        lv_label_set_text_static(view.status, "Loading...");
+    // Flush the indication before waking the owner, even if its next
+    // publication arrives before LVGL's regular refresh timer.
+    if (view.loading && lv_display_get_buf_active(NULL))
+        lv_refr_now(NULL);
     *request = view.sent = view.pending;
     view.pending = (noju_control_request){0};
     return true;

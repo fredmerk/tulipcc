@@ -83,6 +83,12 @@ static void apply_parameter(noju_control_request *request, noju_control_snapshot
     request->edits &= ~bit;
 }
 
+static void follow_sound(noju_control_snapshot *state) {
+    unsigned id = modula_noju_current_preset();
+    state->cursor = id && id < PRESET_USER ? id - NOJU_PRESET_INIT : id;
+    state->navigation = NAV_OK;
+}
+
 static bool owner_started(bool resume) {
     if (worker_active) return false;
     attached = modula_noju_session(&storage);
@@ -100,7 +106,9 @@ static bool owner_started(bool resume) {
     if (!resume) {
         acknowledged = save_completed = 0;
         save_result = PRESET_OK;
-    } else if (pending.token) acknowledged = pending.token;
+    }
+    bool cancelled = resume && pending.token;
+    if (cancelled) acknowledged = pending.token;
     pending = (noju_control_request){0};
     mailbox_leave();
     changed();
@@ -113,6 +121,8 @@ static bool owner_started(bool resume) {
         event.volume = (float)master_volume / 100;
         amy_add_event(&event);
     }
+    follow_sound(&snapshot);
+    snapshot.invalid_request = cancelled;
     snapshot.storage_result = modula_noju_restore_status();
     for (unsigned slot = PRESET_USER; slot < PRESET_COUNT; ++slot)
         modula_noju_entry(slot, &users[slot - PRESET_USER]);
@@ -137,7 +147,10 @@ static void finish_job(void) {
         state.storage_result = save_result;
         if (job.result == PRESET_OK) {
             modula_noju_entry(job.slot, &users[job.slot - PRESET_USER]);
-            if (!storage.switched) remember_failed = false;
+            if (!storage.switched) {
+                remember_failed = false;
+                follow_sound(&state);
+            }
         }
     } else {
         preset_complete(&storage, &job);
@@ -190,16 +203,16 @@ static bool owner_stop(uint32_t timeout_ms) {
  * contention still has per-parameter results. */
 static bool valid_request(const noju_control_request *r) {
     if ((r->filter_mask & ~3u) || (r->filters & ~r->filter_mask) ||
-        (r->recall && r->filter_mask)) return false;
+        (r->operation != NOJU_EDIT && r->filter_mask)) return false;
     const uint32_t parameters = NOJU_MASTER_EDIT - 1;
     if (r->edits & ~(parameters | NOJU_MASTER_EDIT)) return false;
     if ((r->edits & NOJU_MASTER_EDIT) && (r->master < 0 || r->master > 100)) return false;
     if (r->operation == NOJU_SAVE && (!r->recall || r->edits)) return false;
-    if (r->recall) {
+    if (r->operation != NOJU_EDIT) {
         if (r->edits & parameters) return false;
         bool user = (unsigned)r->recall >= PRESET_USER && (unsigned)r->recall < PRESET_COUNT;
         switch (r->operation) {
-        case NOJU_LOAD: return user || modula_noju_preset_name(r->recall);
+        case NOJU_LOAD: return r->recall < PRESET_COUNT;
         case NOJU_SAVE:
             return user && r->generation == generation && r->source_revision == published.revision &&
                    modula_noju_is_edited() &&
@@ -208,7 +221,7 @@ static bool valid_request(const noju_control_request *r) {
         default: return false;
         }
     }
-    if (r->operation != NOJU_LOAD) return false;
+    if (r->recall) return false;
     for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
         if (!(r->edits & (UINT32_C(1) << i))) continue;
         const noju_range *range = modula_noju_range(i + 1);
@@ -217,18 +230,37 @@ static bool valid_request(const noju_control_request *r) {
     return true;
 }
 
-static void selected(noju_control_snapshot *snapshot) {
-    if (snapshot->recall_result == NOJU_RECALL_OK ||
-        snapshot->recall_result == NOJU_RECALL_NOT_REMEMBERED) changed();
+// MIDI and touch use the same zero-based bank. A fallback changes the
+// playing patch (also during Save), never the last requested startup slot.
+static void navigate(noju_control_snapshot *state, unsigned slot) {
+    state->cursor = slot;
+    state->navigation = NAV_OK;
+    state->recall_result = modula_noju_program(slot);
+    if (state->recall_result != NOJU_RECALL_OK && state->recall_result != NOJU_RECALL_NOT_REMEMBERED) {
+        preset_result entry = slot < PRESET_USER ? PRESET_EMPTY : users[slot - PRESET_USER].status;
+        if (state->recall_result == NOJU_RECALL_EMPTY ||
+            (slot >= NOJU_FACTORY_COUNT && slot < PRESET_USER)) state->navigation = NAV_EMPTY;
+        else if (entry == PRESET_CORRUPT || entry == PRESET_INCOMPATIBLE || entry == PRESET_INVALID)
+            state->navigation = NAV_INVALID;
+        else state->navigation = NAV_ERROR;
+        unsigned remember = storage.remember;
+        noju_recall_result fallback = modula_noju_recall(NOJU_PRESET_INIT);
+        storage.remember = remember;
+        if (fallback != NOJU_RECALL_OK) {
+            state->navigation = NAV_FAILED;
+            state->recall_result = fallback;
+            return;
+        }
+    }
+    changed();
 }
 
-// Called in RX order under the same serialized owner lock as Note On/Off.
+// RX order within a bounded batch. A later program supersedes the
+// displayed selection but never acknowledges a pending UI token.
 static void owner_program(unsigned slot) {
-    // MIDI advances playing state without completing a UI request. Keep
-    // the outstanding token and its storage result together until replaced.
+    if (slot >= PRESET_COUNT) return;
     noju_control_snapshot snapshot = {.midi = true, .storage_result = published.storage_result};
-    snapshot.recall_result = modula_noju_program(slot);
-    selected(&snapshot);
+    navigate(&snapshot, slot);
     publish(&snapshot);
     dispatch();
 }
@@ -241,7 +273,7 @@ static void owner_service(void) {
     control_lock();
     bool complete = worker_active && (storage.active || writing_midi) && preset_worker_take(0);
     bool empty = !request.edits && !request.filter_mask && !request.filters &&
-                 !request.recall && request.operation == NOJU_LOAD;
+                 !request.recall && request.operation == NOJU_EDIT;
     noju_control_snapshot snapshot = {0};
     if (complete) finish_job();
     dispatch();
@@ -249,6 +281,8 @@ static void owner_service(void) {
         control_unlock();
         return;
     }
+    snapshot.cursor = published.cursor;
+    snapshot.navigation = published.navigation;
     acknowledged = request.token;
     if (request.operation == NOJU_SAVE && attached && (storage.stopping || storage.target != PRESET_NONE)) {
         snapshot.storage_result = PRESET_BUSY;
@@ -258,7 +292,7 @@ static void owner_service(void) {
     }
     if (!valid_request(&request) ||
         (request.generation && request.generation != generation &&
-         !(request.recall && request.operation == NOJU_LOAD))) {
+         request.operation != NOJU_LOAD)) {
         snapshot.invalid_request = true;
         snapshot.recall_result = NOJU_RECALL_INVALID;
         snapshot.storage_result = PRESET_INVALID;
@@ -268,7 +302,7 @@ static void owner_service(void) {
         control_unlock();
         return;
     }
-    if (request.recall != NOJU_PRESET_NONE) {
+    if (request.operation != NOJU_EDIT) {
         if (request.operation == NOJU_SAVE) {
             snapshot.storage_result = attached ?
                 modula_noju_submit(request.recall, request.name, request.overwrite) : PRESET_IO;
@@ -276,11 +310,13 @@ static void owner_service(void) {
                 save_token = request.token;
                 snapshot.storage_result = PRESET_BUSY;
             }
-        } else {
-            snapshot.recall_result = request.operation == NOJU_RESET ?
-                modula_noju_reset() : modula_noju_recall(request.recall);
-            selected(&snapshot);
-        }
+        } else if (request.operation == NOJU_RESET) {
+            snapshot.recall_result = modula_noju_reset();
+            if (snapshot.recall_result == NOJU_RECALL_OK) {
+                follow_sound(&snapshot);
+                changed();
+            }
+        } else navigate(&snapshot, request.recall);
     } else {
         for (unsigned i = 0; i < 2; ++i)
             if ((request.filter_mask & (1u << i)) && !modula_noju_filter(i, (request.filters >> i) & 1))

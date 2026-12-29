@@ -159,6 +159,7 @@ static void sample(lv_indev_t *input, lv_indev_data_t *data) {
 
 static void point(lv_indev_t *input, int x, int y, bool pressed) {
     lv_obj_update_layout(lv_screen_active());
+    lv_obj_update_layout(lv_layer_top());
     finger = (lv_point_t){x, y};
     down = pressed;
     lv_indev_read(input);
@@ -168,6 +169,87 @@ static void tap(lv_indev_t *input, int x) {
     point(input, x, 30, true);
     lv_tick_inc(15);
     point(input, x, 30, false);
+}
+
+static bool queued_tap;
+void native_ui_drain_touch(void) {
+    if (queued_tap) tap(lv_indev_get_next(NULL), 426);
+    queued_tap = false;
+}
+
+static unsigned flushes;
+static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels) {
+    assert(area && pixels);
+    ++flushes;
+    lv_display_flush_ready(display);
+}
+
+static void check_dense(lv_indev_t *input) {
+    // 18 bytes per 256 frames at 44.1 kHz = 3100.78 bytes/s on the
+    // simulated wire. Wall times measure host work, without pacing sleeps.
+    static uint32_t buffer_pixels[1024 * 32];
+    lv_display_t *display = lv_display_get_default();
+    lv_display_set_buffers(display, buffer_pixels, NULL, sizeof(buffer_pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, flush);
+    lv_refr_now(NULL);
+    MIDI(0x90, 55, 100, 57, 100, 59, 100, 60, 100, 62, 100, 64, 100, 0xb0, 64, 127);
+    cycle();
+    for (int i = 0; i < 8; ++i) audible();
+    assert(audible());
+    LARGE_INTEGER freq, start, loading, drawn, ack, ready, render, end;
+    QueryPerformanceFrequency(&freq);
+    double total[5] = {0}, maximum[5] = {0};
+    unsigned late = 0, received = counts.received;
+    for (unsigned i = 0; i < 512; ++i) {
+        bool load = i % 8 == 0;
+        unsigned target = (published.cursor + 1) % PRESET_COUNT;
+        if (load) {
+            unsigned before = flushes;
+            QueryPerformanceCounter(&start);
+            tap(input, 426);
+            QueryPerformanceCounter(&loading);
+            assert(modula_noju_view_loading());
+            exchange(NULL);
+            QueryPerformanceCounter(&drawn);
+            assert(flushes > before && pending.token);
+        }
+        if (i == 255) {
+            MIDI(0x80,55,0, 0x80,57,0, 0x80,59,0, 0x80,60,0, 0x80,62,0, 0x80,64,0);
+        } else {
+            MIDI(0xb0,32,0, 0xb0,0,0, 0xb0,32,0, 0xb0,0,0, 0xb0,32,0, 0xb0,0,0);
+        }
+        uint32_t token = pending.token;
+        assert(!play_service());
+        QueryPerformanceCounter(&ack);
+        if (load) {
+            assert(published.acknowledged == token && published.cursor == target);
+            assert(published.preset == (target < NOJU_FACTORY_COUNT ? target + 1 : NOJU_PRESET_INIT));
+            exchange(NULL);
+            assert(!modula_noju_view_loading());
+            lv_refr_now(NULL);
+            QueryPerformanceCounter(&ready);
+        }
+        QueryPerformanceCounter(&render);
+        assert(audible());
+        QueryPerformanceCounter(&end);
+        if (i == 255) assert(!key_sources[55] && !key_sources[64]);
+        for (unsigned k = load ? 0 : 4; k < 5; ++k) {
+            LONGLONG ticks = k == 4 ? end.QuadPart - render.QuadPart :
+                (k == 0 ? loading : k == 1 ? drawn : k == 2 ? ack : ready).QuadPart - start.QuadPart;
+            double us = 1e6 * ticks / freq.QuadPart;
+            total[k] += us;
+            if (us > maximum[k]) maximum[k] = us;
+            if (k == 4 && us > 1e6 * AMY_BLOCK_SIZE / AMY_SAMPLE_RATE) ++late;
+        }
+    }
+    assert(counts.received - received == 3072 && !counts.rx_errors && !counts.rx_dropped);
+    MIDI(0xb0, 64, 0);
+    cycle();
+    for (unsigned i = 0; i < 500; ++i) audible();
+    assert(!audible());
+    printf("Dense TRS 3072 RX, loss=0, late=%u/512, host us mean/max loading/flush/ack/ready/render", late);
+    for (unsigned i = 0; i < 5; ++i) printf(" %.2f/%.2f", total[i] / (i == 4 ? 512 : 64), maximum[i]);
+    puts("");
 }
 
 static void check_pointer(void) {
@@ -189,9 +271,24 @@ static void check_pointer(void) {
     assert(lv_dropdown_get_selected(selector) == 0);
     tap(input, 426);
     exchange(NULL);
-    tap(input, 426);
+    assert(modula_noju_view_loading() && lv_obj_has_state(selector, LV_STATE_DISABLED));
+    uint32_t token = pending.token;
+    assert(token);
+    for (int i = 0; i < 16; ++i) {
+        tap(input, 426);
+        tap(input, 142);
+        tap(input, 270);
+        tap(input, 800);
+        exchange(NULL);
+        assert(pending.token == token && !lv_dropdown_is_open(selector));
+    }
+    owner_program(3);
+    exchange(NULL);
+    assert(modula_noju_view_loading() && published.acknowledged != token);
     cycle();
+    assert(published.cursor == 1 && published.acknowledged == token);
     MIDI(0xc0, 4);
+    queued_tap = true;
     cycle();
     exchange(NULL);
     cycle();
@@ -199,19 +296,19 @@ static void check_pointer(void) {
     printf("Rapid taps + MIDI: cursor=%u sound=%u\n", (unsigned)lv_dropdown_get_selected(selector),
            (unsigned)published.preset - 1);
     fflush(stdout);
-    assert(lv_dropdown_get_selected(selector) == 2 && published.preset == 3);
-    unsigned slot = 2;
+    assert(lv_dropdown_get_selected(selector) == 4 && published.preset == 5);
+    assert(!queued_tap && !pending.token && !modula_noju_view_loading() && published.master == 100);
+    unsigned slot = 4;
     for (int direction = 1; direction >= -1; direction -= 2) {
         for (int i = 0; i < 128; ++i) {
             tap(input, direction > 0 ? 426 : 142);
             slot = (slot + direction + 128) % 128;
             assert(lv_dropdown_get_selected(selector) == slot);
-            unsigned previous = published.preset;
             exchange(NULL);
             cycle();
             exchange(NULL);
             assert(lv_dropdown_get_selected(selector) == slot);
-            assert((unsigned)published.preset == (slot < 16 ? slot + 1 : previous));
+            assert((unsigned)published.preset == (slot < 16 ? slot + 1 : NOJU_PRESET_INIT));
             if (slot >= 16) {
                 char expected[16];
                 snprintf(expected, sizeof(expected), "%03u  EMPTY", slot);
@@ -221,18 +318,103 @@ static void check_pointer(void) {
         }
     }
     tap(input, 404); tap(input, 448); tap(input, 120);
-    assert(lv_dropdown_get_selected(selector) == 3);
+    assert(lv_dropdown_get_selected(selector) == 5);
     exchange(NULL);
     cycle();
     exchange(NULL);
-    assert(published.preset == 4 && lv_dropdown_get_selected(selector) == 3);
+    assert(published.preset == 6 && lv_dropdown_get_selected(selector) == 5);
     MIDI(0xc0, 7);
     cycle();
     exchange(NULL);
     assert(lv_dropdown_get_selected(selector) == 7);
+    tap(input, 426);
+    exchange(NULL);
+    tap(input, 980);
+    assert(play_usb_command().hold && modula_noju_view_loading());
+    point(input, 735, 580, true);
+    lv_tick_inc(650);
+    cycle();
+    exchange(NULL);
+    point(input, 735, 580, true);
+    lv_tick_inc(650);
+    point(input, 735, 580, true);
+    point(input, 735, 580, false);
+    assert(!play_stopping() && !modula_noju_view_loading());
+    tap(input, 426);
+    exchange(NULL);
+    pending.recall = PRESET_COUNT; // force a terminal rejection
+    cycle();
+    exchange(NULL);
+    assert(published.invalid_request && !modula_noju_view_loading() && lv_dropdown_get_selected(selector) == 8);
+    tap(input, 426);
+    exchange(NULL);
+    assert(play_quiesce(false) && play_drain());
+    exchange(NULL);
+    assert(!modula_noju_view_loading());
+    assert(play_start());
+    cycle();
+    exchange(NULL);
+    assert(published.invalid_request && published.cursor == 8 && !pending.token);
     panic();
     cycle();
     assert(!audible());
+    assert(select_input(scan, TRS_PORT));
+    cycle();
+    check_dense(input);
+    // A full TRS fragment still services the UI before the next batch.
+    uint8_t burst[64];
+    memset(burst, 0xf8, sizeof(burst));
+    tap(input, 426);
+    exchange(NULL);
+    token = pending.token;
+    enqueue(burst, sizeof(burst));
+    assert(play_service() && rx_len == 32 && token && published.acknowledged == token);
+    cycle();
+    exchange(NULL);
+    assert(!pending.token && !modula_noju_view_loading() && !counts.rx_dropped);
+#ifdef MODULA_PLAY_WRITES
+    owner_program(63);
+    edit_level(32);
+    exchange(NULL);
+    blocked = CreateEvent(NULL, TRUE, FALSE, NULL);
+    resume = CreateEvent(NULL, TRUE, FALSE, NULL);
+    save(900);
+    assert(WaitForSingleObject(blocked, 2000) == WAIT_OBJECT_0);
+    exchange(NULL);
+    assert(published.saving && !modula_noju_view_loading());
+    tap(input, 426); // the Save target is busy
+    exchange(NULL);
+    assert(modula_noju_view_loading() && pending.recall == 64);
+    cycle();
+    exchange(NULL);
+    assert(published.saving && published.navigation == NAV_ERROR && published.cursor == 64 &&
+           published.preset == NOJU_PRESET_INIT && !modula_noju_view_loading());
+    tap(input, 426);
+    exchange(NULL);
+    token = pending.token;
+    // Complete Save before the load, without acknowledging that load.
+    SetEvent(resume);
+    assert(preset_worker_take(2000));
+    finish_job();
+    exchange(NULL);
+    assert(modula_noju_view_loading() && published.save_completed == 900 && published.acknowledged != token);
+    storage.stopping = true; // both target and fallback refuse
+    cycle();
+    storage.stopping = false;
+    exchange(NULL);
+    assert(!modula_noju_view_loading() && published.navigation == NAV_FAILED &&
+           published.recall_result == NOJU_RECALL_BUSY && published.acknowledged == token);
+    tap(input, 142);
+    exchange(NULL);
+    cycle();
+    exchange(NULL);
+    assert(published.preset == 64 && !strcmp(published.name, "R11") && published.navigation == NAV_OK);
+    CloseHandle(blocked);
+    CloseHandle(resume);
+    blocked = resume = NULL;
+#else
+    assert(published.read_only && !records[0].size);
+#endif
     point(input, 735, 580, true);
     lv_tick_inc(20);
     point(input, 735, 580, false);
@@ -415,7 +597,7 @@ static void check_trs(bool missing_driver) {
     assert(published.preset == NOJU_PRESET_PAD);
     MIDI(0xc0, 16, 64, 127);
     cycle();
-    assert(published.preset == NOJU_PRESET_PAD);
+    assert(published.preset == NOJU_PRESET_INIT && published.cursor == 127);
     MIDI(0xc0, 0);
     cycle();
     for (int i = 1; i <= 16; ++i) {

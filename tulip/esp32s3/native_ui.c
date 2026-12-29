@@ -191,6 +191,18 @@ static void read_touch(lv_indev_t *indev, lv_indev_data_t *data) {
     if (reset) lv_indev_reset(indev, NULL);
 }
 
+#ifdef MODULA_PLAYABLE
+void native_ui_drain_touch(void) {
+    // Snapshot the length, then deliver through the normal LVGL path with
+    // PANIC still reachable. Never hold the producer mutex across callbacks.
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    read_budget = count;
+    bool pending = reset_input || count;
+    xSemaphoreGive(mutex);
+    if (pending) lv_indev_read(lv_indev_get_next(NULL));
+}
+#endif
+
 static TickType_t wait_ticks(uint32_t delay_ms) {
     if (delay_ms == LV_NO_TIMER_READY) return portMAX_DELAY;
     uint64_t ticks = ((uint64_t)delay_ms * configTICK_RATE_HZ + 999) / 1000;

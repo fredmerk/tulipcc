@@ -224,7 +224,11 @@ static void exchange(lv_timer_t *timer) {
     const char *label = mode;
     mailbox_leave();
     if (show_failure) show_stop("STOP failed");
-    if (!enabled) return;
+    if (!enabled) {
+        if (modula_noju_view_loading()) native_ui_drain_touch();
+        modula_noju_view_sync(NULL);
+        return;
+    }
     if (refresh_names) {
         strcpy(inputs.names[USB_PORT], inputs.blocked & (1u << USB_PORT) ? "USB MIDI (unavailable)" : "USB MIDI");
         strcpy(inputs.names[TRS_PORT], inputs.blocked & (1u << TRS_PORT) ? "MIDI TRS (unavailable)" : "MIDI TRS");
@@ -234,7 +238,10 @@ static void exchange(lv_timer_t *timer) {
     modula_midi_channel_view_sync(selected);
     modula_header_midi(change.active_state, stats, lv_tick_get());
     static const char *shown;
-    if (owner_read(state.revision, &state)) modula_noju_view_sync(&state);
+    if (owner_read(state.revision, &state)) {
+        if (modula_noju_view_loading()) native_ui_drain_touch();
+        modula_noju_view_sync(&state);
+    }
     if (shown != label) {
         shown = label;
         lv_label_set_text_fmt(stop_label, "%s | Hold STOP", label);

@@ -968,25 +968,29 @@ static void test_navigation(lv_obj_t *selector) {
             assert(modula_noju_view_key(NULL, LV_KEY_ESC));
         }
         assert(!lv_dropdown_is_open(selector));
-        frame();
-        assert(snapshot().revision == prior.revision && prior.preset == 127);
+        if (i < 3) assert(snapshot().revision == prior.revision && prior.preset == 127);
+        else {
+            noju_control_snapshot gap = accept_batch();
+            assert(gap.preset == NOJU_PRESET_INIT && !gap.edited && gap.navigation == NAV_EMPTY);
+        }
         assert(audible_block());
     }
     tap(143, 30);
-    assert(has_label("062  EMPTY"));
+    assert(accept_batch().navigation == NAV_EMPTY && visible_label(selector, "062  EMPTY"));
     tap(426, 30);
-    assert(has_label("063  EMPTY") && snapshot().save_completed == before);
+    assert(accept_batch().navigation == NAV_EMPTY && visible_label(selector, "063  EMPTY") && snapshot().save_completed == before);
     tap(426, 30);
     assert(accept_batch().preset == 64);
     edit(NOJU_PARAM_TONE_A_LEVEL, 27);
     prior = accept_batch();
     before = snapshot().save_completed;
     tap(426, 30);
-    assert(has_label("065  INVALID"));
+    assert(accept_batch().navigation == NAV_INVALID && visible_label(selector, "065  INVALID"));
     tap(426, 30);
-    assert(has_label("066  INVALID"));
+    assert(accept_batch().navigation == NAV_INVALID && visible_label(selector, "066  INVALID"));
     frame();
-    assert(snapshot().revision == prior.revision && snapshot().save_completed == before && prior.edited && audible_block());
+    assert(snapshot().preset == NOJU_PRESET_INIT && !snapshot().edited && snapshot().save_completed == before && prior.edited && audible_block());
+    prior = snapshot();
     query(selector, "aRm k");
     assert(lv_dropdown_get_selected(selector) == 64);
     capture("dropdown");
@@ -1026,8 +1030,13 @@ static void test_navigation(lv_obj_t *selector) {
         assert(modula_noju_view_key(NULL, LV_KEY_ENTER));
         assert(accept_batch().preset == (i ? targets[i] : NOJU_PRESET_INIT));
     }
-    for (unsigned i = 0; i < 4; ++i) click_at(425, 30);
-    assert(accept_batch().preset == NOJU_PRESET_PAD);
+    for (unsigned i = 0; i < 4; ++i) tap(425, 30);
+    assert(has_label("Loading...") && accept_batch().preset == NOJU_PRESET_INIT);
+    assert(!has_label("Loading..."));
+    for (unsigned i = 1; i <= 3; ++i) {
+        tap(425, 30);
+        assert(accept_batch().cursor == i);
+    }
     assert(audible_block() && !instrument_idle());
     send_midi(0xb0, 1, 64, 0);
     render(230);
@@ -1169,8 +1178,9 @@ static void test_user_presets(void) {
     unsigned invalid[] = {16,17,62,63,65};
     for (unsigned i = 0; i < 5; ++i) {
         program(invalid[i]);
-        assert(snapshot().preset == NOJU_PRESET_PAD && snapshot().recall_result != NOJU_RECALL_OK);
+        assert(snapshot().preset == NOJU_PRESET_INIT && snapshot().cursor == invalid[i] && snapshot().recall_result != NOJU_RECALL_OK);
     }
+    program(3);
     uint8_t wrong[] = {0xc1,0}, bank[] = {0xb0,32,1};
     tulip_win_midi_route(wrong, 2);
     tulip_win_midi_route(bank, 3);
