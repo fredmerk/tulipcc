@@ -1,5 +1,7 @@
 # NOJU-LIVE-001 — live preset review
 
+Historical measurements and labels below predate [the current #30 contract](R11_PLAYABLE_003_RESULTS.md). Use [001–128](WINDOWS.md#live-sounds-and-named-save) for display. Local and MIDI selection of EMPTY or INVALID now shows the browsed position and applies Init without remembering that fallback.
+
 [Issue #18](https://github.com/fredmerk/tulipcc/issues/18) · Modula 0.0.0-dev · Windows x86-64 and offline TULIP4_R11 · [accepted for integration](https://github.com/fredmerk/tulipcc/issues/18#issuecomment-8129154568)
 
 ## Review follow-up on circular navigation and Save

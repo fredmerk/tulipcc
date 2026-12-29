@@ -286,6 +286,11 @@ static void filter_input(lv_event_t *event) {
     view.pending.filters = (view.pending.filters & ~bit) | (~view.state.filters & bit);
 }
 
+// Only UI numbers are one-based. MIDI and stored slots share the same index.
+static unsigned display_number(unsigned slot) {
+    return slot + 1;
+}
+
 static const char *slot_name(unsigned slot) {
     if (slot < PRESET_USER) return modula_noju_preset_name(slot + NOJU_PRESET_INIT);
     const noju_entry *entry = &view.state.users[slot - PRESET_USER];
@@ -305,7 +310,7 @@ static void show_selection(void) {
     case NAV_ERROR: case NAV_FAILED: label = "ERROR"; break;
     case NAV_OK: break;
     }
-    lv_snprintf(view.title, sizeof(view.title), "%03u  %s%s", view.index,
+    lv_snprintf(view.title, sizeof(view.title), "%03u  %s%s", display_number(view.index),
                 label ? label : view.state.name, view.state.edited ? "*" : "");
     for (int i = 0; i < 2; ++i) {
         lv_obj_set_style_text_font(view.bar.bold[i],
@@ -347,7 +352,7 @@ static void select_index(unsigned index) {
     lv_dropdown_set_selected(view.bar.preset, index);
     navigation_busy(true);
     for (int i = 0; i < 2; ++i)
-        lv_label_set_text_fmt(view.bar.bold[i], "%03u  Loading...", index);
+        lv_label_set_text_fmt(view.bar.bold[i], "%03u  Loading...", display_number(index));
     lv_label_set_text_static(view.status, "Loading...");
 }
 
@@ -364,7 +369,7 @@ static void update_selector(bool directory_changed) {
         for (unsigned i = 0; i < PRESET_COUNT; ++i) {
             const char *name = slot_name(i);
             used += lv_snprintf(view.options + used, sizeof(view.options) - used,
-                                "%s%03u  %s", i ? "\n" : "", i, name ? name : unavailable(i));
+                                "%s%03u  %s", i ? "\n" : "", display_number(i), name ? name : unavailable(i));
         }
         lv_dropdown_set_options_static(view.bar.preset, view.options);
     }
@@ -388,8 +393,8 @@ static void destination(lv_event_t *event) {
     const noju_entry *entry = &view.state.users[i];
     view.confirm = false;
     caption(view.commit, "Save");
-    lv_label_set_text_fmt(view.occupied, "%03u   %s", PRESET_USER + i,
-        entry->status == PRESET_EMPTY ? "Empty" : entry->status == PRESET_OK ? entry->name : "Unreadable");
+    lv_label_set_text_fmt(view.occupied, "%03u   %s", display_number(PRESET_USER + i),
+        entry->status == PRESET_OK ? entry->name : unavailable(PRESET_USER + i));
 }
 
 static void dialog_action(lv_event_t *event) {
@@ -449,11 +454,11 @@ static void lookup(lv_event_t *event) {
         lv_dropdown_set_selected(view.bar.preset, view.index);
     } else if (strspn(query, "0123456789") == strlen(query)) {
         unsigned n = 0;
-        for (; *query && n < PRESET_COUNT; ++query) n = 10 * n + (*query - '0');
-        if (n < PRESET_COUNT) {
-            view.match = n;
+        for (; *query && n <= PRESET_COUNT; ++query) n = 10 * n + (*query - '0');
+        if (n >= 1 && n <= PRESET_COUNT) {
+            view.match = n - 1;
             count = 1;
-        } else lv_label_set_text_static(view.hint, "Number outside 000-127");
+        } else lv_label_set_text_static(view.hint, "Number outside 001-128");
     } else {
         for (unsigned i = 0; i < PRESET_COUNT; ++i) {
             unsigned slot = (first + i) % PRESET_COUNT;
@@ -467,7 +472,7 @@ static void lookup(lv_event_t *event) {
     if (count) {
         const char *name = slot_name(view.match);
         lv_dropdown_set_selected(view.bar.preset, view.match);
-        lv_label_set_text_fmt(view.hint, "%03u  %s", view.match, name ? name : unavailable(view.match));
+        lv_label_set_text_fmt(view.hint, "%03u  %s", display_number(view.match), name ? name : unavailable(view.match));
     }
     lv_obj_set_state(view.next, LV_STATE_DISABLED, count < 2);
     lv_obj_set_state(view.go, LV_STATE_DISABLED, !count);
@@ -509,7 +514,7 @@ static void search_panel(lv_event_t *event) {
     view.query = lv_textarea_create(panel);
     lv_textarea_set_one_line(view.query, true);
     lv_textarea_set_max_length(view.query, NOJU_NAME);
-    lv_textarea_set_placeholder_text(view.query, "000-127 or name");
+    lv_textarea_set_placeholder_text(view.query, "001-128 or name");
     lv_obj_set_pos(view.query, 18, 60);
     lv_obj_set_size(view.query, 286, 52);
     lv_obj_add_state(view.query, LV_STATE_FOCUSED);
@@ -583,7 +588,7 @@ static void user_action(lv_event_t *event) {
     view.user = lv_dropdown_create(view.dialog);
     char slots[PRESET_USER * 4 + 1];
     for (unsigned i = 0; i < PRESET_USER; ++i)
-        lv_snprintf(slots + 4*i, 5, "%03u\n", PRESET_USER + i);
+        lv_snprintf(slots + 4*i, 5, "%03u\n", display_number(PRESET_USER + i));
     slots[sizeof(slots)-2] = 0;
     lv_dropdown_set_options(view.user, slots);
     lv_dropdown_set_selected(view.user, (unsigned)view.state.preset >= PRESET_USER ? view.state.preset - PRESET_USER : 0);

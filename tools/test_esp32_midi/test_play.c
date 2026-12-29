@@ -378,7 +378,7 @@ static void check_pointer(void) {
             assert((unsigned)published.preset == (slot < 16 ? slot + 1 : NOJU_PRESET_INIT));
             if (slot >= 16) {
                 char expected[16];
-                snprintf(expected, sizeof(expected), "%03u  EMPTY", slot);
+                snprintf(expected, sizeof(expected), "%03u  EMPTY", slot + 1);
                 assert(strstr(lv_label_get_text(lv_obj_get_child(selector, 0)), expected));
             }
             audible();

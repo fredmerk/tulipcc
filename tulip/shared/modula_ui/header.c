@@ -148,7 +148,7 @@ static bool create_selector(modula_header *bar, lv_obj_t *screen) {
     lv_obj_set_style_bg_color(bar->preset, lv_color_hex(BORDER), LV_STATE_DISABLED);
     lv_obj_set_style_text_color(bar->preset, lv_color_hex(CREAM), LV_STATE_DISABLED);
     lv_dropdown_set_symbol(bar->preset, NULL);
-    lv_dropdown_set_options_static(bar->preset, "000  Init");
+    lv_dropdown_set_options_static(bar->preset, "001  Init");
     for (unsigned i = 0; i < 2; ++i)
         bar->bold[i] = header_label(bar->preset, "", 0, 0, &lv_font_montserrat_18, BACKGROUND);
     bar->minus = header_field(screen, LV_SYMBOL_MINUS, 122, 40);

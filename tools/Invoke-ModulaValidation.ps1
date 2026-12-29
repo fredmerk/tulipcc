@@ -191,7 +191,7 @@ try {
             '^Ran 7 tests in ', $smoke, '^PASS: WinMM scenario default$', '^Report: '
         ) -Requires $releaseBuild -AllowedSkip $SkipAudioReason -IdentityPath 'tulip/windows/build-coverage/native/build_identity.json' -Configuration Coverage
         Invoke-ValidationStep $run 'esp-host-audio' $python @('tools/test_esp32_amy.py') @(
-            '^PASS: 51 UI and audio-off owner cases$', '^Owner overload via fill task: two restarts and terminal stop passed$',
+            '^PASS: 57 UI and audio-off owner cases$', '^Owner overload via fill task: two restarts and terminal stop passed$',
             '^Owner terminal UI: cooperative stop, retention=0 passed$', '^Owner terminal UI: cooperative stop, retention=1 passed$',
             '^Owner UI stall retained until explicit release passed$', '^Owner shutdown during recovery suppressed restart$',
             '^Overload then short write before confirmation: RAM retry passed$',

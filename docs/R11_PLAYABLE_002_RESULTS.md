@@ -1,5 +1,11 @@
 # R11-PLAYABLE-002 • Offline NOJU candidate
 
+## Reconciliation with #30, 29 December 2026
+
+[Review](https://github.com/fredmerk/tulipcc/issues/29#issuecomment-8157700100). The initial voluntary stop with USB-KEY empty reported `audio=1 usb=0 first_fault=0`. The [later Volatile run](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8158835629) on 2a297613 had audible TRS notes, sustained silence after an **involuntary** stop, `audio=1 usb=1 first_fault=0 trs=1` and `Play platform shutdown result=0`. 3,174 messages, zero overflows, one unexplained RX error. The operator's later off-centre T30 stop lacks a matching complete trace. None combines intentional Hold STOP, locked controls, lasting silence and fault-free release on one corrected Volatile run. Keep #29 open for that separately authorized test with TRS and USB-KEY empty. The [current Writes evidence](R11_PLAYABLE_003_RESULTS.md) is separate.
+
+## Original offline candidate
+
 See the [Hold STOP follow-up](#hold-stop-follow-up-on-the-reviewed-candidate) for the later hardware observation, correction and remaining checks.
 
 **Human review pending on [#29](https://github.com/fredmerk/tulipcc/issues/29).** Start any separately approved evaluation with **Volatile**. Writes is for a supervised disposable-data check only. No hardware was accessed, flashed, rebooted or activated. No integration, packaging, distribution, boot confirmation or physical qualification.
