@@ -1,23 +1,38 @@
 # Modula
 
-*Technical underneath. Musical on the surface.*
+*A little computer with a musical purpose.*
 
-Modula turns the Tulip Creative Computer into a hands-on electronic instrument and runs on Windows too.
-Its first synth, **NOJU**, puts six voices, two layers of sound and 24 controls on one screen.
-Hold a chord on your MIDI keyboard, sweep the filter and switch sounds without lifting your fingers.
+Modula turns the Tulip Creative Computer into a small, standalone electronic instrument.
+Plug in a MIDI keyboard and play **NOJU**, a six-voice synth with two tones and 24 controls on a single screen.
+You can also play it on Windows.
 
 ![NOJU on a Tulip R11 with a MIDI keyboard in the foreground](docs/design/modula-noju.webp)
 
 [Build and play on Windows](docs/WINDOWS.md#build-and-run) · [R11 hardware status](#playing-on-the-r11) · [Build an instrument](docs/INSTRUMENTS.md) · [Roadmap](ROADMAP.md)
 
-## Play NOJU
+## Small is beautiful
 
-Start with **Low Tide**. Play a bass line, then turn down the upper tone until only the deep sine wave remains.
-Bring it back in as the pattern repeats. Switch to **Amber String**, hold a chord and listen to the two layers drift against each other.
+We have a soft spot for little keyboards. The ones with a handful of switches,
+a built-in speaker and, occasionally, a rather questionable drum machine.
 
-Each row on the screen is a complete tone. Start on the left with a sine, triangle or pulse wave.
-Move across to mix the two tones, place them in stereo and shape their brightness.
-On the right, set how quickly each tone rises and how long it lingers when you let go.
+On the Tulip, a single ESP32-S3 has to make the sound, listen to the keyboard and keep the screen up to date.
+There’s only so much room for each of those jobs. So we start with a sound we like,
+choose a few controls that make it interesting to play and see how far we can take it.
+
+*We believe that an instrument can be technically modest and musically interesting.*
+
+## Meet NOJU
+
+NOJU is our first attempt. It makes round bass sounds, soft pads, slightly imperfect strings
+and a few other noises we happen to like.
+
+Each row on the screen shapes one of the two tones. Pick a sine, triangle or pulse wave on the left.
+Mix the tones and adjust their brightness in the middle. On the right, set how quickly each tone
+comes in and how long it lingers after you let go.
+
+Try **Low Tide** with a repeating bass line. Turn down the upper tone until only the deep sine wave remains,
+then bring it back a little at a time. Switch to **Amber String** and hold a chord.
+Listen to the two tones beating gently against each other.
 
 | What you can do | How it works |
 | --- | --- |
@@ -28,17 +43,18 @@ On the right, set how quickly each tone rises and how long it lingers when you l
 
 ## The sound of AMY
 
-[AMY](https://github.com/shorepine/amy) generates the sound as you play. A pair of simple waves, tuned a little apart,
-can make a chord shimmer. Give one a sharp attack and let the other swell slowly, and the same keystroke
-becomes a pluck that opens into a pad.
+[AMY](https://github.com/shorepine/amy), created by Brian Whitman and contributors, makes the sound as you play.
+One of our favourite tricks is to give one tone a sharp attack and let the other swell slowly.
+With a single keystroke you get a pluck that opens into a pad.
 
 AMY can also play samples and use one wave to change the pitch of another, a technique called FM synthesis.
-That gives future instruments a much wider palette, from bell-like keys to percussion.
+There’s plenty left for us to explore on this little board.
 
 ## One instrument at a time
 
-Modula handles the keyboard, screen, presets and audio output. Each instrument defines its own sound and controls.
-Today NOJU is built in. The goal is to make a new instrument easy to build without writing another MIDI driver or preset manager.
+NOJU is the only instrument built in today. Modula takes care of MIDI, the screen, presets and audio output.
+We’d like someone building the next instrument to spend most of their time deciding how it should sound
+and what each knob should do.
 
 ```mermaid
 flowchart LR
@@ -49,6 +65,15 @@ flowchart LR
     N --> A[AMY]
     A --> S[Stereo out]
 ```
+
+### A few ideas for later
+
+- A pocket synth inspired by the Casio VL-1.
+- A string machine inspired by the Logan String Melody II.
+- A simple rhythm box in the spirit of early analogue drum machines.
+- A sample player that makes a little music out of the wobble of an old tape.
+
+These are sketches for instruments we’d enjoy playing.
 
 ## From Tulip to Modula
 
