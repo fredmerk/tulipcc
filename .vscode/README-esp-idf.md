@@ -6,6 +6,19 @@ SDL2 et le toolchain MinGW du workspace.
 
 La R11 est la référence produit et temps réel. Le démarrage natif en C initialise la plateforme, le stockage et l’interface. Le profil audio lie la banque NOJU avant de lancer le service audio. Les essais applicatifs sur une carte préparée ne qualifient pas l’installation autonome exigée par [#13](https://github.com/fredmerk/tulipcc/issues/13). Respecter [B3C → B4 → B5](../ROADMAP.md#release-dependencies). Le flash et l’activation exigent deux autorisations distinctes.
 
+## Prérequis tactile
+
+Le GT911 du R11 doit déjà fournir des coordonnées en **1024 × 600**.
+Au démarrage, Modula lit la résolution active (`0x8146` à `0x8149`).
+Si la lecture échoue ou si la résolution diffère, l’initialisation tactile
+échoue avant tout geste. Le firmware ne reprogramme pas le contrôleur.
+
+Sur le R11 testé dans [#30](https://github.com/fredmerk/tulipcc/issues/30),
+Fred a préféré le rang 1 en 1024 × 600 au rang 2 sur la mire CAL 09.
+Le réglage initial en 1024 × 768 et la correction logicielle historique
+décalaient les contacts aux bords. Le rang reste un réglage de la carte.
+Vérifier la mire et la persistance après coupure sur chaque nouvelle carte.
+
 ## Compilation
 
 Depuis la racine du dépôt, initialiser AMY au commit enregistré puis

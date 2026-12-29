@@ -125,6 +125,16 @@ static void restore_control(unsigned slot) {
     }
 }
 
+static bool can_save(void) {
+    return view.state.preset && view.state.edited && !view.state.read_only && !view.state.saving &&
+           !view.loading && !view.sent.token && !view.pending.operation &&
+           !view.pending.edits && !view.pending.filter_mask;
+}
+
+static void update_save(void) {
+    lv_obj_set_state(view.bar.save, LV_STATE_DISABLED, !can_save());
+}
+
 static void queue_parameter(unsigned slot, int32_t value) {
     const uint32_t bit = UINT32_C(1) << slot;
     if (lv_obj_has_state(view.slots[slot].control, LV_STATE_DISABLED) ||
@@ -361,7 +371,6 @@ static void update_selector(bool directory_changed) {
     if (!view.search) lv_dropdown_set_selected(view.bar.preset, view.index);
     lv_dropdown_set_text(view.bar.preset, "");
     if (!view.loading) show_selection();
-    lv_obj_set_state(view.bar.save, LV_STATE_DISABLED, view.state.read_only || !view.state.edited || view.state.saving);
 }
 
 static void close_dialog(void) {
@@ -550,8 +559,7 @@ static void user_action(lv_event_t *event) {
         lv_label_set_text_static(view.status, "Reverting...");
         return;
     }
-    if (!view.state.edited || view.sent.edits || view.pending.edits ||
-        view.sent.filter_mask || view.pending.filter_mask) return;
+    if (!can_save()) return;
     // Keep the bar visible but intercept underlying gestures. PANIC lives
     // independently on the top layer and does not disturb text focus.
     lv_obj_t *shield = lv_obj_create(lv_screen_active());
@@ -725,6 +733,7 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
             lv_label_set_text_static(view.status, "ERROR. Owner stopped.");
             navigation_busy(false);
         }
+        lv_obj_add_state(view.bar.save, LV_STATE_DISABLED);
         return;
     }
     noju_control_snapshot prior = view.state;
@@ -765,7 +774,6 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         status = "Instrument unavailable.";
         view.pending = (noju_control_request){0};
         for (int i = 0; i < 2; ++i) lv_label_set_text_static(view.bar.bold[i], "");
-        lv_obj_add_state(view.bar.save, LV_STATE_DISABLED);
         lv_dropdown_set_text(view.bar.preset, "Unavailable");
         lv_obj_add_state(view.bar.preset, LV_STATE_DISABLED);
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
@@ -845,12 +853,16 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
     if (lv_label_get_text(view.status) != status) lv_label_set_text_static(view.status, status);
     if (ack) view.sent = (noju_control_request){0};
     view.syncing = false;
+    update_save();
     if (finish) navigation_busy(false);
 }
 
 bool modula_noju_view_take_request(noju_control_request *request) {
     if (view.sent.token || (!view.pending.edits && !view.pending.filter_mask && !view.pending.operation)) return false;
     if (!++view.token) ++view.token;
+    // Disabling an LVGL widget resets pointer processing. Do it outside
+    // the slider callback so the current drag can deliver its final value.
+    update_save();
     view.pending.token = view.token;
     if (!view.pending.generation) view.pending.generation = view.state.generation;
     // Flush the indication before waking the owner, even if its next

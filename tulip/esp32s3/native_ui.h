@@ -53,6 +53,7 @@ native_ui_status native_ui_get_status(void);
 esp_err_t native_ui_request_stop(void);
 /* Called by the existing GT911 polling task. No LVGL calls on that task.
  * Preserve edges, merge motion under pressure and cancel ambiguous gestures. */
+#define NATIVE_TOUCH_TIMEOUT_MS 150u
 void native_ui_cancel_touch(void);
 /* Display owner only. Gate ordinary contacts at the producer during recall. */
 void native_ui_set_loading(bool loading);

@@ -35,7 +35,8 @@ def ui_cases(env):
     count += suite("gt911", ["-I" + str(ui), "-DESP_PLATFORM", "-DMODULA_NATIVE_LVGL",
                              "-DMAKERFABS", "-DTULIP4_R11", "-I" + str(esp / "build/native/config")],
                    [ui / "test_gt911.c", esp / "gt911_touchscreen.c"],
-                   "primary fallback failure top-left bottom-right timeout")
+                   "primary fallback failure wrong-width wrong-height range-error "
+                   "top-left center bottom last-pixel bottom-right timeout")
     count += suite("startup", ["-I" + str(ui), "-DESP_PLATFORM", "-DMODULA_NATIVE_LVGL",
                                "-DMAKERFABS", "-DTULIP4_R11", "-I" + str(esp / "build/native/config")],
                    [ui / "test_startup.c", esp / "native_ui_startup.c"],

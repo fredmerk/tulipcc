@@ -178,8 +178,7 @@ static void show_stop(const char *text) {
 static void stop(lv_event_t *event) {
     (void)event;
     lv_area_t area;
-    lv_obj_get_coords(stop_label, &area);
-    lv_area_increase(&area, 8, 8);
+    lv_obj_get_click_area(stop_label, &area);
     if (!native_ui_hold_inside(area.x1, area.y1, area.x2, area.y2)) return;
     mailbox_enter();
     if (stopping) {

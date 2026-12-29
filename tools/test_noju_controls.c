@@ -1267,6 +1267,30 @@ static noju_control_snapshot service_view(void) {
     return state;
 }
 
+static void test_save_master(void) {
+    lv_obj_t *save = find_widget(lv_screen_active(), &lv_button_class, 477, 32);
+    assert(save && !lv_obj_has_state(save, LV_STATE_DISABLED));
+    // An outstanding MASTER edit used to leave a bright but inert Save.
+    lv_indev_t *device = lv_indev_get_next(NULL);
+    pointer_at(device, 770, 36, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 770, 36, LV_INDEV_STATE_RELEASED);
+    lv_obj_send_event(save, LV_EVENT_CLICKED, NULL);
+    assert(!modula_noju_view_key("Pending", 0));
+    noju_control_snapshot ack = service_view();
+    assert(!ack.master && lv_obj_has_state(save, LV_STATE_DISABLED));
+    lv_obj_send_event(save, LV_EVENT_CLICKED, NULL);
+    assert(!modula_noju_view_key("Blocked", 0));
+    modula_noju_view_sync(&ack);
+    assert(!lv_obj_has_state(save, LV_STATE_DISABLED));
+    pointer_at(device, 919, 32, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 919, 32, LV_INDEV_STATE_RELEASED);
+    ack = service_view();
+    modula_noju_view_sync(&ack);
+    assert(ack.master == 100 && !lv_obj_has_state(save, LV_STATE_DISABLED));
+    render(2);
+    puts("PASS: Save waits for MASTER acknowledgement");
+}
+
 static void test_save_then_midi(void) {
     uint8_t select[] = {0xcd, 127};
     assert(win_midi_channel() == 14);
@@ -1285,6 +1309,7 @@ static void test_save_then_midi(void) {
         state = service_view();
         modula_noju_view_sync(&state);
         assert(state.edited && state.values[20] == 70);
+        if (fail) test_save_master();
         click_at(477, 32);
         assert(modula_noju_view_key("New name", 0));
         click_at(925, 116);

@@ -128,7 +128,7 @@ void native_ui_cancel_touch(void) {
 bool native_ui_hold_inside(int x1, int y1, int x2, int y2) {
     xSemaphoreTake(mutex, portMAX_DELAY);
     bool valid = status.state == NATIVE_UI_READY && !reset_input && !count &&
-        published.pressed && (uint32_t)(get_ticks_ms() - last_contact) <= 150 &&
+        published.pressed && (uint32_t)(get_ticks_ms() - last_contact) <= NATIVE_TOUCH_TIMEOUT_MS &&
         origin_x >= x1 && origin_x <= x2 && origin_y >= y1 && origin_y <= y2 &&
         published.x >= x1 && published.x <= x2 && published.y >= y1 && published.y <= y2;
     xSemaphoreGive(mutex);

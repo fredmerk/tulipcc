@@ -7,7 +7,10 @@
 #include <string.h>
 
 static uint16_t raw_x = 100, raw_y = 112;
-static int16_t expected_x = 98, expected_y = 80;
+static int16_t expected_x = 100, expected_y = 112;
+static uint16_t width = 1024, height = 600;
+static unsigned checks;
+static bool range_error;
 
 /* Execute the real run_gt911() with a controller returning one contact
  * followed by release. Shutdown is based on polling delays, independent of
@@ -57,6 +60,15 @@ esp_err_t esp_lcd_new_panel_io_i2c(esp_lcd_i2c_bus_handle_t bus,
     *io = &panel_io;
     return ESP_OK;
 }
+esp_err_t esp_lcd_panel_io_rx_param(esp_lcd_panel_io_handle_t io, int cmd, void *data, size_t size) {
+    assert(io == &panel_io && controller_open && !reports && !checks);
+    assert(cmd == 0x8146 && size == 4);
+    checks++;
+    if (range_error) return ESP_FAIL;
+    uint8_t range[] = {width & 255, width >> 8, height & 255, height >> 8};
+    memcpy(data, range, sizeof(range));
+    return ESP_OK;
+}
 esp_err_t esp_lcd_panel_io_del(esp_lcd_panel_io_handle_t io) {
     assert(io == &panel_io && io_open && !controller_open);
     io_open = false;
@@ -87,17 +99,17 @@ esp_err_t esp_lcd_touch_read_data(esp_lcd_touch_handle_t touch) {
     assert(touch == &controller && controller_open && reports == 1 && notifications == 1);
     assert(reported_result == ESP_OK);
     reads++;
-    return timeout && reads > 1 && reads < 20 ? ESP_FAIL : ESP_OK;
+    return timeout && reads > 1 && reads < 19 ? ESP_FAIL : ESP_OK;
 }
 bool esp_lcd_touch_get_coordinates(esp_lcd_touch_handle_t touch, uint16_t *x,
                                    uint16_t *y, uint16_t *strength,
                                    uint8_t *count, uint8_t max_points) {
     coordinate_reads++;
-    assert(touch == &controller && max_points == 3 && coordinate_reads == (timeout && reads == 20 ? 2 : reads));
-    if (reads == 1) {
+    assert(touch == &controller && max_points == 1 && !strength);
+    if (reads == 1 || (timeout && reads == 19)) {
+        if (reads == 19) assert(cancelled); // A resumed contact is not a new press.
         *x = raw_x;
         *y = raw_y;
-        *strength = 1;
         *count = 1;
         return true;
     }
@@ -131,7 +143,19 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "timeout")) timeout = true;
     else if (!strcmp(argv[1], "fallback")) fail_attempts = 1;
     else if (!strcmp(argv[1], "failure")) fail_attempts = 2;
-    else if (!strcmp(argv[1], "top-left")) {
+    else if (!strcmp(argv[1], "wrong-width")) width = 800;
+    else if (!strcmp(argv[1], "wrong-height")) height = 768;
+    else if (!strcmp(argv[1], "range-error")) range_error = true;
+    else if (!strcmp(argv[1], "center")) {
+        expected_x = raw_x = 512;
+        expected_y = raw_y = 300;
+    } else if (!strcmp(argv[1], "bottom")) {
+        expected_x = raw_x = 975;
+        expected_y = raw_y = 563;
+    } else if (!strcmp(argv[1], "last-pixel")) {
+        expected_x = raw_x = 1023;
+        expected_y = raw_y = 599;
+    } else if (!strcmp(argv[1], "top-left")) {
         raw_x = raw_y = 0;
         expected_x = expected_y = 0;
     } else if (!strcmp(argv[1], "bottom-right")) {
@@ -146,13 +170,19 @@ int main(int argc, char **argv) {
     assert(reports == 1 && notifications == 1 && deletes == 1);
     assert(!bus_installed && !io_open && !controller_open);
     assert(io_closes == attempts && bus_closes == attempts);
-    if (fail_attempts == 2) {
+    assert(checks == (fail_attempts != 2));
+    if (width != 1024 || height != 600 || range_error) {
+        assert(attempts == 1 && controller_closes == 1);
+        assert(reported_result == (range_error ? ESP_FAIL : ESP_ERR_INVALID_STATE));
+        assert(!reads && !coordinate_reads && !publications && !polls);
+    } else if (fail_attempts == 2) {
         assert(attempts == 2 && reported_result == ESP_FAIL);
         assert(reads == 0 && coordinate_reads == 0 && publications == 0 && polls == 0);
         assert(controller_closes == 0);
     } else {
         assert(attempts == fail_attempts + 1 && reported_result == ESP_OK);
-        assert(reads == (timeout ? 20u : 2u) && coordinate_reads == 2 && publications == 2 && polls == reads && cancelled == timeout);
+        assert(reads == (timeout ? 20u : 2u) && coordinate_reads == (timeout ? 3u : 2u));
+        assert(publications == 2 && polls == reads && cancelled == timeout);
         assert(controller_closes == 1);
     }
     printf("GT911 %s: %u reads, %u published transitions, cleanup passed\n",
