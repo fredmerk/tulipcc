@@ -28,6 +28,7 @@ void lv_deinit(void);
 void lv_tick_set_cb(uint32_t (*cb)(void));
 lv_display_t *display_create_lvgl(void);
 lv_indev_t *lv_indev_create(void);
+void lv_indev_reset(lv_indev_t *input, void *obj);
 void lv_indev_set_type(lv_indev_t *input, int type);
 void lv_indev_set_display(lv_indev_t *input, lv_display_t *display);
 void lv_indev_set_read_cb(lv_indev_t *input, void (*cb)(lv_indev_t *, lv_indev_data_t *));

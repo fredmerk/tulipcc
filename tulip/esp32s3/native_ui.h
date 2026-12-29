@@ -18,10 +18,11 @@ typedef enum {
 
 typedef struct {
     native_ui_state state;
-    esp_err_t error;
+    esp_err_t error, scanout_error;
     esp_err_t touch_result;
     bool display_released;
     bool touch_released;
+    uint32_t moves_merged, touch_overflows, touch_resets;
 } native_ui_status;
 
 /* The startup owner allocates buffers, starts display and then touch, and
@@ -51,8 +52,12 @@ native_ui_status native_ui_get_status(void);
  * (USB, etc.) before calling display_teardown(). */
 esp_err_t native_ui_request_stop(void);
 /* Called by the existing GT911 polling task. No LVGL calls on that task.
- * Samples accepted in FIFO order; duplicate states are suppressed. A full
- * queue fails the UI explicitly, since silently dropping a release is unsafe. */
+ * Preserve edges, merge motion under pressure and cancel ambiguous gestures. */
+#define NATIVE_TOUCH_TIMEOUT_MS 150u
+void native_ui_cancel_touch(void);
+/* Display owner only. Gate ordinary contacts at the producer during recall. */
+void native_ui_set_loading(bool loading);
+bool native_ui_hold_inside(int x1, int y1, int x2, int y2);
 esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed);
 void native_ui_report_touch(esp_err_t result);
 /* GT911 calls this after releasing its resources and making its final

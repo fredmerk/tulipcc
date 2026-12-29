@@ -34,7 +34,12 @@ bool preset_worker_start(void *owner_event) {
     stopping = false;
     owner = owner_event;
     done = xSemaphoreCreateBinaryStatic(&done_storage);
-    return done && xTaskCreatePinnedToCore(run, "preset", 4096, NULL, 1, &worker, 0) == pdPASS;
+#ifdef MODULA_PLAYABLE
+    enum { stack_bytes = 8192 }; // Validate the old preference while encoding its replacement.
+#else
+    enum { stack_bytes = 4096 };
+#endif
+    return done && xTaskCreatePinnedToCore(run, "preset", stack_bytes, NULL, 1, &worker, 0) == pdPASS;
 }
 
 bool preset_worker_send(void (*job)(void)) {

@@ -68,6 +68,18 @@ input device or select one in the MIDI popup. The master slider controls
 AMY bus volume. Its own reset button restores 100%. Close the SDL window or press Ctrl-C in an attached
 console to exit.
 
+### Windows audio devices
+
+The launcher and an ordinary `tulip.exe` start use the default output only. NOJU synthesizes its tones without a microphone. The AMY callback zeroes its allocated input block when Miniaudio passes no input and renders at the same block boundary.
+
+| Option | Effect |
+| --- | --- |
+| `-l` | List devices in the same backend order as startup. Recheck indices after device changes. |
+| `-d N` | Select output N. Omit it or use `-d -1` for the default output. |
+| `-C N` | Request duplex with input N. `-C -1` explicitly requests the default input. Omit `-C` for output only. |
+
+An unavailable output or explicitly requested capture fails startup. Check the device list and omit `-C` for normal NOJU playback. Device indices are local to the current Windows setup.
+
 ### Editing while playing
 
 Hold notes or sustain them with the pedal while changing either tone. Readouts show accepted targets, including during glides. Attack changes during sustain apply to the next key. Pulse width is retained for the next pulse. Tap Bypass or LPF on each mixer to engage or bypass the filter. Editing cutoff or resonance leaves that switch unchanged. A zero-level tone stays muted until you raise its level.
@@ -78,13 +90,15 @@ The [1024 × 600 bar](MODULA_HEADER_001_RESULTS.md) identifies NO-JU, groups the
 
 Tap the MIDI lamp for session drops, receive/send errors and disconnects. **Acknowledge** marks those figures reviewed. Totals remain until the session ends. Off means unassigned, green means an active input, bright green shows recent traffic and amber indicates an unavailable assignment. Detected loss takes priority for at least two seconds from the latest observation. After a confirmed disconnect and retirement the lamp returns to off. Reconnect, Refresh, then explicitly select the input again. Silence alone carries no loss information.
 
+Press the version in the lower right to see target, build, revision and display information. An outside press closes the current menu without operating the underlying control.
+
 ### [Live sounds and named Save](NOJU_LIVE_001_RESULTS.md)
 
-Use minus and plus to move through every slot, including EMPTY and INVALID. From 127, plus reaches 000. From 000, minus reaches 127. A playable step loads its sound. At a gap the footer shows the position and the bold header still shows the playing sound. **Revert to saved** in the preset menu acts on the playing sound.
+Use minus and plus to move through every slot, including EMPTY and INVALID. Plus wraps from 128 to 001 and minus from 001 to 128. Factory 001–064 is read-only. Sounds run from 001 Init and 002 Bass through 016 Night Bloom. A gap shows its number and EMPTY or INVALID in the header and plays original Init without remembering the fallback. While LOADING, additional navigation is discarded. Wait for READY and release before pressing again. PANIC stays available. **Revert to saved** in the preset menu acts on the playing sound.
 
-Open the amber dropdown to browse 000–127. Type on Windows or touch the on-screen keys. Numbers such as 7 and 007 go to the same position. A partial name matches regardless of case. Next cycles through matches, including duplicate names. Typing moves the highlight without recalling sounds. Use Enter, Select or tap a row to confirm. Cancel or Escape leaves the playing sound unchanged. Out-of-range numbers and unmatched text cannot be confirmed. Program Change uses the displayed zero-based slot on the selected channel or Omni. Bank zero is supported. Revert reloads the acknowledged slot strictly. Selecting the same sound also discards unsaved edits. Playing can continue during these changes.
+Open the amber dropdown to browse 001–128. Type on Windows or touch the on-screen keys. 1 and 001 both select Init. 000 and 129 are outside the bank. A partial name matches regardless of case. Next cycles through matches, including duplicate names. Typing moves the highlight without recalling sounds. Use Enter, Select or tap a row to confirm. Cancel or Escape leaves the playing sound unchanged. Out-of-range numbers and unmatched text cannot be confirmed. Program Change on the selected channel or Omni uses zero-based slots. Programs 0, 63, 64 and 127 display 001, 064, 065 and 128 respectively. Bank zero is supported. Revert reloads the acknowledged slot strictly. Selecting the same sound also discards unsaved edits. Playing can continue during these changes.
 
-The bold name shows the accepted sound. A trailing star enables the disk button beside plus. Choose 064 through 127, check occupancy, enter 1–12 printable ASCII characters without outer spaces or a star, then Save. Use the screen keyboard or type on Windows. Enter submits and Escape cancels. Confirm an overwrite explicitly. An accepted Program Change closes the dialog. If Save finished just before the MIDI change, the footer reports the Save outcome and the header shows the newer MIDI sound. While Saving is visible, keep playing and editing. The disk button is unavailable and recall of the destination is busy until completion. A successful Save preserves newer edits and any later selection. The worker also writes the latest startup selection in the background. Allow shutdown to finish before restarting. A startup-reference warning means the change is playing but may not survive restart.
+The bold header identifies the acknowledged position. A trailing star enables the disk button beside plus. Choose User 065 through 128, check occupancy, enter 1–12 printable ASCII characters without outer spaces or a star, then Save. Use the screen keyboard or type on Windows. Enter submits and Escape cancels. Confirm an overwrite explicitly. An accepted Program Change closes the dialog. If Save finished just before the MIDI change, the footer reports the Save outcome and the header shows the newer MIDI sound. While Saving is visible, keep playing and editing. The disk button is unavailable and recall of the destination is busy until completion. A successful Save preserves newer edits and any later selection. The worker also writes the latest startup selection in the background. Allow shutdown to finish before restarting. A startup-reference warning means the change is playing but may not survive restart.
 
 A recovered value exists only in memory and keeps the star visible. **Revert to saved** strictly validates the active slot from the committed session cache. Keep the bank directory exclusive while running. Restart to pick up external file changes. If the record is invalid, the current values and edited indication survive. Restart repeats recovery until an explicit successful Save replaces the bad sound. [Verified behavior](ROBUSTNESS_001_RESULTS.md#reset-after-startup-recovery).
 
@@ -111,9 +125,9 @@ SDL windows, initializes audio, verifies the build identity, checks startup
 failures, plays scripted NOJU MIDI notes, exercises LVGL volume controls and
 closes the window during a held note. It can emit sound. It does not certify
 perceptual audio quality, physical MIDI delivery or audio deadlines.
-Tests select playback/capture index 0 by default. Use process environment
-`M0_PLAYBACK_DEVICE` and `M0_CAPTURE_DEVICE` to select different indices, or
-`-1` for system defaults. Enumerate devices with `tulip.exe -l` first.
+Standalone smoke tests pass no audio options by default. Set `M0_PLAYBACK_DEVICE`
+to pass `-d` or `M0_CAPTURE_DEVICE` to opt into duplex with `-C`, including
+`-1` for default capture. The validation profiles clear both overrides during the run.
 
 Manual acceptance requires instrument playback, mouse controls, sustained
 audio and closing during playback. Record device names and build identity.
@@ -180,11 +194,11 @@ controls, shutdown, result-contract tests, Windows coverage, ESP32-S3 host
 checks and the license inventory. Coverage supplies the Windows smoke, default WinMM, module and
 AMY checks in Integration and Full. Full adds the synthetic MIDI benchmark,
 legacy DMA host configuration, the NOJU gain gate and two offline R11 builds.
-The gain gate requires all 556 cases and zero soft, hard and rail samples.
+The gain gate requires all 2,670 cases and zero soft, hard and rail samples.
 See [profile membership and observed times](QA_001B2_RESULTS.md).
 
-Integration and Full use the default desktop audio endpoints for the
-automated playback smoke cases. Where those endpoints are unavailable,
+Integration and Full use the default desktop output for the
+automated playback smoke cases. Where that output is unavailable,
 append `-SkipAudioReason 'No usable audio endpoint in this session'`.
 The result records the two omitted cases as an explicit skip. An otherwise
 successful run with skipped playback reports INCOMPLETE and exits zero.

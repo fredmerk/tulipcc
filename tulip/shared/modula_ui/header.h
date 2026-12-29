@@ -9,6 +9,7 @@ enum {
     BACKGROUND = 0x12100e, PANEL = 0x402b25, BORDER = 0x796047,
     AMBER = 0xffb65c, CREAM = 0xf5d9b1, MUTED_CREAM = 0xdbb688,
     SLIDER_HEIGHT = 4,
+    PANIC_X = 947, PANIC_Y = 10, PANIC_WIDTH = 70, PANIC_HEIGHT = 44,
 };
 
 typedef struct {
@@ -32,5 +33,7 @@ lv_obj_t *header_field(lv_obj_t *screen, const char *text, int32_t x, int32_t wi
 lv_obj_t *header_slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width);
 void header_box_style(lv_obj_t *obj, uint32_t background, uint32_t border);
 void header_dropdown_list(lv_obj_t *dropdown);
+/* An outside tap dismisses the panel without operating the control below. */
+void header_popup(lv_obj_t *trigger, lv_obj_t *panel);
 
 #endif

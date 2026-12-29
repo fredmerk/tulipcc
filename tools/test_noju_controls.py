@@ -45,6 +45,37 @@ def run(configuration):
         "-I" + str(obj / "amy_core"), "-I" + str(sdl / "include/SDL2"),
         "-I" + str(lvgl), "-I" + str(lvgl / "lvgl/src"),
     ]
+    if configuration == "debug":
+        for mode in ("VOLATILE", "WRITES"):
+            play = obj / f"test_play_{mode}.exe"
+            subprocess.run([*compile_command, "-DMODULA_PLAY_" + mode,
+                            "-I../../tools/test_esp32_midi", "-I../../tools/test_esp32_platform",
+                            "-I../esp32s3", "-idirafter", "../../tools/test_esp32_amy",
+                            "../../tools/test_esp32_midi/test_play.c",
+                            "../../tools/test_esp32_midi/play_touch.c",
+                            "../esp32s3/native_midi_ingress.c", "@" + str(response), "-o", str(play)],
+                           cwd=WINDOWS, env=env, check=True)
+            run_with_evidence([str(play)], (
+                b"PASS: R11 USB, bounded owner, PCM fences, storage and retained cleanup",
+            ), cwd=WINDOWS, env=env)
+            for case, marker in (("pointer", b"PASS: pointer navigation"),
+                                 ("serial", b"PASS: TRS framing, six voices, faults, switching, silence and restart"),
+                                 ("no_uart", b"PASS: TRS unavailable, explicit USB only")):
+                run_with_evidence([str(play), case], (marker,), cwd=WINDOWS, env=env)
+            run_with_evidence([str(play), "ui_fault"], (
+                b"PASS: UI fault",
+                b"Play exit reason=ui-fault ui=-1 panel=0 touch=0 audio=0 recovery=0 hold=0 "
+                b"moves_merged=0 touch_overflows=0 touch_resets=0",
+            ), cwd=WINDOWS, env=env)
+            failures = {"release": "interface_release result=0xffffffff",
+                        "missing": "drain_events result=0x107",
+                        "uninstall": "uninstall result=0x103", "task_wait": "task_wait result=0x107"}
+            for case in ("empty", "transfer", "before", "during", "deferred", "grouped",
+                         "trs", "trs_delete", *failures):
+                markers = [b"PASS: Hold STOP"]
+                if case in failures:
+                    markers.append(("Play USB failure step=" + failures[case]).encode())
+                run_with_evidence([str(play), case], markers, cwd=WINDOWS, env=env)
     subprocess.run([*compile_command, str(ROOT / "tools/test_noju_controls.c"),
                     "-Wl,--wrap=malloc,--wrap=lv_malloc_core,--wrap=lv_realloc_core,--wrap=lv_free_core",
                     "@" + str(response), "-o", str(executable)], cwd=WINDOWS, env=env, check=True)

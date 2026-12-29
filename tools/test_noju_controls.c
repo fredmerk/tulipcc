@@ -783,6 +783,56 @@ static void led(modula_midi_input_state state, modula_midi_counters c, uint32_t 
     assert(bg[35 * H_RES + 673] == pixel);
 }
 
+static void test_outside_press(void) {
+    lv_obj_t *screen = lv_screen_active();
+    lv_obj_update_layout(screen);
+    lv_obj_t *version = find_widget(screen, &lv_label_class, 965, 580);
+    assert(version && !strncmp(lv_label_get_text(version), "MODULA v", 8));
+    lv_area_t area;
+    lv_obj_get_click_area(version, &area);
+    assert(area.x1 > 808 && area.x2 < 1024 && area.y1 >= 560 && area.y2 < 600);
+    tap(965, 580);
+    assert(visible_label(screen, "Close"));
+    capture("about");
+    lv_obj_t *info = find_widget(screen, &lv_label_class, 425, 272);
+    assert(info && strstr(lv_label_get_text(info), "Windows x86-64\n"));
+    assert(visible_label(screen, "Target\nBuild\nGit\nDisplay"));
+    tap(300, 272);
+    assert(visible_label(screen, "Close"));
+    tap(426, 30);
+    assert(!visible_label(screen, "Close") && !modula_noju_view_loading());
+    tap(965, 580);
+    tap(680, 213);
+    assert(!visible_label(screen, "Close"));
+
+    tap(673, 35);
+    assert(visible_label(screen, "MIDI   /   SESSION"));
+    tap(200, 580);
+    assert(!visible_label(screen, "MIDI   /   SESSION"));
+    tap(575, 30);
+    assert(visible_label(screen, "Refresh"));
+    tap(426, 30);
+    assert(!visible_label(screen, "Refresh") && !modula_noju_view_loading());
+
+    const int pos[][2] = {{725, 30}, {192, 132}, {192, 380}, {300, 30}};
+    for (unsigned i = 0; i < sizeof(pos) / sizeof(pos[0]); ++i) {
+        int x = pos[i][0], y = pos[i][1];
+        lv_obj_t *list = find_widget(screen, &lv_dropdown_class, x, y);
+        assert(list && !lv_dropdown_is_open(list));
+        unsigned selected = lv_dropdown_get_selected(list);
+        tap(x, y);
+        assert(lv_dropdown_is_open(list));
+        if (y == 30 && x == 300) assert(modula_noju_view_key("012", 0));
+        tap(426, 30);
+        assert(!lv_dropdown_is_open(list) && !modula_noju_view_loading());
+        assert(!modula_noju_view_key(NULL, LV_KEY_ESC));
+        assert(lv_dropdown_get_selected(list) == selected);
+    }
+    noju_control_request request;
+    assert(!modula_noju_view_take_request(&request));
+    puts("PASS: build details and outside taps dismiss menus without changing controls");
+}
+
 static void test_header(void) {
     const modula_mark *ju = &modula_module_at(0)->mark;
     assert(!strcmp(ju->suffix, "JU"));
@@ -927,7 +977,7 @@ static void test_navigation(lv_obj_t *selector) {
     const char *options = lv_dropdown_get_options(selector);
     for (unsigned i = 0; i < 128; ++i) {
         char number[8];
-        snprintf(number, sizeof(number), "%03u  ", i);
+        snprintf(number, sizeof(number), "%03u  ", i + 1);
         assert(!strncmp(options, number, 5));
         if (i < PRESET_USER) {
             const char *name = i < NOJU_FACTORY_COUNT ? modula_noju_preset_name(i + 1) : "EMPTY";
@@ -939,17 +989,17 @@ static void test_navigation(lv_obj_t *selector) {
             ++options;
         }
     }
-    assert(strstr(lv_dropdown_get_options(selector), "065  INVALID\n066  INVALID"));
-    assert(strstr(lv_dropdown_get_options(selector), "016  EMPTY\n017  EMPTY"));
+    assert(strstr(lv_dropdown_get_options(selector), "066  INVALID\n067  INVALID"));
+    assert(strstr(lv_dropdown_get_options(selector), "017  EMPTY\n018  EMPTY"));
     send_midi(0x90, 1, 60, 99);
     render(16);
     send_midi(0xb0, 1, 64, 127);
     send_midi(0x80, 1, 60, 64);
     render(2);
     assert(audible_block());
-    click_at(426, 30);
+    tap(426, 30);
     assert(accept_batch().preset == NOJU_PRESET_INIT);
-    click_at(143, 30);
+    tap(143, 30);
     assert(accept_batch().preset == 127);
     edit(NOJU_PARAM_TONE_A_LEVEL, 26);
     noju_control_snapshot prior = accept_batch();
@@ -958,35 +1008,39 @@ static void test_navigation(lv_obj_t *selector) {
     query(selector, "bLoOm");
     assert(lv_dropdown_get_selected(selector) == 15);
     assert(modula_noju_view_key(NULL, LV_KEY_ESC));
-    const char *miss[] = {"128", "9999", "no-such", "16", "016", "063"};
-    for (unsigned i = 0; i < 6; ++i) {
+    const char *miss[] = {"000", "129", "1280", "no-such", "17", "017", "064"};
+    for (unsigned i = 0; i < sizeof(miss) / sizeof(*miss); ++i) {
         query(selector, miss[i]);
-        if (i == 3 || i == 4) assert(lv_dropdown_get_selected(selector) == 16);
+        if (i == 4 || i == 5) assert(lv_dropdown_get_selected(selector) == 16);
         assert(modula_noju_view_key(NULL, LV_KEY_ENTER));
-        if (i < 3) {
+        if (i < 4) {
             assert(lv_dropdown_is_open(selector));
             assert(modula_noju_view_key(NULL, LV_KEY_ESC));
         }
         assert(!lv_dropdown_is_open(selector));
-        frame();
-        assert(snapshot().revision == prior.revision && prior.preset == 127);
+        if (i < 4) assert(snapshot().revision == prior.revision && prior.preset == 127);
+        else {
+            noju_control_snapshot gap = accept_batch();
+            assert(gap.preset == NOJU_PRESET_INIT && !gap.edited && gap.navigation == NAV_EMPTY);
+        }
         assert(audible_block());
     }
-    click_at(143, 30);
-    assert(has_label("062  EMPTY"));
-    click_at(426, 30);
-    assert(has_label("063  EMPTY") && snapshot().save_completed == before);
-    click_at(426, 30);
+    tap(143, 30);
+    assert(accept_batch().navigation == NAV_EMPTY && visible_label(selector, "063  EMPTY"));
+    tap(426, 30);
+    assert(accept_batch().navigation == NAV_EMPTY && visible_label(selector, "064  EMPTY") && snapshot().save_completed == before);
+    tap(426, 30);
     assert(accept_batch().preset == 64);
     edit(NOJU_PARAM_TONE_A_LEVEL, 27);
     prior = accept_batch();
     before = snapshot().save_completed;
-    click_at(426, 30);
-    assert(has_label("065  INVALID"));
-    click_at(426, 30);
-    assert(has_label("066  INVALID"));
+    tap(426, 30);
+    assert(accept_batch().navigation == NAV_INVALID && visible_label(selector, "066  INVALID"));
+    tap(426, 30);
+    assert(accept_batch().navigation == NAV_INVALID && visible_label(selector, "067  INVALID"));
     frame();
-    assert(snapshot().revision == prior.revision && snapshot().save_completed == before && prior.edited && audible_block());
+    assert(snapshot().preset == NOJU_PRESET_INIT && !snapshot().edited && snapshot().save_completed == before && prior.edited && audible_block());
+    prior = snapshot();
     query(selector, "aRm k");
     assert(lv_dropdown_get_selected(selector) == 64);
     capture("dropdown");
@@ -1013,7 +1067,7 @@ static void test_navigation(lv_obj_t *selector) {
     assert(!lv_dropdown_is_open(selector) && accept_batch().preset == 64);
     for (unsigned slot = 0; slot < NOJU_FACTORY_COUNT; ++slot) {
         char number[4];
-        snprintf(number, sizeof(number), "%03u", slot);
+        snprintf(number, sizeof(number), "%03u", slot + 1);
         query(selector, number);
         assert(lv_dropdown_get_selected(selector) == slot);
         assert(modula_noju_view_key(NULL, LV_KEY_ENTER));
@@ -1021,13 +1075,18 @@ static void test_navigation(lv_obj_t *selector) {
     }
     unsigned targets[] = {0, 64, 127};
     for (unsigned i = 0; i < 3; ++i) {
-        query(selector, i == 0 ? "000" : i == 1 ? "064" : "127");
+        query(selector, i == 0 ? "1" : i == 1 ? "065" : "128");
         assert(lv_dropdown_get_selected(selector) == targets[i]);
         assert(modula_noju_view_key(NULL, LV_KEY_ENTER));
         assert(accept_batch().preset == (i ? targets[i] : NOJU_PRESET_INIT));
     }
-    for (unsigned i = 0; i < 4; ++i) click_at(425, 30);
-    assert(accept_batch().preset == NOJU_PRESET_PAD);
+    for (unsigned i = 0; i < 4; ++i) tap(425, 30);
+    assert(has_label("Loading...") && accept_batch().preset == NOJU_PRESET_INIT);
+    assert(!has_label("Loading..."));
+    for (unsigned i = 1; i <= 3; ++i) {
+        tap(425, 30);
+        assert(accept_batch().cursor == i);
+    }
     assert(audible_block() && !instrument_idle());
     send_midi(0xb0, 1, 64, 0);
     render(230);
@@ -1053,9 +1112,19 @@ static void test_user_presets(void) {
     assert(!modula_noju_name_valid("") && !modula_noju_name_valid(" ") && !modula_noju_name_valid("a\nb"));
     capture("clean");
     test_header();
+    test_outside_press();
     edit(NOJU_PARAM_TONE_A_SUSTAIN, 100);
     assert(accept_batch().edited && !lv_obj_has_state(save, LV_STATE_DISABLED));
     capture("edited");
+    tap(477, 32);
+    tap(105, 244);
+    lv_obj_t *destination = find_widget(lv_screen_active(), &lv_dropdown_class, 105, 244);
+    assert(destination && lv_dropdown_is_open(destination));
+    tap(925, 116); // First tap only closes the destination list.
+    assert(!lv_dropdown_is_open(destination) && visible_label(lv_screen_active(), "SAVE PRESET"));
+    tap(426, 30);
+    assert(!visible_label(lv_screen_active(), "SAVE PRESET") && !modula_noju_view_loading());
+    assert(!snapshot().saving && snapshot().edited);
     click_at(477, 32);
     panic_touch();
     assert(modula_noju_view_key("Cancel", 0));
@@ -1066,6 +1135,8 @@ static void test_user_presets(void) {
         lv_obj_update_layout(lv_screen_active());
         lv_obj_t *user = find_widget(lv_screen_active(), &lv_dropdown_class, 105, 244);
         assert(user && lv_dropdown_get_option_count(user) == 64);
+        assert(!strncmp(lv_dropdown_get_options(user), "065\n", 4));
+        assert(strstr(lv_dropdown_get_options(user), "\n128"));
         lv_dropdown_set_selected(user, i ? 63 : 0);
         assert(modula_noju_view_key(i ? "Nightfall" : "Warm Keys", 0));
         if (i) capture("save");
@@ -1116,6 +1187,7 @@ static void test_user_presets(void) {
     click_at(925, 116);
     panic_touch();
     assert(visible_label(lv_screen_active(), "Overwrite?"));
+    assert(visible_label(lv_screen_active(), "128   Nightfall"));
     click_at(780, 116);
     click_at(477, 32);
     assert(modula_noju_view_key("Failed", 0));
@@ -1140,7 +1212,15 @@ static void test_user_presets(void) {
     assert(state.preset == 127 && !state.edited && !strcmp(state.name, "Midnight"));
     lv_obj_t *selector = find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30);
     test_navigation(selector);
-    program(0);
+    const unsigned programs[] = {63, 64, 127, 0};
+    const unsigned sounds[] = {NOJU_PRESET_INIT, 64, 127, NOJU_PRESET_INIT};
+    const char *labels[] = {"064  EMPTY", "065  Warm Keys", "128  Midnight", "001  Init"};
+    for (unsigned i = 0; i < 4; ++i) {
+        program(programs[i]);
+        noju_control_snapshot ack = snapshot();
+        assert(ack.midi && ack.cursor == programs[i] && (unsigned)ack.preset == sounds[i]);
+        assert(lv_dropdown_get_selected(selector) == programs[i] && visible_label(selector, labels[i]));
+    }
     assert(snapshot().preset == NOJU_PRESET_INIT);
     edit(NOJU_PARAM_TONE_A_LEVEL, 22);
     assert(accept_batch().edited);
@@ -1169,8 +1249,9 @@ static void test_user_presets(void) {
     unsigned invalid[] = {16,17,62,63,65};
     for (unsigned i = 0; i < 5; ++i) {
         program(invalid[i]);
-        assert(snapshot().preset == NOJU_PRESET_PAD && snapshot().recall_result != NOJU_RECALL_OK);
+        assert(snapshot().preset == NOJU_PRESET_INIT && snapshot().cursor == invalid[i] && snapshot().recall_result != NOJU_RECALL_OK);
     }
+    program(3);
     uint8_t wrong[] = {0xc1,0}, bank[] = {0xb0,32,1};
     tulip_win_midi_route(wrong, 2);
     tulip_win_midi_route(bank, 3);
@@ -1257,6 +1338,30 @@ static noju_control_snapshot service_view(void) {
     return state;
 }
 
+static void test_save_master(void) {
+    lv_obj_t *save = find_widget(lv_screen_active(), &lv_button_class, 477, 32);
+    assert(save && !lv_obj_has_state(save, LV_STATE_DISABLED));
+    // An outstanding MASTER edit used to leave a bright but inert Save.
+    lv_indev_t *device = lv_indev_get_next(NULL);
+    pointer_at(device, 770, 36, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 770, 36, LV_INDEV_STATE_RELEASED);
+    lv_obj_send_event(save, LV_EVENT_CLICKED, NULL);
+    assert(!modula_noju_view_key("Pending", 0));
+    noju_control_snapshot ack = service_view();
+    assert(!ack.master && lv_obj_has_state(save, LV_STATE_DISABLED));
+    lv_obj_send_event(save, LV_EVENT_CLICKED, NULL);
+    assert(!modula_noju_view_key("Blocked", 0));
+    modula_noju_view_sync(&ack);
+    assert(!lv_obj_has_state(save, LV_STATE_DISABLED));
+    pointer_at(device, 919, 32, LV_INDEV_STATE_PRESSED);
+    pointer_at(device, 919, 32, LV_INDEV_STATE_RELEASED);
+    ack = service_view();
+    modula_noju_view_sync(&ack);
+    assert(ack.master == 100 && !lv_obj_has_state(save, LV_STATE_DISABLED));
+    render(2);
+    puts("PASS: Save waits for MASTER acknowledgement");
+}
+
 static void test_save_then_midi(void) {
     uint8_t select[] = {0xcd, 127};
     assert(win_midi_channel() == 14);
@@ -1275,6 +1380,7 @@ static void test_save_then_midi(void) {
         state = service_view();
         modula_noju_view_sync(&state);
         assert(state.edited && state.values[20] == 70);
+        if (fail) test_save_master();
         click_at(477, 32);
         assert(modula_noju_view_key("New name", 0));
         click_at(925, 116);

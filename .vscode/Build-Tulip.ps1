@@ -2,6 +2,8 @@ param(
     [switch]$PrepareOnly,
     [switch]$Flash,
     [switch]$Native = $true,
+    [ValidateSet('Volatile','Writes')]
+    [string]$Playable,
     [switch]$NativeAudio,
     [switch]$NativeValidation,
     [switch]$NativeQualification,
@@ -25,14 +27,20 @@ if ($NativeQualification -and (-not $NativeValidation -or $NativeScanout -ne 'DI
 . (Join-Path $PSScriptRoot 'Enter-TulipIdf.ps1')
 
 if ($PrepareOnly) { exit 0 }
+if ($Playable) {
+    if ($NativeValidation -or $NativeQualification) { throw 'Playable is separate from QA.' }
+    $NativeAudio = $true
+    $NativeScanout = 'DIRECT_PSRAM'
+}
+$mode = if ($Playable) { $Playable.ToUpperInvariant() } else { 'OFF' }
 $audio = if ($NativeAudio) { 'ON' } else { 'OFF' }
 $validation = if ($NativeValidation) { 'ON' } else { 'OFF' }
 $qualification = if ($NativeQualification) { 'ON' } else { 'OFF' }
-$buildDir = if ($NativeValidation) { 'build/native-validation' } else { 'build/native' }
+$buildDir = if ($Playable) { "build/play-$($mode.ToLowerInvariant())" } elseif ($NativeValidation) { 'build/native-validation' } else { 'build/native' }
 $workload = $ValidationWorkload.ToUpperInvariant()
 $scanout = $NativeScanout.ToUpperInvariant()
 & $tulipPython (Join-Path $env:IDF_PATH 'tools\idf.py') `
-    -B $buildDir -DMODULA_NATIVE=ON "-DMODULA_NATIVE_AUDIO=$audio" `
+    -B $buildDir -DMODULA_NATIVE=ON "-DMODULA_PLAYABLE=$mode" "-DMODULA_NATIVE_AUDIO=$audio" `
     "-DMODULA_NATIVE_VALIDATION=$validation" "-DMODULA_NATIVE_VALIDATION_WORKLOAD=$workload" `
     "-DMODULA_NATIVE_SCANOUT=$scanout" "-DMODULA_NATIVE_QUALIFICATION=$qualification" `
     -DMICROPY_BOARD=TULIP4_R11 build

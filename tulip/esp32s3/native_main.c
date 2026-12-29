@@ -5,6 +5,10 @@
 #include "freertos/task.h"
 #include "native_platform.h"
 #include "native_storage.h"
+#ifdef MODULA_PLAYABLE
+#include "native_play.h"
+#include "esp_heap_caps.h"
+#endif
 #include "native_ui.h"
 #ifdef MODULA_NATIVE_AUDIO
 #include "native_audio.h"
@@ -48,7 +52,7 @@ static bool unmount_storage(modula_storage_volume volume, const char *label) {
 enum { AUDIO_RETRY_MS = 1000 };
 #ifdef MODULA_NATIVE_VALIDATION
 static const TickType_t audio_healthy_wait = pdMS_TO_TICKS(5000);
-#else
+#elif !defined(MODULA_PLAYABLE)
 static const TickType_t audio_healthy_wait = portMAX_DELAY;
 #endif
 
@@ -65,8 +69,7 @@ static bool release_audio(amy_err_t result) {
 
 #endif
 
-// No independent user controls on R11 yet. A terminal UI fault takes
-// priority over a simultaneous audio restart. Never restart the panel.
+// A terminal UI fault takes priority over a simultaneous audio restart. Never restart the panel.
 static void terminal_ui(bool audio_terminal) {
     esp_err_t cause = native_ui_fault();
     (void)modula_platform_report_startup(MODULA_STARTUP_DISPLAY, cause);
@@ -89,6 +92,80 @@ static void terminal_ui(bool audio_terminal) {
         (void)modula_platform_cleanup_failed_startup();
 }
 
+#ifdef MODULA_PLAYABLE
+static void report_exit(const char *reason, amy_err_t recovery) {
+    native_ui_status ui = native_ui_get_status();
+    printf("Play exit reason=%s ui=%d panel=%d touch=%d audio=%d recovery=%d hold=%d "
+           "moves_merged=%u touch_overflows=%u touch_resets=%u\n",
+           reason, native_ui_fault(), ui.scanout_error, ui.touch_result, native_audio_first_fault(),
+           recovery, play_stopping(), (unsigned)ui.moves_merged, (unsigned)ui.touch_overflows,
+           (unsigned)ui.touch_resets);
+    trs_midi_report();
+}
+
+static void own_audio(void) {
+    amy_err_t recovery = AMY_OK;
+    bool active = play_start();
+    bool terminal = false;
+    while (active && native_ui_fault() == ESP_OK && !play_stopping()) {
+        if (native_audio_get_state() != NATIVE_AUDIO_RUNNING) {
+            if (!play_quiesce(false)) {
+                play_stop_failed();
+                report_exit("recovery-silence", recovery);
+                puts("Play recovery retained: silence not confirmed");
+                return;
+            }
+            while (!play_drain()) vTaskDelay(1);
+            active = false;
+            while (native_ui_fault() == ESP_OK && !play_stopping()) {
+                recovery = native_audio_recover();
+                if (recovery == AMY_OK) {
+                    if (native_ui_fault() == ESP_OK && !play_stopping()) active = play_start();
+                    break;
+                }
+                terminal = recovery == NATIVE_AUDIO_ERR_TERMINAL || recovery == AMY_ESP_ERR_DRIVER_STATE;
+                if (terminal) break;
+                // Ordinary notifications must not consume a retry early.
+                vTaskDelay(pdMS_TO_TICKS(AUDIO_RETRY_MS));
+            }
+            continue;
+        }
+        if (play_service()) continue;
+        uint32_t events;
+        xTaskNotifyWait(0, UINT32_MAX, &events, portMAX_DELAY);
+    }
+    const char *reason = native_ui_fault() != ESP_OK ? "ui-fault" : terminal ? "audio-terminal" :
+                         play_stopping() ? "hold-stop" : "play-start";
+    bool silent = play_quiesce(true);
+    report_exit(reason, recovery);
+    if (!silent) {
+        play_stop_failed();
+        puts("Play stopped with unconfirmed silence. Retaining dependencies.");
+        return;
+    }
+    // The renderer is silent. Never release the session under a late writer.
+    while (!play_drain()) vTaskDelay(1);
+    bool audio = terminal ? native_audio_get_state() == NATIVE_AUDIO_STOPPED
+                          : release_audio(amy_esp_audio_fault());
+    bool trs = trs_midi_stop();
+    bool usb = play_usb_stop();
+    printf("Play end audio=%d usb=%d first_fault=%d trs=%d main_stack_free=%u internal_heap_low=%u\n",
+           audio, usb, native_audio_first_fault(), trs, (unsigned)uxTaskGetStackHighWaterMark(NULL),
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (terminal || !active) modula_platform_report_startup(MODULA_STARTUP_AUDIO, ESP_FAIL);
+    if (native_ui_fault() != ESP_OK) modula_platform_report_startup(MODULA_STARTUP_DISPLAY, native_ui_fault());
+    if (audio && usb && trs && native_ui_shutdown() &&
+        unmount_storage(MODULA_STORAGE_USER, "vfs") &&
+        unmount_storage(MODULA_STORAGE_SYSTEM, "system")) {
+        esp_err_t result = modula_platform_ready() ? modula_platform_shutdown()
+                                                  : modula_platform_cleanup_failed_startup();
+        printf("Play platform shutdown result=%d\n", result);
+    } else {
+        play_stop_failed();
+        puts("Play shutdown unconfirmed. Retaining dependencies.");
+    }
+}
+#else
 // The main task still owns the UI after audio recovery ends. Notifications
 // can include a stale backend bit, so only the sticky UI error ends the wait.
 static void supervise_ui_only(void) {
@@ -165,6 +242,8 @@ static void own_audio(void) {
 }
 #endif
 
+#endif
+
 static esp_err_t start_native(void) {
     bool system_mounted = false;
     bool user_mounted = false;
@@ -179,6 +258,9 @@ static esp_err_t start_native(void) {
                             "vfs", &user_mounted);
     }
     if (err == ESP_OK) {
+#ifdef MODULA_PLAYABLE
+        play_init();
+#endif
         err = native_ui_startup(&quiesced);
     }
 #ifdef MODULA_NATIVE_AUDIO
@@ -190,7 +272,7 @@ static esp_err_t start_native(void) {
         // Factory recalls must never update the player's last-used slot.
         modula_noju_storage(NULL);
         puts("B3C-RESUME-001 NOJU lab: volatile presets, manual notes");
-#else
+#elif !defined(MODULA_PLAYABLE)
         modula_noju_storage(&native_preset_store);
 #endif
         // AMY_OK means a submitted first block and an active instrument.

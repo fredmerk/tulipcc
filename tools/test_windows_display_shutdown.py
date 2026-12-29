@@ -45,6 +45,9 @@ def run():
         ("preset-stall", True, b"Preset storage shutdown unconfirmed"),
         ("settings-stall", True, b"Preset storage shutdown unconfirmed"),
         ("normal", True, b""),
+        ("output-only", True, b""),
+        ("default-capture", True, b""),
+        ("indexed-capture", True, b""),
         ("texture-fault", True, b"Cannot lock display texture: injected texture lock failure"),
         ("delayed-readiness", True, b""),
         ("quit-startup", False, b""),
@@ -64,6 +67,12 @@ def run():
         env["MODULA_TEST_WINDOWS_LIFECYCLE"] = name
         started = time.monotonic()
         command = [str(exe), "--native-midi-test"]
+        if name == "output-only":
+            command += ["-d", "7"]
+        if name == "default-capture":
+            command += ["-C", "-1"]
+        if name == "indexed-capture":
+            command += ["-C", "4", "-d", "7"]
         if name.startswith("midi-"):
             command += ["--midi-out", "0"]
         stalled = name in ("preset-stall", "settings-stall")

@@ -18,8 +18,8 @@ typedef struct {
     uint8_t filter_mask, filters;
     bool overwrite;
     int32_t values[NOJU_CONTROL_COUNT];
-    noju_preset_id recall; // target ID, NONE means no preset operation
-    enum { NOJU_LOAD, NOJU_SAVE, NOJU_RESET } operation;
+    unsigned recall; // zero-based slot for Load/Save, acknowledged ID for Reset
+    enum { NOJU_EDIT, NOJU_LOAD, NOJU_SAVE, NOJU_RESET } operation;
     int32_t master;
 } noju_control_request;
 
@@ -27,7 +27,8 @@ typedef struct {
     uint32_t revision, acknowledged, generation;
     noju_entry users[PRESET_COUNT - PRESET_USER];
     char name[NOJU_NAME + 1];
-    uint8_t filters;
+    uint8_t filters, cursor;
+    enum { NAV_OK, NAV_EMPTY, NAV_INVALID, NAV_ERROR, NAV_FAILED } navigation;
     bool recovered, midi, filter_failed;
     uint16_t values[NOJU_CONTROL_COUNT];
     uint8_t results[NOJU_CONTROL_COUNT];
@@ -36,7 +37,7 @@ typedef struct {
     preset_result storage_result;
     uint32_t save_completed;
     preset_result save_result;
-    bool saving, remember_failed;
+    bool saving, remember_failed, read_only;
     uint8_t master;
     bool edited, invalid_request;
 } noju_control_snapshot;

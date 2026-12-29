@@ -308,6 +308,9 @@ void (WINAPI *__wrap___imp_Sleep)(DWORD) = test_sleep;
 
 /* Keep the real AMY core and startup owner, with no audio device callback. */
 void __wrap_miniaudio_start(void) {
+    assert(AMY_HAS_AUDIO_IN == (case_is("default-capture") || case_is("indexed-capture")));
+    assert(amy_global.config.capture_device_id == (case_is("indexed-capture") ? 4 : -1));
+    assert(amy_global.config.playback_device_id == (case_is("output-only") || case_is("indexed-capture") ? 7 : -1));
     if (case_is("delayed-readiness")) {
         Sleep(300);
         puts("Delayed audio backend ready");

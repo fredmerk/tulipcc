@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "native_ui.h"
+#ifdef MODULA_PLAYABLE
+#include "native_play.h"
+#include "modula_ui/header.h"
+#endif
 #include "display.h"
 #include "polyfills.h"
 #include "freertos/semphr.h"
@@ -35,6 +39,9 @@ static touch_sample samples[TOUCH_CAPACITY];
 static unsigned head, count;
 static touch_sample published, consumed;
 static unsigned read_budget;
+static bool reset_input, wait_release;
+static int16_t origin_x, origin_y;
+static uint32_t last_contact;
 
 esp_err_t native_ui_prepare(void) {
     if (mutex) return ESP_ERR_INVALID_STATE;
@@ -102,37 +109,113 @@ void native_ui_touch_released(void) {
     xSemaphoreGive(mutex);
 }
 
+// Never turn a lost transition into a click. Only the LVGL task resets
+// the pointer, before it reports released or admits the next gesture.
+static void cancel_gesture(bool still_down) {
+    count = 0;
+    reset_input = true;
+    wait_release = still_down;
+    published.pressed = false;
+    xTaskNotifyGive(owner);
+}
+
+void native_ui_cancel_touch(void) {
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    if (status.state == NATIVE_UI_READY) cancel_gesture(true);
+    xSemaphoreGive(mutex);
+}
+
+bool native_ui_hold_inside(int x1, int y1, int x2, int y2) {
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    bool valid = status.state == NATIVE_UI_READY && !reset_input && !count &&
+        published.pressed && (uint32_t)(get_ticks_ms() - last_contact) <= NATIVE_TOUCH_TIMEOUT_MS &&
+        origin_x >= x1 && origin_x <= x2 && origin_y >= y1 && origin_y <= y2 &&
+        published.x >= x1 && published.x <= x2 && published.y >= y1 && published.y <= y2;
+    xSemaphoreGive(mutex);
+    return valid;
+}
+
+#ifdef MODULA_PLAYABLE
+static bool loading;
+
+static bool panic_at(int x, int y) {
+    return x >= PANIC_X && x < PANIC_X + PANIC_WIDTH &&
+           y >= PANIC_Y && y < PANIC_Y + PANIC_HEIGHT;
+}
+
+void native_ui_set_loading(bool busy) {
+    bool panic = false;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    loading = busy;
+    if (busy && (count || published.pressed)) {
+        // The selecting release was just consumed. Preserve a queued
+        // PANIC press, never a drag into PANIC, when cancelling the tail.
+        bool down = consumed.pressed;
+        for (unsigned i = 0; i < count; ++i) {
+            touch_sample sample = samples[(head + i) % TOUCH_CAPACITY];
+            if (!down && sample.pressed && panic_at(sample.x, sample.y)) panic = true;
+            down = sample.pressed;
+        }
+        cancel_gesture(wait_release || published.pressed);
+    }
+    xSemaphoreGive(mutex);
+    if (panic) play_panic();
+}
+#endif
+
 esp_err_t native_ui_publish_touch(int16_t x, int16_t y, bool pressed) {
     if (!mutex) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(mutex, portMAX_DELAY);
     esp_err_t result = ESP_OK;
     if (status.state != NATIVE_UI_READY) {
         result = ESP_ERR_INVALID_STATE;
-    } else if (pressed != published.pressed ||
-               (pressed && (x != published.x || y != published.y))) {
-        if (count == TOUCH_CAPACITY) {
-            status.error = result = ESP_ERR_NO_MEM;
-            count = 0;
-            report_fault(result);
-            status.state = NATIVE_UI_STOPPING;
-        } else {
-            published = (touch_sample) { x, y, pressed };
-            samples[(head + count) % TOUCH_CAPACITY] = published;
-            count++;
+    } else if (wait_release) {
+        wait_release = pressed;
+#ifdef MODULA_PLAYABLE
+    } else if (loading) {
+        // Only a fresh press can trigger PANIC. A held contact stays
+        // excluded across reopening until the physical release arrives.
+        wait_release = pressed;
+        xSemaphoreGive(mutex);
+        if (pressed && panic_at(x, y)) play_panic();
+        return ESP_OK;
+#endif
+    } else {
+        if (pressed) last_contact = get_ticks_ms();
+        bool move = pressed && published.pressed;
+        if (pressed && !published.pressed) {
+            origin_x = x;
+            origin_y = y;
         }
-        // The same mutex protects owner lifetime. The owner clears it before
-        // returning to its task wrapper, so no notification can target a
-        // deleted task. No LVGL operation holds this mutex.
-        xTaskNotifyGive(owner);
+        if (pressed != published.pressed || (move && (x != published.x || y != published.y))) {
+            // Keep the initial press position and every release.
+            if (move && count >= TOUCH_CAPACITY / 2 &&
+                samples[(head + count - 2) % TOUCH_CAPACITY].pressed) {
+                --count;
+                ++status.moves_merged;
+            }
+            if (count == TOUCH_CAPACITY) {
+                ++status.touch_overflows;
+                cancel_gesture(pressed);
+            } else {
+                published = (touch_sample){x, y, pressed};
+                samples[(head + count++) % TOUCH_CAPACITY] = published;
+                xTaskNotifyGive(owner);
+            }
+        }
     }
     xSemaphoreGive(mutex);
     return result;
 }
 
 static void read_touch(lv_indev_t *indev, lv_indev_data_t *data) {
-    (void)indev;
     xSemaphoreTake(mutex, portMAX_DELAY);
-    if (count && read_budget) {
+    bool reset = reset_input;
+    if (reset) {
+        reset_input = false;
+        ++status.touch_resets;
+        consumed.pressed = false;
+    } else if (count && read_budget) {
         consumed = samples[head];
         head = (head + 1) % TOUCH_CAPACITY;
         count--;
@@ -143,6 +226,7 @@ static void read_touch(lv_indev_t *indev, lv_indev_data_t *data) {
     data->state = consumed.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     data->continue_reading = count && read_budget;
     xSemaphoreGive(mutex);
+    if (reset) lv_indev_reset(indev, NULL);
 }
 
 static TickType_t wait_ticks(uint32_t delay_ms) {
@@ -184,6 +268,9 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
                 lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
                 lv_indev_set_display(input, display);
                 lv_indev_set_read_cb(input, read_touch);
+#ifdef MODULA_PLAYABLE
+                if (!play_create_ui()) result = ESP_ERR_NO_MEM;
+#endif
 #ifdef MODULA_NATIVE_VALIDATION
                 native_validation_create_ui(display);
 #endif
@@ -201,7 +288,7 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
         for (;;) {
             xSemaphoreTake(mutex, portMAX_DELAY);
             bool stopping = status.state == NATIVE_UI_STOPPING;
-            bool pending = count != 0;
+            bool pending = reset_input || count != 0;
             xSemaphoreGive(mutex);
             if (stopping) break;
             read_budget = TOUCH_CAPACITY;
@@ -216,6 +303,9 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
 #ifdef MODULA_DIRECT_PSRAM
             result = display_scanout_failed();
             if (result != ESP_OK) {
+                xSemaphoreTake(mutex, portMAX_DELAY);
+                status.scanout_error = result;
+                xSemaphoreGive(mutex);
                 break;
             }
 #endif

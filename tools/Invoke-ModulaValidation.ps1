@@ -132,8 +132,9 @@ try {
     $env:MODULA_WINDOWS_TEST_OUTPUT = $null
     $env:MODULA_WINDOWS_TEST_OBJECTS = $null
     $env:MODULA_WINDOWS_AUDIO_SKIP = $null
-    $env:M0_PLAYBACK_DEVICE = '-1'
-    $env:M0_CAPTURE_DEVICE = '-1'
+    # Exercise the same audio defaults as the desktop launcher.
+    $env:M0_PLAYBACK_DEVICE = $null
+    $env:M0_CAPTURE_DEVICE = $null
     $toolchain = if ($env:TULIP_DESKTOP_TOOLCHAIN) { $env:TULIP_DESKTOP_TOOLCHAIN } else {
         Join-Path $root '.idf/host/w64devkit/bin'
     }
@@ -191,7 +192,7 @@ try {
             '^Ran 7 tests in ', $smoke, '^PASS: WinMM scenario default$', '^Report: '
         ) -Requires $releaseBuild -AllowedSkip $SkipAudioReason -IdentityPath 'tulip/windows/build-coverage/native/build_identity.json' -Configuration Coverage
         Invoke-ValidationStep $run 'esp-host-audio' $python @('tools/test_esp32_amy.py') @(
-            '^PASS: 45 UI and audio-off owner cases$', '^Owner overload via fill task: two restarts and terminal stop passed$',
+            '^PASS: 57 UI and audio-off owner cases$', '^Owner overload via fill task: two restarts and terminal stop passed$',
             '^Owner terminal UI: cooperative stop, retention=0 passed$', '^Owner terminal UI: cooperative stop, retention=1 passed$',
             '^Owner UI stall retained until explicit release passed$', '^Owner shutdown during recovery suppressed restart$',
             '^Overload then short write before confirmation: RAM retry passed$',
@@ -201,6 +202,16 @@ try {
             '^14 DMA allocation failures, independent NULL cleanup, retry and teardown passed$',
             '^PM allocation failure returns OOM ')
         $gcc = Join-Path $toolchain 'gcc.exe'
+        $storage = Join-Path $run.directory 'play-storage.exe'
+        $lfs = 'tulip/esp32s3/third_party/littlefs'
+        Invoke-ValidationStep $run 'play-storage-build' $gcc @(
+            '-std=c11', '-O0', '-Wall', '-Wextra', '-Werror', '-DLFS2_MULTIVERSION', '-DLFS2_NO_MALLOC',
+            '-DLFS2_NO_DEBUG', '-DMODULA_PLAY_WRITES', '-Itulip/esp32s3', '-Itools/test_esp32_storage',
+            "-I$lfs", 'tools/test_esp32_storage/test_storage.c', 'tulip/esp32s3/native_storage.c',
+            'tulip/shared/modula/midi_settings.c', "$lfs/lfs2.c", "$lfs/lfs2_util.c", '-o', $storage)
+        Invoke-ValidationStep $run 'play-storage' $storage @() @(
+            '^PASS: playable foreign file, temp and preference protection$', '^Native storage tests passed$'
+        ) -Requires 'play-storage-build'
         foreach ($mode in 'ingress', 'tx') {
             $exe = Join-Path $run.directory "esp-midi-$mode.exe"
             $compile = "esp-midi-$mode-build"

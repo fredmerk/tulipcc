@@ -257,13 +257,47 @@ static preset_result read_preset(const char *name, uint8_t *data, size_t capacit
     return PRESET_OK;
 }
 
+#ifdef MODULA_PLAY_WRITES
+#include <string.h>
+#include "../shared/modula/record.h"
+#include "../shared/modula/midi_settings.h"
+
+// A vacant catalog slot can still collide with a file in the inactive copy.
+// Fail closed on unknown bytes, including a pre-existing temporary file.
+static bool compatible_target(const char *name, const uint8_t *data, size_t length) {
+    if (!strcmp(name, MIDI_SETTINGS_FILE)) {
+        midi_settings existing;
+        preset_store reader = {.read = read_preset};
+        preset_result result = midi_settings_load(&reader, &existing);
+        return result == PRESET_EMPTY || (result == PRESET_OK && !existing.id[0]);
+    }
+    uint8_t old[12 + PRESET_MAX + 4 + 1], check[4];
+    size_t n = 0;
+    preset_result result = read_preset(name, old, sizeof(old), &n);
+    if (result == PRESET_EMPTY) return true;
+    if (result != PRESET_OK || n < 16 || n >= sizeof(old) || n != 16u + old[11] ||
+        length < 16 || memcmp(old, data, 8)) return false;
+    record_put32(check, record_checksum(old, n - 4));
+    return !memcmp(old + n - 4, check, 4) && !memcmp(old + 8, data + 8, 4);
+}
+#endif
+
 static bool replace_preset(const char *name, const uint8_t *data, size_t length) {
     const char *temp = "modula-preset.tmp";
+#ifdef MODULA_PLAY_WRITES
+    struct lfs2_info info;
+    if (lfs2_stat(&get_volume(MODULA_STORAGE_USER)->fs, temp, &info) != LFS2_ERR_NOENT ||
+        !compatible_target(name, data, length)) return false;
+#endif
     int fd = modula_storage_open(MODULA_STORAGE_USER, temp, MODULA_STORAGE_WRITE);
     if (fd < 0) return false;
     bool ok = modula_storage_write(fd, data, length) == (int32_t)length && !modula_storage_sync(fd);
-    return !modula_storage_close(fd) && ok &&
-           !lfs2_rename(&get_volume(MODULA_STORAGE_USER)->fs, temp, name);
+    bool committed = !modula_storage_close(fd) && ok &&
+                     !lfs2_rename(&get_volume(MODULA_STORAGE_USER)->fs, temp, name);
+#ifdef MODULA_PLAY_WRITES
+    if (!committed) lfs2_remove(&get_volume(MODULA_STORAGE_USER)->fs, temp);
+#endif
+    return committed;
 }
 
 const preset_store native_preset_store = {read_preset, replace_preset};

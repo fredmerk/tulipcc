@@ -19,8 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = Path(os.environ.get("MODULA_WINDOWS_TEST_OUTPUT", ROOT / "tulip/windows/build-standard/native"))
 EXE = OUTPUT / "tulip.exe"
 ENV = dict(os.environ)
-DEVICE_ARGS = ["-d", os.environ.get("M0_PLAYBACK_DEVICE", "0"),
-               "-C", os.environ.get("M0_CAPTURE_DEVICE", "0")]
+DEVICE_ARGS = []
+if "M0_PLAYBACK_DEVICE" in ENV:
+    DEVICE_ARGS.extend(["-d", ENV["M0_PLAYBACK_DEVICE"]])
+if "M0_CAPTURE_DEVICE" in ENV:
+    DEVICE_ARGS.extend(["-C", ENV["M0_CAPTURE_DEVICE"]])
 AUDIO_SKIP = os.environ.get("MODULA_WINDOWS_AUDIO_SKIP", "")
 
 
@@ -94,7 +97,7 @@ class NativeLvglSmoke(unittest.TestCase):
             self.assertIn(message, result.stderr)
 
     def test_audio_start_failure_reaches_shutdown(self):
-        result = subprocess.run([str(EXE), "-d", "127", "-C", "-1", "--native-midi-test"],
+        result = subprocess.run([str(EXE), "-d", "127", "--native-midi-test"],
                                 cwd=EXE.parent, env=ENV,
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

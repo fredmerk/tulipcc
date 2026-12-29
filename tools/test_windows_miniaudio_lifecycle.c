@@ -13,6 +13,8 @@ static enum { NO_FAILURE, DEVICE_INIT_FAILURE, DEVICE_START_FAILURE } failure;
 static char calls[16];
 static size_t call_count;
 static void *allocation;
+static bool have_capture;
+static unsigned rendered;
 
 static void record(char call) {
     assert(!amy_global.running);
@@ -48,8 +50,14 @@ HANDLE (WINAPI *__wrap___imp_CreateThread)(LPSECURITY_ATTRIBUTES, SIZE_T, LPTHRE
                                            LPVOID, DWORD, LPDWORD) = unexpected_helper;
 
 int16_t *amy_simple_fill_buffer(void) {
-    assert(!"The device stub must not invoke rendering");
-    return NULL;
+    static int16_t pcm[AMY_BLOCK_SIZE * AMY_NCHANS];
+    assert(!AMY_HAS_AUDIO_IN);
+    ++rendered;
+    for (unsigned i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i) {
+        assert(amy_in_block[i] == 0);
+        pcm[i] = 123;
+    }
+    return pcm;
 }
 
 ma_result ma_context_init(const ma_backend backends[], ma_uint32 count,
@@ -65,8 +73,9 @@ ma_result ma_context_get_devices(ma_context *ctx, ma_device_info **playback, ma_
     record('Q');
     assert(ctx == &context);
     *playback = &playback_device;
-    *capture = &capture_device;
-    *playback_count = *capture_count = 1;
+    *capture = have_capture ? &capture_device : NULL;
+    *playback_count = 1;
+    *capture_count = have_capture ? 1 : 0;
     return MA_SUCCESS;
 }
 
@@ -77,7 +86,11 @@ ma_device_config ma_device_config_init(ma_device_type type) {
 ma_result ma_device_init(ma_context *ctx, const ma_device_config *config, ma_device *dev) {
     record('I');
     assert(ctx == &context && dev == &device);
-    assert(config->deviceType == ma_device_type_duplex && config->dataCallback == data_callback);
+    assert(config->deviceType == (AMY_HAS_AUDIO_IN ? ma_device_type_duplex : ma_device_type_playback));
+    assert(config->dataCallback == data_callback);
+    assert(config->playback.pDeviceID == (amy_global.config.playback_device_id == 0 ? &pPlaybackInfos[0].id : NULL));
+    if (AMY_HAS_AUDIO_IN) assert(have_capture && config->capture.pDeviceID == &pCaptureInfos[0].id);
+    else assert(!config->capture.pDeviceID);
     if (failure == DEVICE_INIT_FAILURE) return MA_ERROR;
     dev->playback.internalPeriodSizeInFrames = AMY_BLOCK_SIZE;
     return MA_SUCCESS;
@@ -106,8 +119,29 @@ static void expect_stopped(const char *sequence) {
 }
 
 int main(void) {
-    amy_global.config.features.audio_in = 1;
+    // No input device and no capture buffer, with a callback split across blocks.
+    static output_sample_type input[AMY_BLOCK_SIZE * AMY_NCHANS];
+    static int16_t out[4 * AMY_BLOCK_SIZE * AMY_NCHANS];
+    amy_in_block = input;
+    memset(input, 1, sizeof(input));
+    amy_global.config.playback_device_id = -1;
+    miniaudio_start();
+    assert(amy_global.running && !AMY_HAS_AUDIO_IN);
+    data_callback(&device, out, NULL, 1);
+    data_callback(&device, out + AMY_NCHANS, NULL, 4 * AMY_BLOCK_SIZE - 1);
+    assert(rendered == 4 && out[4 * AMY_BLOCK_SIZE * AMY_NCHANS - 1] == 123);
+    miniaudio_stop();
+    expect_stopped("ACQISDXF");
 
+    // Explicit capture must fail if absent. Never silently change modes.
+    call_count = 0;
+    amy_global.config.features.audio_in = 1;
+    miniaudio_start();
+    expect_stopped("ACQXF");
+
+    call_count = 0;
+    have_capture = true;
+    amy_global.config.playback_device_id = 0;
     miniaudio_start();
     assert(strcmp(calls, "ACQIS") == 0 && amy_global.running && leftover_buf == allocation);
     miniaudio_stop();
@@ -128,6 +162,13 @@ int main(void) {
     expect_stopped("ACQISDXF");
     miniaudio_stop();
     expect_stopped("ACQISDXF");
+
+    // A usable output remains independent of a listed but unusable input.
+    amy_global.config.features.audio_in = 0;
+    call_count = 0;
+    failure = DEVICE_INIT_FAILURE;
+    miniaudio_start();
+    expect_stopped("ACQIXF");
 
     failure = NO_FAILURE;
     for (int attempt = 0; attempt < 2; attempt++) {

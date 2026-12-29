@@ -480,23 +480,63 @@ static void test_amy_storage(void) {
 }
 #endif
 
+#ifdef MODULA_PLAY_WRITES
+#include "../../tulip/shared/modula/midi_settings.h"
+#include "../../tulip/shared/modula/record.h"
+
+static void protect(const char *name, const char *target, const uint8_t *record, size_t length) {
+    uint8_t bytes[32];
+    size_t n;
+    int fd = modula_storage_open(MODULA_STORAGE_USER, name, MODULA_STORAGE_WRITE);
+    assert(fd > 0 && modula_storage_write(fd, "foreign", 7) == 7 && !modula_storage_close(fd));
+    assert(!native_preset_store.replace(target, record, length));
+    assert(native_preset_store.read(name, bytes, sizeof(bytes), &n) == PRESET_OK);
+    assert(n == 7 && !memcmp(bytes, "foreign", 7));
+}
+#endif
+
 static void test_preset_storage(void) {
     const char *name = "p4e4f4a55-128";
     uint8_t record[80] = {1}, bytes[81];
     size_t n;
     assert(modula_storage_mount(MODULA_STORAGE_USER) == 0);
     assert(native_preset_store.read(name, bytes, sizeof(bytes), &n) == PRESET_EMPTY);
+#ifdef MODULA_PLAY_WRITES
+    record[11] = sizeof(record) - 16;
+    record_put32(record + sizeof(record) - 4, record_checksum(record, sizeof(record) - 4));
+    assert(native_preset_store.replace(name, record, sizeof(record)));
+    record[12] = 2;
+    record_put32(record + sizeof(record) - 4, record_checksum(record, sizeof(record) - 4));
+#else
     assert(native_preset_store.replace(name, record, sizeof(record)));
     record[0] = 2;
+#endif
     assert(native_preset_store.replace(name, record, sizeof(record)));
     images[MODULA_STORAGE_USER].fail_write = true;
+#ifndef MODULA_PLAY_WRITES
     record[0] = 3;
+#endif
     assert(!native_preset_store.replace(name, record, sizeof(record)));
     images[MODULA_STORAGE_USER].fail_write = false;
     assert(modula_storage_unmount(MODULA_STORAGE_USER) == 0);
     assert(modula_storage_mount(MODULA_STORAGE_USER) == 0);
     assert(native_preset_store.read(name, bytes, sizeof(bytes), &n) == PRESET_OK);
+#ifdef MODULA_PLAY_WRITES
+    assert(n == sizeof(record) && bytes[12] == 2);
+    midi_settings saved = {.channel = 16}, restored;
+    assert(midi_settings_write(&native_preset_store, &saved));
+    assert(midi_settings_load(&native_preset_store, &restored) == PRESET_OK && restored.channel == 16);
+    saved.id[0] = 'W';
+    strcpy(saved.label, "WinMM");
+    assert(midi_settings_write(&native_preset_store, &saved));
+    assert(!midi_settings_write(&native_preset_store, &restored));
+    assert(midi_settings_load(&native_preset_store, &restored) == PRESET_OK && restored.id[0] == 'W');
+    protect("p4e4f4a55-001", "p4e4f4a55-001", record, sizeof(record));
+    protect("modula-preset.tmp", name, record, sizeof(record));
+    puts("PASS: playable foreign file, temp and preference protection");
+#else
     assert(n == sizeof(record) && bytes[0] == 2);
+#endif
     assert(modula_storage_unmount(MODULA_STORAGE_USER) == 0);
     puts("PASS: LittleFS preset replacement and failed write across remount");
 }

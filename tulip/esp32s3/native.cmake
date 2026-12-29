@@ -159,6 +159,35 @@ if(MODULA_NATIVE_VALIDATION)
     set_property(SOURCE ${PORT_DIR}/native_main.c ${PORT_DIR}/native_ui.c ${TULIP_SHARED_DIR}/display.c
         APPEND PROPERTY COMPILE_DEFINITIONS MODULA_NATIVE_VALIDATION)
 endif()
+if(MODULA_PLAYABLE)
+    if(NOT MODULA_PLAYABLE MATCHES "^(VOLATILE|WRITES)$" OR NOT MODULA_NATIVE_AUDIO
+       OR MODULA_NATIVE_VALIDATION OR NOT MODULA_NATIVE_SCANOUT STREQUAL "DIRECT_PSRAM"
+       OR CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG OR NOT CONFIG_ESP_CONSOLE_UART_DEFAULT)
+        message(FATAL_ERROR "Playable requires independent UART, internal USB PHY and normal Direct PSRAM audio")
+    endif()
+    set(PLAY_SOURCES
+        ${PORT_DIR}/native_play.c
+        ${PORT_DIR}/native_usb_midi.c
+        ${PORT_DIR}/native_trs_midi.c
+        ${TULIP_SHARED_DIR}/modula_ui/header.c
+        ${TULIP_SHARED_DIR}/modula_ui/noju_view.c
+        ${TULIP_SHARED_DIR}/modula_ui/midi_input_view.c)
+    target_sources(${COMPONENT_LIB} PRIVATE ${PLAY_SOURCES})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ROOT_DIR}/VERSION")
+    file(STRINGS "${ROOT_DIR}/VERSION" product_version LIMIT_COUNT 1)
+    # ESP-IDF can truncate PROJECT_VER. Use the same 12 Git digits as Windows.
+    execute_process(COMMAND git describe --always --abbrev=12 --dirty "--exclude=*"
+        WORKING_DIRECTORY "${ROOT_DIR}" OUTPUT_VARIABLE revision
+        OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    set_property(SOURCE ${TULIP_SHARED_DIR}/modula_ui/header.c APPEND PROPERTY COMPILE_DEFINITIONS
+        "MODULA_VERSION=\"${product_version}\"" "MODULA_REVISION=\"${revision}\""
+        "MODULA_CONFIGURATION=\"${MODULA_PLAYABLE}\"")
+    set_property(SOURCE ${PLAY_SOURCES} ${PORT_DIR}/native_ui.c ${PORT_DIR}/native_main.c
+        ${PORT_DIR}/native_storage.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_PLAYABLE MODULA_PLAY_${MODULA_PLAYABLE})
+    set_property(SOURCE ${TULIP_SHARED_DIR}/modula/preset_worker.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_PLAYABLE)
+    set_property(SOURCE ${PORT_DIR}/native_play.c APPEND PROPERTY COMPILE_DEFINITIONS TULIP)
+    list(APPEND DISPLAY_SOURCES ${PLAY_SOURCES})
+endif()
 set_source_files_properties(${LVGL_SOURCES} ${DISPLAY_SOURCES}
     PROPERTIES COMPILE_OPTIONS "-include;${LVGL_DIR}/src/lv_conf_internal.h")
 
