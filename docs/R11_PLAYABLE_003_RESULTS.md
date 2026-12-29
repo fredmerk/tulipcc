@@ -1,5 +1,74 @@
 # R11-PLAYABLE-003 | MIDI IN TRS and Hold STOP
 
+## READY and LOADING | 29 December review
+
+[Human specification](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8179080904). Modula 0.0.0-dev, Windows x86-64 and TULIP4_R11 offline (ESP-IDF 5.4.1). Branch `task/30-r11-playable-003`, base `922009541e6bcafa883a79b6172965b8c515c8d6`, tested [52dbdfd8](https://github.com/fredmerk/tulipcc/commit/52dbdfd8b428676305c4d3035a3864396450746f). Tracked tree clean, Git dirty from the existing untracked `.vscode/settings.json`. The report and roadmap follow in a documentation commit. Earlier records below describe previous decisions. **Stop for human review.** No board or serial access, flash, reset, activation, restoration, partition or bootloader changes, distribution or main integration. Physical Writes stays on hold. Keep #29, #30, #13 and the physical gates open.
+
+### Behavior and concurrency
+
+* Replayed two taps with the first request outstanding, then MIDI 004 before LVGL readback. At the base, the second tap later selected 002 in RAM and Writes. Now the second tap is discarded and both show and play 004. This reproduces a deferred selection on the host. It does not establish why the operator experienced intermittent taps or lag.
+* [The shared view](../tulip/shared/modula_ui/noju_view.c) enters LOADING in the LVGL click or selection callback. It disables navigation, flushes the indication before handing off the request and uses the transparent top layer to intercept contacts. PANIC remains above it. A captured press waits for release even after READY. [R11](../tulip/esp32s3/native_ui.c) consumes the bounded backlog under this protection before applying readback, retaining normal overflow recovery and Hold STOP checks. SDL processes queued events before the LVGL timer. Only the sent token completes a load. Owner shutdown cancels the transaction. Save uses its own completion and remains unavailable in RAM.
+* [The serialized owner](../tulip/shared/modula_ui/noju_owner.h) accepts zero-based Load slots including 000. The published cursor and result describe the last navigation. The preset ID and values describe the actual sound. EMPTY and INVALID now recall original Init. Other errors try Init and show ERROR. A refused fallback reports failure. A fallback preserves any pending startup selection and marks the sound switched for concurrent Save. Factory data, strict Revert, explicit Saves to 064–127, synthesis and the bank remain unchanged.
+* Within a MIDI batch, programs execute in wire order. A touch load serviced after the batch wins over those programs. A subsequent program wins even before UI readback and retains the terminal UI token. No admission fence or artificial Note Off for loads. R11 already calls owner service after at most 32 UART bytes and 64 ingress items, even with more queued. Windows services controls before waiting again after at most 64 messages. A 64-byte UART burst acknowledged the load with 32 bytes still queued. No starvation reproduced. Retained the event relay and budgets without polling or new tasks.
+
+### Load measurements
+
+[Debug pointer bench](../tools/test_esp32_midi/test_play.c) with the real LVGL input path, simulated UART, actual NOJU and offline AMY. Six keys held for half the run, then released under sustain. Verified PCM on every block and silence after pedal up. Six bank-select messages per 256 frames at 44.1 kHz give 3,100.78 bytes/s of simulated wire time (99.2% of 3,125). Each mode delivered 3,072/3,072 with zero receive errors, 64/64 loads and zero renders over 5,805 µs in 512 blocks.
+
+Mean / maximum in µs from the start of the simulated tap, with render measured separately. The synthetic 15 ms finger interval advances LVGL ticks only. The host calls exchange directly and completes partial flushes in memory. These timings exclude real frame scheduling, panel scanout, TRS transmission and DMA.
+
+| Mode | Loading label | Loading flush | Owner ACK | READY flush | PCM render |
+|---|---:|---:|---:|---:|---:|
+| RAM | 26.35 / 53.70 | 238.55 / 568.30 | 253.76 / 604.30 | 644.34 / 2589.70 | 48.97 / 154.70 |
+| Writes | 27.62 / 57.10 | 247.04 / 478.50 | 263.02 / 503.10 | 637.46 / 2077.60 | 52.63 / 308.40 |
+
+For a like-for-like check, a separate local Debug RAM probe rebuilt the view and Playable owner from each revision against the same host objects. It alternated 000 and 001 for 64 taps under the same 512-block load and explicitly flushed both versions before handoff. Seven runs per revision, alternating order. Median of per-run means / largest observation in µs. All 14 runs had zero losses and zero late renders.
+
+| Host stage | 92200954 | 52dbdfd8 |
+|---|---:|---:|
+| Tap to label | 24.59 / 298.5 | 32.74 / 212.1 |
+| Tap to indication flush and submission | 176.95 / 708.2 | 264.20 / 829.7 |
+| Tap to ACK | 194.04 / 752.8 | 283.06 / 890.8 |
+| Tap to settled UI flush | 1689.79 / 3408.9 | 1989.29 / 5797.9 |
+| Render only | 66.08 / 371.9 | 69.50 / 351.9 |
+
+The extra visual feedback and transaction increased measured UI work in this comparison. The largest UI observation approaches a block period. Rendering runs independently on the product. Physical responsiveness and deadline margins remain unknown.
+
+* Both modes exercise 128 positions in each direction, delayed acknowledgement, repeated taps, master, menu, a queued press/release at readback, an unrelated publication, rejected load, cancellation and resume, PANIC and a held STOP contact across acknowledgement followed by deliberate stop. The Writes fixture blocks Save, selects its busy target, completes Save before a different load, refuses both load and fallback, then recalls the saved sound. [Windows](../tools/test_noju_controls.c) also covers numeric and name lookup, invalid records, live parameters, concurrent persistence and restart. UART faults, scanout faults and USB teardown failures remain separate injected cases.
+* Relative to the [previous Full](#resources-and-offline-validation), the smaller four-byte/event-pair loop measured 4.47 → 1.47 and 1.66 → 1.71 µs to control, 79.05 → 49.45 and 47.85 → 47.25 µs per block (RAM, Writes). Release combined render mean/max 39.1/214.3 → 36.4/347.3 µs, 1,063 blocks, 336 RX and 16 TX, no losses, overruns or gaps above 1.5 periods. The live controls probe rose from 53.87/169.30 to 122.94/457.90 µs, zero overruns. Ten-control readback 36.50/51.88 → 35.45/53.01 ms across 64 batches. Host timings vary with scheduling. Separate WinMM saturation RX 2,240/2,240, p95 0.022 → 0.063 ms. TX lost 12 → 6 of 2,240 with zero TX errors. R11 Playable has no TX.
+
+### Resources and builds
+
+* Product +166 / -77 lines in seven files, tests +210 / -18 in two. Release Windows linked text 5,275,928 → 5,276,876 bytes, data 68,208 and BSS 3,072 unchanged. Host snapshot 1,412 → 1,416 bytes, session 4,448 and job 88 unchanged. Combined sampled private peak 6,084 → 6,068 KiB with 129 handles before and after. No render allocations recorded during paced Save. Release LVGL peak rose from 75,095 to 91,272 bytes when the test opened three searches without a frame between cancellations. A local replay restoring one frame after each of those three cancellations allowed asynchronous panel cleanup and measured 75,183 (+88), with 63,046 in use at the open dropdown in both new runs. Retain the higher stress peak for review.
+* Both Playable builds use 48,396 static DRAM bytes (+8, data 11,612 and BSS 36,784), IRAM text unchanged at 70,147. No additional task or queue. Main, display, USB, relay and optional writer stacks remain 16,384 / 8,192 / 4,608 / 2,048 / 8,192 bytes. Replaying Writes compiler commands with `-fstack-usage` on both revisions gave unchanged individual frames in bytes for owner service 2,512, start 2,368, finish job 1,456, view sync 1,520, take request 32, exchange 400 and play service 48. New navigate and touch drain each use 32. Nested calls, including the explicit LVGL refresh, are outside these estimates.
+
+Built Volatile and Writes sequentially using a build-local copy of [.vscode/Build-Tulip.ps1](../.vscode/Build-Tulip.ps1) pointing at the original Enter-TulipIdf.ps1, with `--ccache` and isolated `build/nav-volatile` and `build/nav-writes` outputs. Checked image magic, size below 0x390000, appended digest, ELF binding, project version, UART console, compile database and symbols. Both Playable sdkconfig files and partition tables match the corresponding fix-* builds byte for byte. Only Writes links native preset storage among the two variants. Both references exclude Playable, TRS and USB host installation. The old fix-* image hashes still match the previous report. IDF warned about XTAL_FREQ_AUTO, SPIRAM_CACHE_WORKAROUND and enabled experimental audio. Generated CMake VerifyGlobs also warned about a Windows path escape. Both clean output directories built successfully.
+
+| TULIP4_R11 application | Before bytes | After bytes | Delta | Candidate modula.bin SHA-256 |
+|---|---:|---:|---:|---|
+| Volatile | 1,304,336 | 1,304,960 | +624 | `565406ce051bbb7266d950c93a2e3726492c8e6119cfca1746663e5131fa0d7c` |
+| Writes | 1,306,208 | 1,306,816 | +608 | `2200344fe9d053c0fdb8b7fa9f1fd6b7cbba88f655ebc5ff67c7f557b5b76186` |
+| Default | 1,178,112 | 1,178,112 | 0 | `31226960c6faa204cbf717871f23f327b1140b2984c858ccf2717188658290ee` |
+| Direct LOCAL qualification | 1,189,296 | 1,189,296 | 0 | `6bbb7494934c5274d4c05993ba465b6ae9a87f0409c96d439ad42a1bc0594e29` |
+
+### Automated validation
+
+The targeted Debug suite passed. The initial base replay passed both pointer cases but later failed the single WinMM discovery read at test_noju_controls.c:684. This did not recur on the candidate. During development, old gap expectations were replaced with checks of the selector and actual Init. The pointer fixture also needed top-layer layout before PANIC hit testing. Sandbox write denials on local caches and compiler temporary files were resolved by rerunning with workspace access.
+
+From the repository root, use Windows PowerShell 5.1 and the [documented profiles](WINDOWS.md#validation-profiles).
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Desktop.ps1 -Configuration Debug
+python tools/test_noju_controls.py debug
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Full -SkipAudioReason "Issue 30 offline only - no physical audio endpoints"
+```
+
+Full run `53e9e43e-f316-4323-a562-b797e3f755d8` in 527.22 s. **INCOMPLETE, 23 PASS, 0 FAIL, one allowed SKIP**. Coverage ran with the two physical desktop playback cases excluded (LVGL MIDI and mouse/close during a note). Windows lines 3,779/4,720 → 3,828/4,772 (80.2%), functions 340/392 → 344/396 (86.9%), branches 2,899/4,306 → 2,925/4,346 (67.3%). R11-only paths are outside this coverage. Passed 51 UI and audio-off cases, 12 ingress cases, storage remount and protection, shutdown, legacy DMA and license inventory. All 2,670 gain cases passed, zero soft/hard/rail hits. The log matches the previous SHA-256 `82f3d6d7afe5c36ce9bd56cc3b7b19202d00de10a61857274fdf4da64c147d71`.
+
+The Playable host fixture injects the queued gesture at the drain boundary. The real GT911 queue, UART, DMA, physical Hold STOP, listening, display response, flash coexistence, heap minima and stack high-water marks still need separate target qualification. No physical latency or root cause is claimed.
+
+---
+
 ## Follow-up to the unexpected stop
 
 **Offline review candidate, no device operation.** [Human review](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8159088599) on `task/30-r11-playable-003`, starting at `8e500f25`. Tested [3a2df2cd](https://github.com/fredmerk/tulipcc/commit/3a2df2cd79b854f9151c67c024d917955cd2b4f3), Modula 0.0.0-dev, Windows x86-64 and TULIP4_R11 with ESP-IDF 5.4.1. Tracked tree clean during validation. The pre-existing untracked `.vscode/settings.json` remains local. The report is a separate documentation commit.
