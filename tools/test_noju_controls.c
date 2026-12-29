@@ -783,6 +783,56 @@ static void led(modula_midi_input_state state, modula_midi_counters c, uint32_t 
     assert(bg[35 * H_RES + 673] == pixel);
 }
 
+static void test_outside_press(void) {
+    lv_obj_t *screen = lv_screen_active();
+    lv_obj_update_layout(screen);
+    lv_obj_t *version = find_widget(screen, &lv_label_class, 965, 580);
+    assert(version && !strncmp(lv_label_get_text(version), "MODULA v", 8));
+    lv_area_t area;
+    lv_obj_get_click_area(version, &area);
+    assert(area.x1 > 808 && area.x2 < 1024 && area.y1 >= 560 && area.y2 < 600);
+    tap(965, 580);
+    assert(visible_label(screen, "Close"));
+    capture("about");
+    lv_obj_t *info = find_widget(screen, &lv_label_class, 425, 272);
+    assert(info && strstr(lv_label_get_text(info), "Windows x86-64\n"));
+    assert(visible_label(screen, "Target\nBuild\nGit\nDisplay"));
+    tap(300, 272);
+    assert(visible_label(screen, "Close"));
+    tap(426, 30);
+    assert(!visible_label(screen, "Close") && !modula_noju_view_loading());
+    tap(965, 580);
+    tap(680, 213);
+    assert(!visible_label(screen, "Close"));
+
+    tap(673, 35);
+    assert(visible_label(screen, "MIDI   /   SESSION"));
+    tap(200, 580);
+    assert(!visible_label(screen, "MIDI   /   SESSION"));
+    tap(575, 30);
+    assert(visible_label(screen, "Refresh"));
+    tap(426, 30);
+    assert(!visible_label(screen, "Refresh") && !modula_noju_view_loading());
+
+    const int pos[][2] = {{725, 30}, {192, 132}, {192, 380}, {300, 30}};
+    for (unsigned i = 0; i < sizeof(pos) / sizeof(pos[0]); ++i) {
+        int x = pos[i][0], y = pos[i][1];
+        lv_obj_t *list = find_widget(screen, &lv_dropdown_class, x, y);
+        assert(list && !lv_dropdown_is_open(list));
+        unsigned selected = lv_dropdown_get_selected(list);
+        tap(x, y);
+        assert(lv_dropdown_is_open(list));
+        if (y == 30 && x == 300) assert(modula_noju_view_key("012", 0));
+        tap(426, 30);
+        assert(!lv_dropdown_is_open(list) && !modula_noju_view_loading());
+        assert(!modula_noju_view_key(NULL, LV_KEY_ESC));
+        assert(lv_dropdown_get_selected(list) == selected);
+    }
+    noju_control_request request;
+    assert(!modula_noju_view_take_request(&request));
+    puts("PASS: build details and outside taps dismiss menus without changing controls");
+}
+
 static void test_header(void) {
     const modula_mark *ju = &modula_module_at(0)->mark;
     assert(!strcmp(ju->suffix, "JU"));
@@ -1062,9 +1112,19 @@ static void test_user_presets(void) {
     assert(!modula_noju_name_valid("") && !modula_noju_name_valid(" ") && !modula_noju_name_valid("a\nb"));
     capture("clean");
     test_header();
+    test_outside_press();
     edit(NOJU_PARAM_TONE_A_SUSTAIN, 100);
     assert(accept_batch().edited && !lv_obj_has_state(save, LV_STATE_DISABLED));
     capture("edited");
+    tap(477, 32);
+    tap(105, 244);
+    lv_obj_t *destination = find_widget(lv_screen_active(), &lv_dropdown_class, 105, 244);
+    assert(destination && lv_dropdown_is_open(destination));
+    tap(925, 116); // First tap only closes the destination list.
+    assert(!lv_dropdown_is_open(destination) && visible_label(lv_screen_active(), "SAVE PRESET"));
+    tap(426, 30);
+    assert(!visible_label(lv_screen_active(), "SAVE PRESET") && !modula_noju_view_loading());
+    assert(!snapshot().saving && snapshot().edited);
     click_at(477, 32);
     panic_touch();
     assert(modula_noju_view_key("Cancel", 0));

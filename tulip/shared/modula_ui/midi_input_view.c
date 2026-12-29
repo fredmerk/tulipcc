@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "midi_input_view.h"
+#include "header.h"
 #include <string.h>
 
-enum { PANEL = 0x402b25, BORDER = 0x796047, CREAM = 0xf5d9b1, AMBER = 0xffb65c };
 enum { INPUT_ROW_HEIGHT = 31 };
 
 static struct {
@@ -38,10 +38,9 @@ void modula_midi_channel_view_sync(uint8_t channel) {
 }
 
 static void toggle_devices(lv_event_t *event) {
-    (void)event;
     bool open = lv_obj_has_flag(midi_view.popup, LV_OBJ_FLAG_HIDDEN);
+    header_popup(lv_event_get_target(event), open ? midi_view.popup : NULL);
     if (open) {
-        lv_obj_move_foreground(midi_view.popup);
         lv_obj_remove_flag(midi_view.popup, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(midi_view.popup, LV_OBJ_FLAG_HIDDEN);

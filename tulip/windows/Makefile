@@ -120,11 +120,11 @@ $(BUILD)/win_miniaudio.c: ../../amy/src/libminiaudio-audio.c win_miniaudio.patch
 	$(Q)git -C ../.. apply --unidiff-zero --ignore-space-change --directory="$(patsubst $(abspath ../..)/%,%,$(abspath $(dir $@)))" tulip/windows/win_miniaudio.patch
 	$(Q)mv -f "$@.next" "$@"
 
-# Always inspect Git, but only recompile main when identity actually changes.
+# Recompile the CLI and About panel when the build identity changes.
 .PHONY: modula_identity_force
 modula_identity_force:
 
 $(HEADER_BUILD)/build_identity.h: modula_identity_force
 	$(Q)$(PYTHON) ../../tools/build_identity.py --output $(HEADER_BUILD) --configuration $(IDENTITY_CONFIGURATION)
 
-$(MAIN_OBJ): $(HEADER_BUILD)/build_identity.h
+$(MAIN_OBJ) $(BUILD)/tulip/shared/modula_ui/header.o: $(HEADER_BUILD)/build_identity.h

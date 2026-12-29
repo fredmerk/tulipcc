@@ -374,6 +374,7 @@ static void update_selector(bool directory_changed) {
 }
 
 static void close_dialog(void) {
+    if (lv_dropdown_is_open(view.user)) lv_dropdown_close(view.user);
     lv_obj_t *shield = lv_obj_get_parent(view.dialog);
     lv_obj_add_flag(shield, LV_OBJ_FLAG_HIDDEN);
     lv_obj_delete_async(shield);
@@ -485,6 +486,11 @@ static void finish_search(lv_event_t *event) {
 static void user_action(lv_event_t *event);
 
 static void search_panel(lv_event_t *event) {
+    if (lv_event_get_code(event) == LV_EVENT_LEAVE) {
+        // An outside press cancels the preview, unlike a list selection.
+        lv_dropdown_set_selected(view.bar.preset, view.index);
+        return;
+    }
     if (lv_event_get_code(event) == LV_EVENT_CANCEL) {
         if (view.search) {
             lv_obj_add_flag(view.search, LV_OBJ_FLAG_HIDDEN);
@@ -566,6 +572,7 @@ static void user_action(lv_event_t *event) {
     lv_obj_remove_style_all(shield);
     lv_obj_remove_flag(shield, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(shield, 1024, 600);
+    lv_obj_add_event_cb(shield, dialog_action, LV_EVENT_CLICKED, NULL);
     view.dialog = lv_obj_create(shield);
     header_box_style(view.dialog, BACKGROUND, BORDER);
     lv_obj_set_pos(view.dialog, 0, 64);
@@ -654,6 +661,7 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     lv_obj_add_event_cb(view.bar.plus, preset_input, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(view.bar.preset, search_panel, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(view.bar.preset, search_panel, LV_EVENT_CANCEL, NULL);
+    lv_obj_add_event_cb(view.bar.preset, search_panel, LV_EVENT_LEAVE, NULL);
     lv_obj_add_event_cb(view.bar.preset, preset_input, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(view.bar.master.slider, master_input, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(view.bar.master.slider, master_input, LV_EVENT_PRESSING, NULL);
@@ -661,16 +669,16 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     lv_obj_add_event_cb(view.bar.master.slider, master_input, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_event_cb(view.bar.restore_volume, master_reset, LV_EVENT_CLICKED, NULL);
     if (!tone_row(screen, false, 76) || !tone_row(screen, true, 324)) return false;
-    view.ready = header_label(screen, "READY", 470, 570, &lv_font_montserrat_18, AMBER);
+    view.ready = header_label(screen, "READY", 550, 570, &lv_font_montserrat_18, AMBER);
     if (!view.ready) return false;
-    lv_obj_set_width(view.ready, 192);
+    lv_obj_set_width(view.ready, 94);
     lv_obj_set_style_text_align(view.ready, LV_TEXT_ALIGN_CENTER, 0);
     view.status = header_label(screen, "Waiting for instrument", 16, 572, &lv_font_montserrat_18, MUTED_CREAM);
-    view.edited = header_label(screen, "", 848, 572, &lv_font_montserrat_18, MUTED_CREAM);
+    view.edited = header_label(screen, "", 460, 574, &lv_font_montserrat_12, MUTED_CREAM);
     if (!view.status || !view.edited) return false;
     lv_obj_set_width(view.status, 448);
     lv_label_set_long_mode(view.status, LV_LABEL_LONG_CLIP);
-    lv_obj_set_width(view.edited, 160);
+    lv_obj_set_width(view.edited, 88);
     lv_obj_set_style_text_align(view.edited, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_add_state(view.bar.preset, LV_STATE_DISABLED);
     for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {

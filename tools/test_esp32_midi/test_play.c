@@ -300,6 +300,22 @@ static void check_pointer(void) {
     lv_obj_update_layout(lv_screen_active());
     lv_obj_t *selector = lv_indev_search_obj(lv_screen_active(), &location);
     assert(selector && lv_obj_check_type(selector, &lv_dropdown_class));
+    lv_point_t corner = {960, 580};
+    lv_obj_t *version = lv_indev_search_obj(lv_screen_active(), &corner);
+    assert(version && lv_obj_check_type(version, &lv_label_class));
+    assert(!strncmp(lv_label_get_text(version), "MODULA v", 8));
+    lv_area_t stop_area, version_area;
+    lv_obj_get_click_area(stop_label, &stop_area);
+    lv_obj_get_click_area(version, &version_area);
+    assert(stop_area.x2 < version_area.x1);
+    point(input, 960, 580, true);
+    point(input, 960, 580, false);
+    lv_obj_update_layout(lv_screen_active());
+    point(input, 426, 30, true); // Dismiss only, even if held on +.
+    lv_tick_inc(600);
+    point(input, 426, 30, true);
+    point(input, 426, 30, false);
+    assert(!modula_noju_view_loading() && !play_stopping());
     chord();
     point(input, 426, 30, true);
     lv_indev_reset(input, NULL);

@@ -33,5 +33,7 @@ lv_obj_t *header_field(lv_obj_t *screen, const char *text, int32_t x, int32_t wi
 lv_obj_t *header_slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width);
 void header_box_style(lv_obj_t *obj, uint32_t background, uint32_t border);
 void header_dropdown_list(lv_obj_t *dropdown);
+/* An outside tap dismisses the panel without operating the control below. */
+void header_popup(lv_obj_t *trigger, lv_obj_t *panel);
 
 #endif

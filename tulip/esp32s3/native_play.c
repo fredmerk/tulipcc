@@ -250,7 +250,7 @@ bool play_create_ui(void) {
     if (!modula_noju_view_create(screen, &button, &selector, play_panic, native_ui_set_loading) ||
         !modula_midi_input_view_create(screen, button, selector, refresh, select_input, select_channel))
         return false;
-    stop_label = header_label(screen, "Starting...", 674, 570, &lv_font_montserrat_18, AMBER);
+    stop_label = header_label(screen, "Starting...", 654, 570, &lv_font_montserrat_18, AMBER);
     if (!stop_label) return false;
     lv_obj_add_flag(stop_label, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(stop_label, 8);
