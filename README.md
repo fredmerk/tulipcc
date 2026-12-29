@@ -2,85 +2,71 @@
 
 *Technical underneath. Musical on the surface.*
 
-Modula is an independent, unofficial firmware project derived from the
-[Tulip Creative Computer](https://github.com/shorepine/tulipcc), created by Brian
-Whitman and contributors. Tulip brings synthesis, graphics and programming
-together in a compact creative computer. Modula takes that foundation in a
-different direction, toward a dedicated electronic instrument.
+Modula turns the Tulip Creative Computer into a hands-on electronic instrument and runs on Windows too.
+Its first synth, **NOJU**, puts six voices, two layers of sound and 24 controls on one screen.
+Hold a chord on your MIDI keyboard, sweep the filter and switch sounds without lifting your fingers.
 
-Modula grew out of a personal interest in embedded
-engineering, electronic music and the creative
-possibilities of constrained hardware.
+![NOJU on a Tulip R11 with a MIDI keyboard in the foreground](docs/design/modula-noju.webp)
 
-## Philosophy
+[Build and play on Windows](docs/WINDOWS.md#build-and-run) · [R11 hardware status](#playing-on-the-r11) · [Build an instrument](docs/INSTRUMENTS.md) · [Roadmap](ROADMAP.md)
 
-Music comes first. We value sound character over feature count and work on
-reliability before adding capabilities. A simple architecture with one active
-instrument at a time makes efficient use of limited memory and processing
-power.
+## Play NOJU
 
-The design draws on electronic instruments of the 1970s and 1980s, retro
-computing and industrial design. Hardware limitations help shape the sound and
-the controls. The aim is a simple, immediate interface with a character of its own.
+Start with **Low Tide**. Play a bass line, then turn down the upper tone until only the deep sine wave remains.
+Bring it back in as the pattern repeats. Switch to **Amber String**, hold a chord and listen to the two layers drift against each other.
 
-Today Modula is for embedded developers, synthesizer enthusiasts, hardware
-hackers, DIY musicians and open-source enthusiasts who enjoy working close to
-the hardware. In time, we want adventurous musicians to be able to play it
-without learning to program.
+Each row on the screen is a complete tone. Start on the left with a sine, triangle or pulse wave.
+Move across to mix the two tones, place them in stereo and shape their brightness.
+On the right, set how quickly each tone rises and how long it lingers when you let go.
 
-## Technical direction
+| What you can do | How it works |
+| --- | --- |
+| Play up to six notes at once | Use velocity and the sustain pedal to shape a phrase. |
+| Change sounds mid-phrase | Step through presets, search by name or number, or send MIDI Program Change. |
+| Keep a sound you like | Choose from 16 original sounds and save your own variations in 64 user slots. The bank has 128 positions in all. |
+| Stop a stuck note | Tap **PANIC** to silence the voices and keep your sound ready to play. |
 
-Modula uses native C with statically linked instrument modules.
-Both native builds use AMY for synthesis and LVGL for graphics.
-The first instrument is provisionally named NOJU. Windows runs as a
-standalone application with SDL2.
-The ESP32-S3 firmware uses ESP-IDF and LittleFS. Clean builds and runtime
-dependency checks confirmed that native Windows x86-64 and ESP32-S3
-TULIP4_R11 are independent of MicroPython and TinyCC. AMY is the sole project
-submodule. Host CPython remains part of the build and test tooling.
-[Instrument module API](docs/MODULA_MODULES.md)
-[Retirement validation](docs/MICROPYTHON_RETIREMENT_E5_RESULTS.md)
+## The sound of AMY
 
-## Development status and hardware
+[AMY](https://github.com/shorepine/amy) generates the sound as you play. A pair of simple waves, tuned a little apart,
+can make a chord shimmer. Give one a sharp attack and let the other swell slowly, and the same keystroke
+becomes a pluck that opens into a pad.
 
-[Modula 1.0.0](ROADMAP.md#release-contract-and-remaining-work) requires acceptance on both native targets. TULIP4_R11 is the product and real-time reference. Windows x86-64 is a supported release target and development simulator. Windows has a [NOJU user bank](docs/WINDOWS.md#noju-user-sounds-preset-001-accepted) and manual MIDI selection. Live recall, Program Change and persistent MIDI preferences remain release work.
-The tested R11 setup has conditional acceptance for development use. Full
-hardware qualification is still pending. Modula's R11 firmware keeps audio
-disabled by default. Audio was enabled for supervised testing.
-[R11 validation](docs/M1_012B3C2C_VALIDATION.md#conditional-development-acceptance-and-consolidation-review) ·
-[Remaining qualification work](docs/TECHNICAL_DEBT.md#r11-hardware-qualification-and-activation)
+AMY can also play samples and use one wave to change the pitch of another, a technique called FM synthesis.
+That gives future instruments a much wider palette, from bell-like keys to percussion.
 
-## Build and development
+## One instrument at a time
 
-- [Native Windows x86-64 setup](docs/WINDOWS.md) and [desktop tasks](.vscode/README-desktop.md)
-- [Native ESP32-S3 TULIP4_R11 firmware build](.vscode/README-esp-idf.md)
-- [Roadmap](ROADMAP.md), [audit evidence](docs/audit/README.md) and [origin of the name](docs/ORIGIN.md)
+Modula handles the keyboard, screen, presets and audio output. Each instrument defines its own sound and controls.
+Today NOJU is built in. The goal is to make a new instrument easy to build without writing another MIDI driver or preset manager.
 
-Legacy Tulip builds, including Linux, macOS, WASM, AMYboard, VCV Rack and
-other ESP32-S3 boards, are retired from the supported Modula build paths.
-Their source revisions and build inputs are recorded in the
-[historical build manifest](docs/LEGACY_TULIP_BUILD_MANIFEST.md).
+```mermaid
+flowchart LR
+    K[MIDI keyboard] --> M[Modula]
+    T[Touch or mouse] --> M
+    P[Preset bank] <--> M
+    M --> N[NOJU]
+    N --> A[AMY]
+    A --> S[Stereo out]
+```
 
-## Credits and licenses
+## From Tulip to Modula
 
-Modula builds on Tulip, [AMY](https://github.com/shorepine/amy),
-[LVGL](https://github.com/lvgl/lvgl), [ESP-IDF](https://github.com/espressif/esp-idf),
-[MicroPython](https://github.com/micropython/micropython) and other contributors'
-work. Existing copyright, attribution, license and distribution obligations
-apply.
-[Credits](CREDITS.md) · [Original license](LICENSE) · [Component licenses](LICENSES/README.md) ·
-[Third-party notices](THIRD_PARTY_NOTICES.md) · [License inventory](docs/audit/LICENSE_AUDIT.md)
+Brian Whitman and the contributors to the [Tulip Creative Computer](https://github.com/shorepine/tulipcc)
+brought music, graphics and programming together on a small computer. Modula is an independent, unofficial project
+built on their work.
 
-NOJU is the provisional name of Modula's first native instrument. Modula
-develops its own instrument identity and sounds on the Tulip and AMY
-foundation. Its releases are intended to carry original or expressly licensed
-assets with their attribution. The native builds include four original sounds
-and exclude the inherited Juno factory bank. Verification
-of the final source and binary packages remains a release prerequisite.
-[Preset contribution policy](CONTRIBUTING.md) ·
-[Preset provenance and validation](docs/NOJU_001B1_RESULTS.md)
+The inspiration comes from the synths of the 1970s and 1980s. You could leave one hand on the keys and reach
+for a control with the other. That gesture guides the design of Modula, from the single-screen layout to the
+priority we give sound and MIDI when the instrument is busy.
 
-## Installation and risks
+## Playing on the R11
+
+**Development hardware only.** The [R11 prototype](https://github.com/fredmerk/tulipcc/issues/30) accepts a MIDI keyboard through **MIDI IN (TRS)** or a compatible USB MIDI controller through **USB-KEY**, one input at a time.
+The prototype runs on a prepared TULIP4_R11. The current prototype expects a 1024 × 600 touchscreen configuration.
+Stock boards may differ. Hardware qualification is ongoing and the default development build keeps audio off.
+
+### Installation and risks
 
 Current app-only board tests use a prepared lab device. [Standalone installation](https://github.com/fredmerk/tulipcc/issues/13) and verified recovery remain required before release.
 
@@ -98,3 +84,42 @@ inability to restore the original firmware.
 
 [Development validation and recovery](docs/M1_012B3C2C_VALIDATION.md#on-demand-recovery) ·
 [Installation and recovery status](docs/TECHNICAL_DEBT.md#end-user-installation-and-recovery)
+
+## Build and explore
+
+- [Native Windows x86-64 setup](docs/WINDOWS.md) and [desktop tasks](.vscode/README-desktop.md)
+- [Native ESP32-S3 TULIP4_R11 firmware build](.vscode/README-esp-idf.md)
+- [Roadmap](ROADMAP.md), [audit evidence](docs/audit/README.md) and [origin of the name](docs/ORIGIN.md)
+- [Instrument guide](docs/INSTRUMENTS.md) and [module API](docs/MODULA_MODULES.md)
+- [Factory sound guide](docs/NOJU_BANK_001_RESULTS.md) and [preset contributions](CONTRIBUTING.md)
+
+<details>
+<summary>Native builds and project history</summary>
+
+Both targets use C, AMY and LVGL. Windows x86-64 uses SDL2. The ESP32-S3 build uses ESP-IDF and LittleFS.
+Instruments are statically linked. Native builds run independently of MicroPython and TinyCC.
+AMY is the sole project submodule. CPython runs build and test tools on the host.
+[Native build validation](docs/MICROPYTHON_RETIREMENT_E5_RESULTS.md)
+
+Legacy Tulip builds, including Linux, macOS, WASM, AMYboard, VCV Rack and
+other ESP32-S3 boards, are retired from the supported Modula build paths.
+Their source revisions and build inputs are recorded in the
+[historical build manifest](docs/LEGACY_TULIP_BUILD_MANIFEST.md).
+
+</details>
+
+## Credits and licenses
+
+Modula builds on Tulip, [AMY](https://github.com/shorepine/amy),
+[LVGL](https://github.com/lvgl/lvgl), [ESP-IDF](https://github.com/espressif/esp-idf),
+[MicroPython](https://github.com/micropython/micropython) and other contributors'
+work. Existing copyright, attribution, license and distribution obligations
+apply.
+[Credits](CREDITS.md) · [Original license](LICENSE) · [Component licenses](LICENSES/README.md) ·
+[Third-party notices](THIRD_PARTY_NOTICES.md) · [License inventory](docs/audit/LICENSE_AUDIT.md)
+
+NOJU is a working name. The native builds use [original sounds](docs/NOJU_BANK_001_RESULTS.md) and exclude the inherited Juno factory bank.
+Final source and binary packages still require provenance and redistribution checks.
+[Sound provenance](docs/NOJU_001B1_RESULTS.md)
+
+*Cover illustration adapted with ChatGPT from two photographs of the working R11 prototype by Fred Merk. Illustration © 2026 Fred Merk, licensed under the [MIT License](LICENSE).*
