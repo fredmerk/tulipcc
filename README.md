@@ -53,6 +53,16 @@ flowchart TB
 The solid lines show how NOJU works today. Dotted lines show where future instruments could fit.
 Only one instrument plays at a time.
 
+### Playing other instruments
+
+Sometimes the sound you want is already sitting next to you on the desk.
+After 1.0.0, we’d like to explore two small MIDI tools for Modula.
+
+- **A simple step sequencer** to send a repeating bass line to an external synth through the R11’s TRS MIDI output.
+- **A small MIDI control surface** with just a few on-screen knobs or sliders for the controls you reach for most.
+
+In either case, Modula would send the notes or control changes. The other instrument would make the sound.
+
 ## Small is beautiful
 
 We have a soft spot for little keyboards. The ones with a handful of switches,
