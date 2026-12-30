@@ -39,6 +39,15 @@ FILES = {
 }
 BLANK = "blank-only"
 UPGRADE = "tulip-app-only"
+# #34 uses the clean #33 build. Keep the #22 candidates byte-for-byte unchanged.
+WRITES_REV = "63187e2dabbe87d04b258ebe9b8ef44415db6d91"
+WRITES_SDK = "fce0cf7436d823320f31d19bb41507ce4940a4072f85f87be87ef0c3ecf1929f"
+WRITES_ELF = "12ab8e1bfba42fd3b1ffd56288326e026b22c7e2370143d9d5c63cfb67229e16"
+WRITES_FILES = {
+    **FILES,
+    APP: (1309008, "708ad9dfff40cb4334ee6b0993f181e62165b32c20774f27429ef042e2a5681f"),
+    LOADER: (18352, "7614b3278683f151a497e1df3dd329d77ba38af6f10b56d8853257e95bb777b4"),
+}
 NOTICE = """Development candidate at your own risk. No installation authorized.
 A failed update or restore can lose files or prevent boot. Verify independent
 same-board backups, current user exports and ROM recovery before any future use.
@@ -74,7 +83,7 @@ def extent(start, size, limit):
     return [start, end]
 
 
-def manifest(kind):
+def manifest(kind, *, writes=False):
     # Generate the only permitted plans from the trusted CSV, never from package paths.
     table = PartitionTable.from_csv((ESP / "boards/N32R8/tulip-partitions-32MB.csv").read_text())
     table.verify()
@@ -83,12 +92,13 @@ def manifest(kind):
     regions.update(bootloader=[0, 0x8000], table=[0x8000, 0x9000])
     slots = {s: regions[s] for s in ("ota_0", "ota_1")}
     check(kind in GUIDE, "unknown package")
+    check(not writes or kind == BLANK, "Writes requires blank-only")
     roles = ({TABLE: "table", OTA: "otadata", "system.bin": "system", "vfs.bin": "vfs",
               APP: "ota_0", LOADER: "bootloader"} if kind == BLANK else {APP: "inactive-only"})
     files = {}
     occupied = []
     for name, role in roles.items():
-        size, digest = FILES[name]
+        size, digest = (WRITES_FILES if writes else FILES)[name]
         allowed = {role: regions[role]} if kind == BLANK else slots
         spans = {key: extent(bounds[0], size, bounds[1]) for key, bounds in allowed.items()}
         for start, end in spans.values():
@@ -100,9 +110,12 @@ def manifest(kind):
                 original_allowlist=[], selection="unresolved" if kind == UPGRADE else "blank proof required",
                 target="TULIP4_R11 ESP32-S3 rev 0.2, 32 MiB octal flash, 16 MiB octal PSRAM",
                 security="unsecured lab profile only, ordinary ROM recovery required, see #13",
-                version="0.0.0-dev", firmware_git=REV, tracked_dirty=False,
-                workspace_dirty="untracked editor settings", profile="BACKGROUND_ONLY audio/validation/qualification off",
-                sdkconfig_sha256=SDK, elf_sha256=ELF, table_sha256=FILES[TABLE][1],
+                version="0.0.0-dev", firmware_git=WRITES_REV if writes else REV, tracked_dirty=False,
+                workspace_dirty=False if writes else "untracked editor settings",
+                profile=("WRITES DIRECT_PSRAM audio on, validation/qualification off" if writes
+                         else "BACKGROUND_ONLY audio/validation/qualification off"),
+                sdkconfig_sha256=WRITES_SDK if writes else SDK, elf_sha256=WRITES_ELF if writes else ELF,
+                table_sha256=FILES[TABLE][1],
                 idf="v5.4.1 4c2820d377d1375e787bcef612f0c32c1427d183", gcc="esp-14.2.0_20241119",
                 amy="a3bd14b6c6594ac01ee075e30e07c511bb89c471", esptool="4.14.0",
                 dependencies="tulip/esp32s3/dependencies.lock at firmware_git",
@@ -112,8 +125,8 @@ def manifest(kind):
                 files=files)
 
 
-def metadata(kind):
-    return {"manifest.json": (json.dumps(manifest(kind), indent=2) + "\n").encode(),
+def metadata(kind, *, writes=False):
+    return {"manifest.json": (json.dumps(manifest(kind, writes=writes), indent=2) + "\n").encode(),
             "README.txt": (NOTICE + GUIDE[kind]).encode()}
 
 
@@ -126,15 +139,16 @@ def inspect_image(path):
     check(image.append_digest and image.stored_digest == image.calc_digest, "image digest")
 
 
-def verify(folder, kind):
-    meta = metadata(kind)
-    names = set(FILES) if kind == BLANK else {APP}
+def verify(folder, kind, *, writes=False):
+    meta = metadata(kind, writes=writes)
+    inventory = WRITES_FILES if writes else FILES
+    names = set(inventory) if kind == BLANK else {APP}
     check(not folder.is_symlink() and {p.name for p in folder.iterdir()} == names | meta.keys(),
           "missing or unexpected file")
     for name in sorted(names | meta.keys()):
         path = folder / name
         check(path.is_file() and not path.is_symlink(), name)
-        size = len(meta[name]) if name in meta else FILES[name][0]
+        size = len(meta[name]) if name in meta else inventory[name][0]
         check(path.stat().st_size == size, "length " + name)
         data = path.read_bytes()
         if name in meta:
@@ -144,12 +158,15 @@ def verify(folder, kind):
         if name in (LOADER, APP):
             inspect_image(path)
             if name == APP:
-                check(data[176:208].hex() == ELF, "app descriptor ELF identity")
+                check(data[176:208].hex() == (WRITES_ELF if writes else ELF), "app descriptor ELF identity")
+                if writes:
+                    check(b"WRITES\n" + WRITES_REV[:12].encode() + b"\n1024 x 600" in data,
+                          "embedded Writes revision")
         elif name == TABLE:
             PartitionTable.from_binary(data).verify()
         elif name == OTA:
             check(data == b"\xff" * size, "initial OTA records")
-        check(sha(data) == FILES[name][1], "unreviewed bytes " + name)
+        check(sha(data) == inventory[name][1], "unreviewed bytes " + name)
 
 
 def fixture(work):
@@ -168,24 +185,31 @@ def fixture(work):
     return exe
 
 
-def prepare(root, exe):
-    for name, digest in (("sdkconfig", SDK), ("modula.elf", ELF)):
-        check(sha((BUILD / name).read_bytes()) == digest, name)
-    cache = (BUILD / "CMakeCache.txt").read_text().splitlines()
-    for setting in ("NATIVE:BOOL=ON", "NATIVE_AUDIO:BOOL=OFF", "NATIVE_VALIDATION:BOOL=OFF",
-                    "NATIVE_QUALIFICATION:BOOL=OFF", "NATIVE_SCANOUT:STRING=BACKGROUND_ONLY"):
+def prepare(root, exe, *, writes=False):
+    build = BUILD.parent / "play-writes" if writes else BUILD
+    for name, digest in (("sdkconfig", WRITES_SDK if writes else SDK),
+                         ("modula.elf", WRITES_ELF if writes else ELF)):
+        check(sha((build / name).read_bytes()) == digest, name)
+    cache = (build / "CMakeCache.txt").read_text().splitlines()
+    settings = ("NATIVE_AUDIO:BOOL=OFF", "NATIVE_SCANOUT:STRING=BACKGROUND_ONLY")
+    if writes:
+        check("MICROPY_BOARD:UNINITIALIZED=TULIP4_R11" in cache, "board")
+        settings = ("NATIVE_AUDIO:BOOL=ON", "NATIVE_SCANOUT:STRING=DIRECT_PSRAM",
+                    "PLAYABLE:UNINITIALIZED=WRITES")
+    for setting in ("NATIVE:BOOL=ON", "NATIVE_VALIDATION:BOOL=OFF",
+                    "NATIVE_QUALIFICATION:BOOL=OFF", *settings):
         check("MODULA_" + setting in cache, setting)
-    for kind in GUIDE:
+    for kind in ([BLANK] if writes else GUIDE):
         folder = root / kind
         folder.mkdir(parents=True)
-        shutil.copyfile(BUILD / APP, folder / APP)
+        shutil.copyfile(build / APP, folder / APP)
         if kind == BLANK:
-            for path in (BUILD / "bootloader" / LOADER, BUILD / "partition_table" / TABLE, BUILD / OTA):
+            for path in (build / "bootloader" / LOADER, build / "partition_table" / TABLE, build / OTA):
                 shutil.copyfile(path, folder / path.name)
             subprocess.run([exe, "--empty"], cwd=folder, check=True)
-        for name, data in metadata(kind).items():
+        for name, data in metadata(kind, writes=writes).items():
             (folder / name).write_bytes(data)
-        verify(folder, kind)
+        verify(folder, kind, writes=writes)
 
 
 def main():
