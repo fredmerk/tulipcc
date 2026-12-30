@@ -314,6 +314,10 @@ static void message(void *ctx, modula_midi_source src, const uint8_t *data, size
                                     (src == MODULA_MIDI_USB && command.token));
     if (accept) ++counts.received;
     mailbox_leave();
+#ifdef NOJU_SOUND_TRIAL
+    extern void sound_probe_midi(const uint8_t *data);
+    if (accept && length == 3 && (data[0] & 15) == 0) sound_probe_midi(data);
+#endif
     if (accept && native_ui_fault() == ESP_OK)
         route_voice_message(data, length, channel, owner_program);
 }

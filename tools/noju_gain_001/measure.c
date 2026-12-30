@@ -123,6 +123,7 @@ static void measure(bool held, bool early, FILE *pcm) {
     if (pcm) assert(fwrite(samples, sizeof(*samples), SAMPLE_COUNT, pcm) == SAMPLE_COUNT);
 }
 
+#ifndef NOJU_SOUND_DRIVER
 // Original NOJU comparison phrase. Times are exact engine blocks.
 static void audition(FILE *pcm) {
     static const struct {
@@ -236,3 +237,4 @@ int main(int argc, char **argv) {
     CloseHandle(wake);
     return 0;
 }
+#endif

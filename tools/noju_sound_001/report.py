@@ -1,0 +1,53 @@
+"""Summarize three private Hold STOP logs. Never publish raw UART data."""
+from pathlib import Path
+import re
+import sys
+
+
+def fields(log, prefix):
+    lines = [line for line in log.splitlines() if line.startswith(prefix + " ")]
+    if len(lines) != 1:
+        raise ValueError(f"Expected one {prefix} record")
+    return {key: int(value) for key, value in re.findall(r"(\w+)=(-?\d+)", lines[0])}
+
+
+def trial(log, name):
+    info = fields(log, "Sound " + name)
+    if info["notes"] != 6 or info["complete"] != 1 or not 9500000 <= info["window_us"] <= 10500000:
+        raise ValueError("Expected a ten-second six-note hold on channel 1")
+    if ("Play exit reason=hold-stop ui=0 panel=0 touch=0 audio=0 recovery=0 hold=1" not in log
+            or "Play end audio=1 usb=1 first_fault=0 trs=1" not in log
+            or "Play platform shutdown result=0" not in log):
+        raise ValueError("Incomplete or faulted shutdown")
+    midi = fields(log, "Play MIDI")
+    block = fields(log, "Sound block")
+    if block["n"] <= 0 or info["period_us"] != 5804:
+        raise ValueError("Check block size and sample rate")
+    for key in ("core0", "core1"):
+        core = fields(log, "Sound " + key)
+        if core["n"] != block["n"]:
+            raise ValueError("Incomplete worker measurements")
+        info[key] = f"{core['sum_us']/core['n']:.1f}/{core['max_us']}"
+    return info, block, midi
+
+
+def main(paths):
+    if len(paths) != 3:
+        raise SystemExit("report.py A.log FAST24.log NOISE.log")
+    print("Profile | Blocks | CPU0/1 % | Render0 µs avg/max | Render1 µs avg/max | "
+          "Block µs avg/max | Worst margin µs | Late | Extra internal/PSRAM B | RX/drop/error/disconnect")
+    print("---|" * 9 + "---")
+    for name, path in zip(("A", "FAST24", "NOISE"), paths):
+        info, block, midi = trial(Path(path).read_text(encoding="utf-8", errors="replace"), name)
+        if name == "A":
+            baseline = info
+        cpu = "/".join(f"{100*info[k]/info['window_us']:.2f}" for k in ("cpu0", "cpu1"))
+        extra = "/".join(str(baseline[k] - info[k]) for k in ("internal", "psram"))
+        rx = "/".join(str(midi[k]) for k in ("messages", "overflows", "errors", "disconnects"))
+        print(f"{name} | {block['n']} | {cpu} | {info['core0']} | {info['core1']} | "
+              f"{block['sum_us']/block['n']:.1f}/{block['max_us']} | "
+              f"{info['period_us']-block['max_us']} | {block['late']} | {extra} | {rx}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

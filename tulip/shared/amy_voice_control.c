@@ -23,6 +23,15 @@ enum { LOCK_TIMEOUT_MS = 100 };
 
 static const amy_voice_layout *layout;
 static unsigned ramp_blocks;
+static inline unsigned duration_blocks(unsigned field) {
+#ifdef NOJU_SOUND_FAST
+    if (field == AMY_LPF_HZ || field == AMY_LPF_Q)
+        return (20u * AMY_SAMPLE_RATE + 1000 * AMY_BLOCK_SIZE - 1) / (1000 * AMY_BLOCK_SIZE);
+#else
+    (void)field;
+#endif
+    return ramp_blocks;
+}
 static const uint16_t coefficients[] = {
     [AMY_GAIN] = AMP + COEF_CONST, [AMY_LPF_HZ] = FILTER_FREQ + COEF_CONST,
     [AMY_LPF_Q] = RESONANCE, [AMY_GLIDE_HZ] = FREQ + COEF_CONST,
@@ -189,7 +198,8 @@ static void advance_ramps(void) {
             unsigned remaining = --ramps[slot][lane].remaining;
             float from = ramps[slot][lane].from;
             float to = ramps[slot][lane].to;
-            float fraction = (float)(ramp_blocks - remaining) / ramp_blocks;
+            unsigned duration = duration_blocks(slot);
+            float fraction = (float)(duration - remaining) / duration;
             // Ease through hard mute, where AMY skips the lane's renderer.
             if (slot == AMY_GAIN && from == 0) fraction *= fraction;
             else if (slot == AMY_GAIN && to == 0)
@@ -253,7 +263,7 @@ static amy_edit_result retarget(const uint16_t *oscs, const amy_voice_edit *edit
         return AMY_EDIT_OK;
     ramps[control][lane].from = from;
     ramps[control][lane].to = to;
-    ramps[control][lane].remaining = from == to ? 0 : ramp_blocks;
+    ramps[control][lane].remaining = from == to ? 0 : duration_blocks(control);
     return AMY_EDIT_OK;
 }
 
@@ -496,11 +506,16 @@ failed:
 }
 
 static void filter_target(unsigned id, bool enabled) {
+#ifdef NOJU_SOUND_24
+    const unsigned lowpass = FILTER_LPF24;
+#else
+    const unsigned lowpass = FILTER_LPF;
+#endif
     struct synthinfo *s = synth[id];
-    bool wet = s->filter_fade ? s->filter_fade < 0 : s->filter_type == FILTER_LPF;
+    bool wet = s->filter_fade ? s->filter_fade < 0 : s->filter_type == lowpass;
     bool fade = wet != enabled && s->status == SYNTH_AUDIBLE && msynth[id]->amp != 0;
     s->filter_fade = fade ? (enabled ? 1 : -1) : 0;
-    unsigned type = enabled || fade ? FILTER_LPF : FILTER_NONE;
+    unsigned type = enabled || fade ? lowpass : FILTER_NONE;
     if (type != s->filter_type) {
         struct delta d = {.osc = id, .param = FILTER_TYPE};
         d.data.i = type;

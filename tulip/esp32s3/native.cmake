@@ -173,6 +173,24 @@ if(MODULA_PLAYABLE)
         ${TULIP_SHARED_DIR}/modula_ui/noju_view.c
         ${TULIP_SHARED_DIR}/modula_ui/midi_input_view.c)
     target_sources(${COMPONENT_LIB} PRIVATE ${PLAY_SOURCES})
+    if(NOJU_SOUND_TRIAL)
+        if(NOT MODULA_PLAYABLE STREQUAL "VOLATILE" OR NOT NOJU_SOUND_TRIAL MATCHES "^(A|FAST24|NOISE)$")
+            message(FATAL_ERROR "NOJU sound trials require Volatile and A, FAST24 or NOISE")
+        endif()
+        target_sources(${COMPONENT_LIB} PRIVATE ${ROOT_DIR}/tools/noju_sound_001/probe.c)
+        set_property(SOURCE ${PORT_DIR}/native_play.c ${PORT_DIR}/native_main.c
+            ${ROOT_DIR}/tools/noju_sound_001/probe.c APPEND PROPERTY COMPILE_DEFINITIONS
+            "NOJU_SOUND_TRIAL=\"${NOJU_SOUND_TRIAL}\"")
+        target_link_libraries(${COMPONENT_LIB} INTERFACE
+            "-Wl,--wrap=amy_execute_deltas" "-Wl,--wrap=amy_render" "-Wl,--wrap=amy_fill_buffer")
+        if(NOJU_SOUND_TRIAL STREQUAL "FAST24")
+            set_property(SOURCE ${TULIP_SHARED_DIR}/amy_voice_control.c ${TULIP_SHARED_DIR}/modula/noju_module.c
+                APPEND PROPERTY COMPILE_DEFINITIONS NOJU_SOUND_FAST NOJU_SOUND_24)
+        elseif(NOJU_SOUND_TRIAL STREQUAL "NOISE")
+            set_property(SOURCE ${TULIP_SHARED_DIR}/modula/noju_module.c
+                APPEND PROPERTY COMPILE_DEFINITIONS NOJU_SOUND_NOISE=3)
+        endif()
+    endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ROOT_DIR}/VERSION")
     file(STRINGS "${ROOT_DIR}/VERSION" product_version LIMIT_COUNT 1)
     # ESP-IDF can truncate PROJECT_VER. Use the same 12 Git digits as Windows.

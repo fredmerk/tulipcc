@@ -148,6 +148,10 @@ static void own_audio(void) {
     bool audio = terminal ? native_audio_get_state() == NATIVE_AUDIO_STOPPED
                           : release_audio(amy_esp_audio_fault());
     bool trs = trs_midi_stop();
+#ifdef NOJU_SOUND_TRIAL
+    extern void sound_probe_report(void);
+    if (audio) sound_probe_report();
+#endif
     bool usb = play_usb_stop();
     printf("Play end audio=%d usb=%d first_fault=%d trs=%d main_stack_free=%u internal_heap_low=%u\n",
            audio, usb, native_audio_first_fault(), trs, (unsigned)uxTaskGetStackHighWaterMark(NULL),

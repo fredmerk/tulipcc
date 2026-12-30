@@ -1,0 +1,80 @@
+# NOJU sound trial (#35)
+
+Listening reference A is Modula 0.0.0-dev at `d23b276c`, AMY `a3bd14b6`.
+The normal builds retain the two tones, six voices, bank, parameter ranges and
+wire format. No preset contains an experimental setting. The test patches are
+overlays in the offline harness or an explicitly selected Volatile build.
+
+## Listen
+
+On Windows, build Release with `.vscode/Build-Desktop.ps1 -Configuration Release`
+then run `python -B tools/noju_sound_001/render.py` from the repository root
+with FFmpeg on PATH (tested with 8.1.1). Open
+`tulip/windows/build-standard/native/noju-sound-001`. Each number has an A
+and a B. Start with 09, then use 01 and 03 to distinguish the two changes.
+
+| Pair | Source | B only | Listen for |
+|---|---|---|---|
+| 01 | Copper | AMY LPF24 on enabled filters | Harmonics at the bottom of the sweep |
+| 02 | Copper | A-tone Q 1.00, 1.30, 1.60 vs 1.00, 1.10, 1.20 | Ringing as the filter closes |
+| 03 | Copper | Cutoff and Q smoothing 4 blocks vs 18 | Reversal and release |
+| 04 | Bass | AMY downward saw on tone A | Definition of low notes |
+| 05 | Bass | A/B levels 23/28 vs 28/21 | Body from the lower sine |
+| 06 | Pluck | AMY noise at 3% | Attack texture and gaps |
+| 07 | Pad | Same noise overlay | Air under the held chord |
+| 08 | Pad | AMY chorus level .14, delay 512 samples, .38 Hz, depth .32 | Stereo movement |
+| 09 | Copper | LPF24 and 4-block filter smoothing | Low riff, six-note chord, opening and closing |
+
+The offline driver reuses NOJU-GAIN-001 and the Windows MIDI route. Original
+notes, velocities, timing and gesture positions are identical within each pair.
+The six-note chord and the bass line use the same engine clock in all variants.
+The saw is installed only on silent oscillators. The extended Q range is an
+offline trial only. Chorus allocates AMY delay lines before playing. Its delay
+tail needs separate PANIC qualification before considering a live version.
+The noise overlay uses reserved offset 1 in each six-oscillator voice, AMY
+wave 5, a 3.2 kHz LPF, Q .70 and its own 3/150/25%/200 ms ADSR. The compile
+setting accepts 1–5 percent. Omitting it leaves the oscillator muted.
+
+The `raw` directory holds the uncompensated stereo 44.1 kHz signed PCM16 WAVs,
+with shared references reused. The gain observer checks the bus before AMY's
+output curve and counts soft, hard and rail hits. No extra saturation stage
+is used. For listening only, FFmpeg ebur128 measures integrated loudness.
+Each file gets a single constant gain toward −20 LUFS, with a common target
+reduced if either file would exceed 28000 PCM. No compressor or limiter.
+`levels.csv` records raw and final peaks, loudness, gain and file digests.
+The script checks final loudness difference, a silent last 100 ms, all 16
+factory sounds at six voices with maximum velocity, levels and normal Q range,
+cutoff extremes, sustain, live recall and PANIC across five builds.
+
+## R11 measurement protocol, pending authorization
+
+Use `.vscode/Build-Tulip.ps1 -Playable Volatile -SoundTrial A`, then
+`FAST24` or `NOISE` in place of `A`. Keep each BIN/ELF and hash before
+reusing the isolated `tulip/esp32s3/build/noju-sound-001` folder. Never use
+a lab image for qualification or distribution. Hardware writing and activation
+require separate approval.
+
+1. Use the same board, MIDI input, channel 1, master level and active UI.
+   Select Copper by touch, set Q A to 1.05 and cutoff A to 350 Hz. No earlier
+   notes. Send MIDI 38/45/53/60/64/69 at velocity 97 together and hold for
+   ten seconds. Move cutoff A from 180 to 5100 Hz and back twice at the same
+   pace. Release all six. Check silence and use Hold STOP.
+2. Capture one private UART log per trial. Run
+   `python -B tools/noju_sound_001/report.py A.log FAST24.log NOISE.log`.
+   Check 12 messages when only the six note pairs were sent. Discard any
+   run with unintended gestures, other notes, resets or transport faults.
+3. The window runs from receipt of note six to the first release. FreeRTOS
+   runtime counter deltas (ESP timer, µs) estimate scheduled CPU per pinned
+   task divided by elapsed window time. Core 0 runs the render helper and core
+   1 runs the fill task including its render half, mix and driver work. These
+   counters have context-switch granularity and can include interrupt time.
+   They do not isolate DSP instructions or total system CPU.
+4. As in native validation, wrap AMY calls with the ESP timer. Report elapsed
+   render time on each physical core separately. Whole block time spans
+   delta execution through mix, including synchronization and preemption,
+   excluding I2S output waits and initial render lock acquisition. Do not add
+   overlapping core times. Compare against 256/44100 s (5804.99 µs).
+   Late blocks are observable deadline misses, not a DMA underrun count.
+   Heap deltas compare free internal and external 8-bit memory at the trigger.
+   They exclude static storage and later peaks. Compare linker sizes separately.
+   MIDI drop/error counters cover the session. Print only after audio shutdown.
