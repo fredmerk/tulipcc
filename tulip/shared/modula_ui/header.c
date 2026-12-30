@@ -171,6 +171,7 @@ static struct {
     void (*panic)(void);
     lv_obj_t *led, *details, *counts, *ack, *version, *about;
     modula_midi_counters last;
+    modula_heap_stats (*read_heap)(void);
     unsigned color;
     uint32_t loss, activity;
     bool red, pulse, unread;
@@ -280,6 +281,14 @@ void modula_header_midi(modula_midi_input_state state, modula_midi_counters c, u
     }
 }
 
+void modula_header_set_heap_reader(modula_heap_stats (*read_heap)(void)) {
+    ui.read_heap = read_heap;
+}
+
+static unsigned tenths_mib(uint32_t bytes) {
+    return (bytes * 10ULL + 524288) / 1048576;
+}
+
 static void about(lv_event_t *event) {
     (void)event;
     if (ui.about) {
@@ -289,10 +298,21 @@ static void about(lv_event_t *event) {
         ui.about = NULL;
         return;
     }
+    modula_heap_stats h = ui.read_heap ? ui.read_heap() : (modula_heap_stats){0};
+    modula_midi_counters c = ui.last;
+    char ram[48] = "N/A\nN/A", psram[32] = "N/A";
+    if (h.internal_total)
+        lv_snprintf(ram, sizeof ram, "%u / %u KiB\n%u KiB", (unsigned)(h.internal_free / 1024),
+                    (unsigned)(h.internal_total / 1024), (unsigned)(h.internal_min / 1024));
+    if (h.psram_total) {
+        unsigned avail = tenths_mib(h.psram_free), total = tenths_mib(h.psram_total);
+        lv_snprintf(psram, sizeof psram, "%u.%u / %u.%u MiB",
+                    avail / 10, avail % 10, total / 10, total % 10);
+    }
     lv_obj_t *panel = ui.about = lv_obj_create(lv_screen_active());
     if (!panel) return;
     header_box_style(panel, BACKGROUND, BORDER);
-    lv_obj_set_size(panel, 512, 238);
+    lv_obj_set_size(panel, 620, 390);
     lv_obj_center(panel);
     header_popup(ui.version, panel);
     header_label(panel, PRODUCT, 22, 20, &lv_font_montserrat_24, AMBER);
@@ -300,10 +320,18 @@ static void about(lv_event_t *event) {
                                   &lv_font_montserrat_18, MUTED_CREAM);
     lv_obj_t *values = header_label(panel, BUILD_TARGET "\n" MODULA_CONFIGURATION
                                     "\n" MODULA_REVISION "\n1024 x 600   /   RGB332",
-                                    130, 80, &lv_font_montserrat_18, CREAM);
+                                    250, 80, &lv_font_montserrat_18, CREAM);
     lv_obj_set_style_text_line_space(keys, 10, 0);
     lv_obj_set_style_text_line_space(values, 10, 0);
-    lv_obj_t *close = header_field(panel, "Close", 374, 116);
+    keys = header_label(panel, "Internal RAM free\nMinimum RAM free\nPSRAM free\nAudio overruns\nMIDI drops / errors",
+                        22, 216, &lv_font_montserrat_18, MUTED_CREAM);
+    values = header_label(panel, "", 250, 216, &lv_font_montserrat_18, CREAM);
+    lv_label_set_text_fmt(values, "%s\n%s\nN/A\n%llu / %llu", ram, psram,
+                          (unsigned long long)c.rx_dropped + c.tx_dropped,
+                          (unsigned long long)c.rx_errors + c.tx_errors);
+    lv_obj_set_style_text_line_space(keys, 10, 0);
+    lv_obj_set_style_text_line_space(values, 10, 0);
+    lv_obj_t *close = header_field(panel, "Close", 482, 116);
     lv_obj_add_event_cb(close, about, LV_EVENT_CLICKED, NULL);
 }
 

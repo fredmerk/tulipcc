@@ -174,6 +174,12 @@ installations. The checkout generates its own AMY data.
 See [M1-010B results](M1_010B_RESULTS.md) for independent validation and
 [M1-011A results](M1_011A_RESULTS.md) for the legacy cleanup.
 
+## MODULA diagnostics
+
+Tap the MODULA version to sample diagnostics. Close and reopen to refresh. The last header sample supplies RX + TX drops and RX + TX errors separately, excluding disconnects. Opening leaves the lamp and counters intact. Individual 32-bit counters can wrap. Windows resets them at MIDI initialization. R11 Play counts input only and retains counts until reboot. Audio overruns show N/A on both targets because neither player times whole render blocks. R11 qualification times individual cores.
+
+R11 registers a byte reader with `modula_header_set_heap_reader` after header creation. ESP-IDF samples 8-bit internal and external heaps separately before panel allocation. Internal KiB truncate and PSRAM MiB round to tenths. The boot minimum sums regional low points that can occur at different times. A zero total means unavailable (N/A), including absent PSRAM. Windows supplies no ESP heap reader.
+
 ## Validation profiles
 
 From the repository root, run one profile with Windows PowerShell 5.1 and the

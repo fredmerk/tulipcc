@@ -27,6 +27,24 @@ int xSemaphoreTake(SemaphoreHandle_t s, TickType_t ticks) {
 }
 
 #include "modula_ui/noju_view.h"
+#include "esp_heap_caps.h"
+#define MALLOC_CAP_INTERNAL 4u
+#define MALLOC_CAP_8BIT 8u
+static unsigned heap_reads;
+static size_t heap_caps_get_total_size(uint32_t caps) {
+    assert(caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) ||
+           caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    ++heap_reads;
+    return caps & MALLOC_CAP_INTERNAL ? 320 * 1024 : 8 * 1048576;
+}
+static size_t heap_caps_get_free_size(uint32_t caps) {
+    return heap_caps_get_total_size(caps) / 2;
+}
+static size_t heap_caps_get_minimum_free_size(uint32_t caps) {
+    assert(caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    ++heap_reads;
+    return 0;
+}
 static void sync_at_barrier(const noju_control_snapshot *state);
 #define modula_noju_view_sync sync_at_barrier
 #include "native_play.c"
@@ -308,6 +326,7 @@ static void check_pointer(void) {
     lv_obj_get_click_area(stop_label, &stop_area);
     lv_obj_get_click_area(version, &version_area);
     assert(stop_area.x2 < version_area.x1);
+    assert(!heap_reads);
     point(input, 960, 580, true);
     point(input, 960, 580, false);
     lv_obj_update_layout(lv_screen_active());
@@ -316,6 +335,7 @@ static void check_pointer(void) {
     point(input, 426, 30, true);
     point(input, 426, 30, false);
     assert(!modula_noju_view_loading() && !play_stopping());
+    assert(heap_reads == 5);
     chord();
     point(input, 426, 30, true);
     lv_indev_reset(input, NULL);
@@ -607,7 +627,6 @@ esp_err_t modula_platform_shutdown(void) { assert(releases++ == 4); return ESP_O
 #define amy_esp_audio_fault() AMY_OK
 #define xTaskNotifyWait(a,b,c,d) ((void)(c), assert((d) == portMAX_DELAY), request_stop())
 #define uxTaskGetStackHighWaterMark(t) 0
-#define heap_caps_get_minimum_free_size(caps) 0
 #define modula_platform_ready() true
 #define modula_platform_init() ESP_OK
 #define modula_platform_cleanup_failed_startup() ESP_OK

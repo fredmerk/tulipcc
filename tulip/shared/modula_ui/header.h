@@ -21,6 +21,12 @@ typedef struct {
     uint32_t received, sent, rx_dropped, tx_dropped, rx_errors, tx_errors, disconnects;
 } modula_midi_counters;
 
+/* Bytes. A zero total means that heap is unavailable. Register after create. */
+typedef struct {
+    uint32_t internal_free, internal_total, internal_min, psram_free, psram_total;
+} modula_heap_stats;
+void modula_header_set_heap_reader(modula_heap_stats (*read_heap)(void));
+
 bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mark *mark,
                           lv_obj_t **input, lv_obj_t **channel, void (*panic)(void));
 bool modula_header_mark(const modula_mark *mark);

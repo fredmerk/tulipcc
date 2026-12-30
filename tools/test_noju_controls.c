@@ -783,6 +783,9 @@ static void led(modula_midi_input_state state, modula_midi_counters c, uint32_t 
     assert(bg[35 * H_RES + 673] == pixel);
 }
 
+static modula_heap_stats heaps;
+static modula_heap_stats injected_heap(void) { return heaps; }
+
 static void test_outside_press(void) {
     lv_obj_t *screen = lv_screen_active();
     lv_obj_update_layout(screen);
@@ -794,18 +797,36 @@ static void test_outside_press(void) {
     tap(965, 580);
     assert(visible_label(screen, "Close"));
     capture("about");
-    lv_obj_t *info = find_widget(screen, &lv_label_class, 425, 272);
+    lv_obj_t *info = find_widget(screen, &lv_label_class, 465, 196);
     assert(info && strstr(lv_label_get_text(info), "Windows x86-64\n"));
     assert(visible_label(screen, "Target\nBuild\nGit\nDisplay"));
+    assert(visible_label(screen, "Internal RAM free\nMinimum RAM free\nPSRAM free\nAudio overruns\nMIDI drops / errors"));
+    assert(visible_label(screen, "N/A\nN/A\nN/A\nN/A\n0 / 0"));
     tap(300, 272);
     assert(visible_label(screen, "Close"));
     tap(426, 30);
     assert(!visible_label(screen, "Close") && !modula_noju_view_loading());
+    modula_header_set_heap_reader(injected_heap);
+    heaps = (modula_heap_stats){0, 320 * 1024, 0, 0, 0};
     tap(965, 580);
-    tap(680, 213);
+    assert(visible_label(screen, "0 / 320 KiB\n0 KiB\nN/A\nN/A\n0 / 0"));
+    heaps = (modula_heap_stats){123 * 1024 + 511, 320 * 1024, 81 * 1024, 5963776, 8 * 1048576};
+    modula_midi_counters c = {.rx_dropped = UINT32_MAX, .tx_dropped = 7,
+                              .rx_errors = 10, .tx_errors = UINT32_MAX, .disconnects = 27};
+    led(MODULA_MIDI_ACTIVE, c, 100, 228);
+    assert(visible_label(screen, "0 / 320 KiB\n0 KiB\nN/A\nN/A\n0 / 0"));
+    tap(740, 138);
     assert(!visible_label(screen, "Close"));
-
+    tap(965, 580);
+    capture("about-simulated");
+    lv_obj_t *stats = visible_label(screen, "123 / 320 KiB\n81 KiB\n5.7 / 8.0 MiB\nN/A\n4294967302 / 4294967305");
+    assert(stats && lv_obj_get_width(stats) < 348 && lv_obj_get_height(stats) < 174);
+    tap(426, 30);
+    assert(!visible_label(screen, "Close") && bg[35 * H_RES + 673] == 228);
+    modula_header_set_heap_reader(NULL);
     tap(673, 35);
+    assert(visible_label(screen, "Acknowledge"));
+    assert(visible_label(screen, "RX drops  4294967295      Errors  10\nTX drops  7      Errors  4294967295\nDisconnects  27"));
     assert(visible_label(screen, "MIDI   /   SESSION"));
     tap(200, 580);
     assert(!visible_label(screen, "MIDI   /   SESSION"));

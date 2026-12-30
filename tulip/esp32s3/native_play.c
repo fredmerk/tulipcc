@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 
 #include "native_play.h"
+#include "esp_heap_caps.h"
 #include "native_midi_ingress.h"
 #include "native_platform.h"
 #include "native_ui.h"
@@ -245,11 +246,24 @@ static void exchange(lv_timer_t *timer) {
     if (modula_noju_view_take_request(&request)) owner_submit(&request);
 }
 
+static modula_heap_stats read_heap(void) {
+    const uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const uint32_t psram = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    return (modula_heap_stats){
+        .internal_free = heap_caps_get_free_size(internal),
+        .internal_total = heap_caps_get_total_size(internal),
+        .internal_min = heap_caps_get_minimum_free_size(internal),
+        .psram_free = heap_caps_get_free_size(psram),
+        .psram_total = heap_caps_get_total_size(psram),
+    };
+}
+
 bool play_create_ui(void) {
     lv_obj_t *screen = lv_screen_active(), *button, *selector;
     if (!modula_noju_view_create(screen, &button, &selector, play_panic, native_ui_set_loading) ||
         !modula_midi_input_view_create(screen, button, selector, refresh, select_input, select_channel))
         return false;
+    modula_header_set_heap_reader(read_heap);
     stop_label = header_label(screen, "Starting...", 654, 570, &lv_font_montserrat_18, AMBER);
     if (!stop_label) return false;
     lv_obj_add_flag(stop_label, LV_OBJ_FLAG_CLICKABLE);
