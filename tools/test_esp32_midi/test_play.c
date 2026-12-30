@@ -861,6 +861,62 @@ static void check_trs(bool missing_driver) {
     puts("PASS: TRS framing, six voices, faults, switching, silence and restart");
 }
 
+static lv_obj_t *at(int x, int y) {
+    lv_obj_update_layout(lv_screen_active());
+    return lv_indev_search_obj(lv_screen_active(), &(lv_point_t){x, y});
+}
+
+static void touch_midi(lv_indev_t *input, int x, int y) {
+    point(input, x, y, true);
+    lv_tick_inc(15);
+    point(input, x, y, false);
+}
+
+static void check_menu(void) {
+    lv_init();
+    assert(lv_display_create(1024, 600) && play_create_ui() && play_start());
+    cycle();
+    exchange(NULL);
+    lv_indev_t *input = lv_indev_create();
+    lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+    start_touch(input);
+    lv_obj_t *under = at(520, 145);
+    tap(input, 575);
+    lv_obj_t *row = at(520, 145);
+    assert(row && row != under && !lv_obj_has_flag(row, LV_OBJ_FLAG_SCROLL_ON_FOCUS));
+    touch_midi(input, 941, 82);
+    exchange(NULL);
+    assert(at(520, 145) == row && !command.hold);
+    touch_midi(input, 520, 207); // Active TRS
+    assert(at(520, 145) == under && !command.hold);
+    tap(input, 575);
+    refresh(); // Stale revision, reject synchronously.
+    touch_midi(input, 520, 145);
+    assert(at(520, 145) == row && !command.hold);
+    exchange(NULL);
+    touch_midi(input, 520, 145);
+    assert(command.hold && status.result == MODULA_MIDI_CHANGE_PENDING);
+    touch_midi(input, 520, 207);
+    assert(status.requested_port == UNASSIGNED);
+    cycle();
+    exchange(NULL);
+    assert(at(520, 145) == under && status.active_port == UNASSIGNED);
+    tap(input, 575);
+    touch_midi(input, 520, 207);
+    point(input, 426, 30, true); // Dismiss over the next-preset button.
+    point(input, 426, 30, false);
+    assert(!modula_noju_view_loading() && at(520, 145) == under);
+    touch_midi(input, 960, 580);
+    lv_obj_t *shield = at(426, 30);
+    cycle();
+    exchange(NULL);
+    assert(status.active_port == TRS_PORT && at(426, 30) == shield);
+    touch_midi(input, 426, 30);
+    assert(at(426, 30) != shield && !modula_noju_view_loading());
+    assert(play_quiesce(true) && play_drain() && trs_midi_stop());
+    puts("PASS: MIDI menu refresh, active, rejection, acknowledgement and late reply");
+}
+
 // Each invocation starts a fresh process. Only the MM record crosses boots.
 static void preference_boot(const char *test, const char *path) {
     bool blank = !strcmp(test, "blank");
@@ -948,7 +1004,14 @@ static void preference_boot(const char *test, const char *path) {
         } else {
             fail_write = error;
             int port = !strcmp(test, "cancel") ? UNASSIGNED : TRS_PORT;
-            assert(select_input(scan, port));
+            if (port == UNASSIGNED) {
+                lv_indev_t *input = lv_indev_create();
+                lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+                start_touch(input);
+                tap(input, 575);
+                touch_midi(input, 520, 145);
+                assert(status.result == MODULA_MIDI_CHANGE_PENDING);
+            } else assert(select_input(scan, port));
             play_usb_present(true, false); // Notification before acknowledgement.
             cycle();
             assert(!command.token && status.active_port == port);
@@ -1008,6 +1071,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "serial")) check_trs(false);
         else if (!strcmp(argv[1], "no_uart")) check_trs(true);
         else if (!strcmp(argv[1], "pointer")) check_pointer();
+        else if (!strcmp(argv[1], "menu")) check_menu();
         else check_stop(argv[1]);
         return 0;
     }

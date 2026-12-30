@@ -9,13 +9,16 @@
  * the lifetime of the binding. Offsets select editable oscillators within
  * each allocated voice. Trusted wire templates only, at most 96 deltas. */
 enum { AMY_EDIT_VOICES = 6, AMY_EDIT_SLOTS = 2 };
+enum { AMY_WIRE_LPF = 1, AMY_WIRE_LPF24 = 4 };
 typedef struct {
     uint8_t channel, voices, stride, offsets[AMY_EDIT_SLOTS];
-    uint16_t smooth_ms;
+    uint8_t lowpass;
+    uint16_t smooth_ms, filter_smooth_ms;
 } amy_voice_layout;
 
 // Public AMY wire waveform numbers supported by this patch editor.
-typedef enum { AMY_WIRE_SINE = 0, AMY_WIRE_PULSE = 1, AMY_WIRE_TRIANGLE = 4 } amy_wire_wave;
+typedef enum { AMY_WIRE_SINE = 0, AMY_WIRE_PULSE = 1, AMY_WIRE_TRIANGLE = 4,
+               AMY_WIRE_NOISE = 5 } amy_wire_wave; // Noise is patch-only.
 
 typedef enum {
     // Smoothed once per render block

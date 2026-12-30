@@ -86,6 +86,7 @@ def run(configuration):
                         run_with_evidence([str(play), case, record], [b"PASS: R11 MIDI preference boot"],
                                           cwd=WINDOWS, env=env)
             for case, marker in (("pointer", b"PASS: pointer navigation"),
+                                 ("menu", b"PASS: MIDI menu refresh, active, rejection, acknowledgement and late reply"),
                                  ("serial", b"PASS: TRS framing, six voices, faults, switching, silence and restart"),
                                  ("no_uart", b"PASS: TRS unavailable, explicit USB only")):
                 markers = [marker]

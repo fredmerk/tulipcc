@@ -1516,9 +1516,22 @@ static void select_midi_row(lv_obj_t *popup, const char *text) {
     lv_obj_update_layout(popup);
     lv_obj_t *label = visible_midi_label(popup, text);
     assert(label && !lv_obj_has_state(lv_obj_get_parent(label), LV_STATE_DISABLED));
+    assert(!lv_obj_has_flag(lv_obj_get_parent(label), LV_OBJ_FLAG_SCROLL_ON_FOCUS));
     lv_area_t area;
     lv_obj_get_coords(label, &area);
     click_midi_popup(area.x1 + 8, (area.y1 + area.y2) / 2);
+}
+
+static void reopen_after_ack(lv_obj_t *popup) {
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    while (!lv_obj_has_flag(popup, LV_OBJ_FLAG_HIDDEN)) {
+        assert(GetTickCount64() < deadline);
+        lv_tick_inc(100);
+        lv_timer_handler();
+        Sleep(1);
+    }
+    click_midi_popup(575, 30); // One click proves the capture layer was released.
+    assert(!lv_obj_has_flag(popup, LV_OBJ_FLAG_HIDDEN));
 }
 
 static bool render_audible(unsigned blocks) {
@@ -1592,6 +1605,10 @@ static void test_runtime_input_audio(void) {
     select_midi_row(popup, "0  Identical controller names");
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
     commit_settings();
+    reopen_after_ack(popup);
+    select_midi_row(popup, "0  Identical controller names");
+    assert(lv_obj_has_flag(popup, LV_OBJ_FLAG_HIDDEN));
+    reopen_after_ack(popup);
     wait_midi_label("Active input 0: Identical controller names");
     route_held_note(shutdown, SWITCH_HANDLE, 60);
     assert(render_audible(8));
@@ -1622,6 +1639,7 @@ static void test_runtime_input_audio(void) {
     switch_open_result = 0;
     select_midi_row(popup, "0  Identical controller names");
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 0);
+    reopen_after_ack(popup);
     wait_midi_label("Active input 0: Identical controller names");
     route_held_note(shutdown, SWITCH_HANDLE, 65);
     assert(render_audible(8));
@@ -1646,6 +1664,7 @@ static void test_runtime_input_audio(void) {
     assert(!render_audible(4));
     assert(SetEvent(switch_open_continue));
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, 1);
+    // This opening has no request of its own. A late ACK cannot dismiss it.
     wait_midi_label("Active input 1: Identical controller names");
     assert(!visible_midi_label(popup, "Switching to MIDI input 1..."));
     render_audible(200);
@@ -1657,7 +1676,10 @@ static void test_runtime_input_audio(void) {
     expect_rx(shutdown);
     tulip_win_midi_drain();
     wait_input_change(MODULA_MIDI_CHANGE_APPLIED, -1);
+    reopen_after_ack(popup);
     wait_midi_label("MIDI input unassigned");
+    select_midi_row(popup, "Unassigned");
+    assert(lv_obj_has_flag(popup, LV_OBJ_FLAG_HIDDEN));
     render_audible(200);
     assert(!render_audible(4));
     win_midi_stop();

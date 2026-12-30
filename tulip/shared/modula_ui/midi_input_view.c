@@ -3,7 +3,7 @@
 #include "header.h"
 #include <string.h>
 
-enum { INPUT_ROW_HEIGHT = 31 };
+enum { INPUT_ROW_HEIGHT = 31, NO_CLOSE = -2 }; // -1 selects Unassigned.
 
 static struct {
     lv_obj_t *header, *popup, *active, *feedback, *scroll, *notice, *refresh_button, *refresh_label;
@@ -17,6 +17,7 @@ static struct {
     uint32_t revision;
     modula_midi_change_status change;
     bool refreshing, pending;
+    int close_port;
 } midi_view;
 
 static unsigned channel_option(uint8_t channel) {
@@ -37,13 +38,18 @@ void modula_midi_channel_view_sync(uint8_t channel) {
     lv_dropdown_set_selected(midi_view.channel, channel_option(channel));
 }
 
+static void close_devices(void) {
+    midi_view.close_port = NO_CLOSE;
+    header_popup(lv_obj_get_parent(midi_view.header), NULL);
+    lv_obj_add_flag(midi_view.popup, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void toggle_devices(lv_event_t *event) {
-    bool open = lv_obj_has_flag(midi_view.popup, LV_OBJ_FLAG_HIDDEN);
-    header_popup(lv_event_get_target(event), open ? midi_view.popup : NULL);
-    if (open) {
+    if (lv_obj_has_flag(midi_view.popup, LV_OBJ_FLAG_HIDDEN)) {
+        header_popup(lv_event_get_target(event), midi_view.popup);
         lv_obj_remove_flag(midi_view.popup, LV_OBJ_FLAG_HIDDEN);
     } else {
-        lv_obj_add_flag(midi_view.popup, LV_OBJ_FLAG_HIDDEN);
+        close_devices();
     }
 }
 
@@ -111,15 +117,19 @@ static void show_change(modula_midi_change_result result, int port, bool oversiz
 
 static void request_input(lv_event_t *event) {
     unsigned row = (uintptr_t)lv_event_get_user_data(event);
-    if (lv_obj_has_state(lv_event_get_target(event), LV_STATE_DISABLED)) return;
+    if (midi_view.pending || lv_obj_has_flag(midi_view.popup, LV_OBJ_FLAG_HIDDEN) ||
+        lv_obj_has_state(lv_event_get_target(event), LV_STATE_DISABLED)) return;
     int port = (int)row - 1;
-    if (row_is_active(port) && (port >= 0 || !midi_view.change.preferred[0])) return;
+    if (row_is_active(port) && (port >= 0 || !midi_view.change.preferred[0])) {
+        close_devices();
+        return;
+    }
     if (!midi_view.select_input(midi_view.revision, port)) {
         lv_label_set_text_static(midi_view.feedback, "MIDI selection is busy or unavailable. Try again.");
         return;
     }
     midi_view.pending = true;
-    show_change(MODULA_MIDI_CHANGE_PENDING, port, false);
+    midi_view.close_port = port;
     update_actions();
 }
 
@@ -133,6 +143,7 @@ static lv_obj_t *input_row(unsigned index) {
         return NULL;
     }
     midi_view.rows[index] = row;
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
     lv_obj_remove_style_all(row);
     lv_obj_set_pos(row, 0, index * INPUT_ROW_HEIGHT);
     lv_obj_set_size(row, 512, INPUT_ROW_HEIGHT - 2);
@@ -141,7 +152,6 @@ static lv_obj_t *input_row(unsigned index) {
     lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(row, LV_OPA_60, LV_STATE_CHECKED);
     lv_obj_set_style_text_color(row, lv_color_hex(CREAM), 0);
-    lv_obj_set_style_text_color(row, lv_color_hex(BORDER), LV_STATE_DISABLED);
     lv_obj_align(label, LV_ALIGN_LEFT_MID, 8, 0);
     lv_obj_set_width(label, 496);
     lv_obj_set_height(label, 22);
@@ -162,6 +172,7 @@ static void show_devices(const modula_midi_inputs *inputs, bool ready) {
         lv_label_set_text_fmt(lv_obj_get_child(row, 0), "%u  %s", i - 1, name[0] ? name : "Unavailable");
         midi_view.selectable[i] = name[0] && inputs->total <= MODULA_MIDI_INPUT_LIMIT &&
                                   !(inputs->blocked & (UINT32_C(1) << (i - 1)));
+        lv_obj_set_style_text_color(row, lv_color_hex(midi_view.selectable[i] ? CREAM : BORDER), 0);
         lv_obj_remove_flag(row, LV_OBJ_FLAG_HIDDEN);
     }
     for (unsigned i = shown + 1; i <= MODULA_MIDI_INPUT_LIMIT && midi_view.rows[i]; ++i)
@@ -182,6 +193,7 @@ bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t 
                                    bool (*refresh)(void), bool (*select_input)(uint32_t, int),
                                    void (*select_channel)(unsigned)) {
     memset(&midi_view, 0, sizeof(midi_view));
+    midi_view.close_port = NO_CLOSE;
     midi_view.change.active_port = -1;
     midi_view.request_refresh = refresh;
     midi_view.select_input = select_input;
@@ -228,6 +240,7 @@ bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t 
     lv_obj_set_width(midi_view.feedback, 524);
     lv_obj_set_style_text_color(midi_view.feedback, lv_color_hex(AMBER), 0);
     lv_obj_remove_style_all(midi_view.refresh_button);
+    lv_obj_remove_flag(midi_view.refresh_button, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
     lv_obj_set_pos(midi_view.refresh_button, 430, 9);
     lv_obj_set_size(midi_view.refresh_button, 106, 32);
     lv_obj_set_style_bg_color(midi_view.refresh_button, lv_color_hex(BORDER), 0);
@@ -273,6 +286,13 @@ void modula_midi_input_view_sync(const modula_midi_inputs *inputs,
                             pending != midi_view.pending || status->result != midi_view.change.result ||
                             status->requested_port != midi_view.change.requested_port;
     int port = status->active_port;
+    if (!pending && midi_view.close_port != NO_CLOSE) {
+        if (status->result == MODULA_MIDI_CHANGE_APPLIED && !status->settings_failed &&
+            status->requested_port == port && midi_view.close_port == port &&
+            status->active_state == (port < 0 ? MODULA_MIDI_UNASSIGNED : MODULA_MIDI_ACTIVE))
+            close_devices();
+        midi_view.close_port = NO_CLOSE;
+    }
     if (active_changed || (updated && status->active_state == MODULA_MIDI_ACTIVE)) {
         switch (status->active_state) {
         case MODULA_MIDI_ACTIVE:

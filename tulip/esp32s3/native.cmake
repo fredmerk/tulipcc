@@ -184,7 +184,7 @@ if(MODULA_PLAYABLE)
         target_link_libraries(${COMPONENT_LIB} INTERFACE
             "-Wl,--wrap=amy_execute_deltas" "-Wl,--wrap=amy_render" "-Wl,--wrap=amy_fill_buffer")
         if(NOJU_SOUND_TRIAL STREQUAL "FAST24")
-            set_property(SOURCE ${TULIP_SHARED_DIR}/amy_voice_control.c ${TULIP_SHARED_DIR}/modula/noju_module.c
+            set_property(SOURCE ${TULIP_SHARED_DIR}/modula/noju_module.c
                 APPEND PROPERTY COMPILE_DEFINITIONS NOJU_SOUND_FAST NOJU_SOUND_24)
         elseif(NOJU_SOUND_TRIAL STREQUAL "NOISE")
             set_property(SOURCE ${TULIP_SHARED_DIR}/modula/noju_module.c

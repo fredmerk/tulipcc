@@ -7,7 +7,8 @@
 #include <math.h>
 
 _Static_assert(AMY_WIRE_SINE == SINE && AMY_WIRE_PULSE == PULSE &&
-               AMY_WIRE_TRIANGLE == TRIANGLE, "AMY wire format changed");
+               AMY_WIRE_TRIANGLE == TRIANGLE && AMY_WIRE_NOISE == NOISE &&
+               AMY_WIRE_LPF == FILTER_LPF && AMY_WIRE_LPF24 == FILTER_LPF24, "AMY wire format changed");
 enum { MAX_PATCH_DELTAS = 96 };
 extern uint16_t *voice_to_base_osc;
 extern struct delta *free_deltas_pool;
@@ -22,15 +23,12 @@ extern void add_deltas_to_queue_with_baseosc(struct delta *delta, int base,
 enum { LOCK_TIMEOUT_MS = 100 };
 
 static const amy_voice_layout *layout;
-static unsigned ramp_blocks;
+static unsigned ramp_blocks, filter_blocks;
+static unsigned blocks_for_ms(uint16_t ms) {
+    return (ms * (unsigned)AMY_SAMPLE_RATE + 1000 * AMY_BLOCK_SIZE - 1) / (1000 * AMY_BLOCK_SIZE);
+}
 static inline unsigned duration_blocks(unsigned field) {
-#ifdef NOJU_SOUND_FAST
-    if (field == AMY_LPF_HZ || field == AMY_LPF_Q)
-        return (20u * AMY_SAMPLE_RATE + 1000 * AMY_BLOCK_SIZE - 1) / (1000 * AMY_BLOCK_SIZE);
-#else
-    (void)field;
-#endif
-    return ramp_blocks;
+    return field == AMY_LPF_HZ || field == AMY_LPF_Q ? filter_blocks : ramp_blocks;
 }
 static const uint16_t coefficients[] = {
     [AMY_GAIN] = AMP + COEF_CONST, [AMY_LPF_HZ] = FILTER_FREQ + COEF_CONST,
@@ -506,11 +504,7 @@ failed:
 }
 
 static void filter_target(unsigned id, bool enabled) {
-#ifdef NOJU_SOUND_24
-    const unsigned lowpass = FILTER_LPF24;
-#else
-    const unsigned lowpass = FILTER_LPF;
-#endif
+    const unsigned lowpass = layout->lowpass;
     struct synthinfo *s = synth[id];
     bool wet = s->filter_fade ? s->filter_fade < 0 : s->filter_type == lowpass;
     bool fade = wet != enabled && s->status == SYNTH_AUDIBLE && msynth[id]->amp != 0;
@@ -592,7 +586,8 @@ amy_edit_result amy_voice_recall(amy_voice_patch *patch, const amy_voice_target 
 
 bool amy_voice_open(const amy_voice_layout *request, amy_voice_patch *patch) {
     if (!request || !patch || !request->voices || request->voices > AMY_EDIT_VOICES ||
-        !request->smooth_ms || request->offsets[0] >= request->stride ||
+        (request->lowpass != AMY_WIRE_LPF && request->lowpass != AMY_WIRE_LPF24) ||
+        !request->smooth_ms || !request->filter_smooth_ms || request->offsets[0] >= request->stride ||
         request->offsets[1] >= request->stride || request->offsets[0] == request->offsets[1])
         return false;
     // The render lock exists only while the core is initialized. The pin
@@ -607,8 +602,8 @@ bool amy_voice_open(const amy_voice_layout *request, amy_voice_patch *patch) {
         !amy_global.config.amy_external_pre_render_hook &&
         !instrument_number_exists(request->channel, NULL)) {
         layout = request;
-        ramp_blocks = (layout->smooth_ms * (unsigned)AMY_SAMPLE_RATE + 1000 * AMY_BLOCK_SIZE - 1) /
-                      (1000 * AMY_BLOCK_SIZE);
+        ramp_blocks = blocks_for_ms(layout->smooth_ms);
+        filter_blocks = blocks_for_ms(layout->filter_smooth_ms);
         activated = replay(patch, true) == AMY_EDIT_OK;
         if (activated) amy_global.config.amy_external_pre_render_hook = advance_ramps;
         else layout = NULL;

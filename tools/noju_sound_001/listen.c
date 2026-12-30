@@ -27,7 +27,22 @@ static void silent(void) {
 
 static const uint8_t chord[] = {38, 45, 53, 60, 64, 69};
 
-static void stress(void) {
+static void stress(const char *variant) {
+    bool steep = !strcmp(variant, "fast24") || !strcmp(variant, "lpf24");
+    bool fast = !strcmp(variant, "fast24") || !strcmp(variant, "fast");
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+    assert(instrument_get_num_voices(1, voices) == 6);
+    unsigned osc = voice_to_base_osc[voices[0]];
+    unsigned type = steep ? FILTER_LPF24 : FILTER_LPF;
+    assert(recall(NOJU_PRESET_COPPER) == NOJU_RECALL_OK);
+    assert(synth[osc]->filter_type == type);
+    assert(modula_noju_filter(0, false) && synth[osc]->filter_type == FILTER_NONE);
+    assert(modula_noju_filter(0, true) && synth[osc]->filter_type == type);
+    set_checked(NOJU_PARAM_TONE_A_RESONANCE_Q100, 120);
+    render_blocks(fast ? 3 : 17);
+    assert(synth[osc]->resonance < 1.2f);
+    render_blocks(1);
+    assert(fabsf(synth[osc]->resonance - 1.2f) < 0.0001f);
     for (unsigned id = 1; id <= 16; ++id) {
         assert(recall(id) == NOJU_RECALL_OK);
         setup("maxq", 100);
@@ -47,6 +62,7 @@ static void stress(void) {
         render_blocks(8);
         assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
         render_blocks(12);
+        assert(synth[osc]->filter_type == type);
         pedal[2] = 0;
         tulip_win_midi_route(pedal, 3);
         amy_voice_request_panic();
@@ -98,7 +114,7 @@ int main(int argc, char **argv) {
         set_checked(NOJU_PARAM_TONE_A_CUTOFF_HZ, 350);
     }
     render_blocks(32);
-    if (!strcmp(scene, "stress")) stress();
+    if (!strcmp(scene, "stress")) stress(variant);
     else {
         FILE *out = fopen(argv[3], "wb");
         assert(out);

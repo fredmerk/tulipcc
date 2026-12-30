@@ -12,7 +12,17 @@
 _Static_assert(NOJU_SMOOTH_MS > 0 && NOJU_SMOOTH_MS <= UINT16_MAX, "Invalid ramp duration");
 static const amy_voice_layout layout = {
     .channel = 1, .voices = NOJU_VOICE_COUNT, .stride = 6,
-    .offsets = {0, 5}, .smooth_ms = NOJU_SMOOTH_MS
+    .offsets = {0, 5}, .smooth_ms = NOJU_SMOOTH_MS,
+#ifdef NOJU_SOUND_FAST
+    .filter_smooth_ms = 20,
+#else
+    .filter_smooth_ms = NOJU_SMOOTH_MS,
+#endif
+#ifdef NOJU_SOUND_24
+    .lowpass = AMY_WIRE_LPF24
+#else
+    .lowpass = AMY_WIRE_LPF
+#endif
 };
 static const amy_wire_wave wire_wave[] = {AMY_WIRE_SINE, AMY_WIRE_TRIANGLE, AMY_WIRE_PULSE};
 
@@ -332,11 +342,6 @@ static bool recover_sound(uint8_t *data) {
 }
 
 static bool format_patch(const noju_sound *src, amy_voice_patch *patch) {
-#ifdef NOJU_SOUND_24
-    const unsigned lowpass = 4; // AMY FILTER_LPF24
-#else
-    const unsigned lowpass = 1;
-#endif
     char *wire = patch->wire;
     size_t capacity = sizeof(patch->wire);
     const uint16_t (*v)[2] = src->values;
@@ -349,7 +354,7 @@ static bool format_patch(const noju_sound *src, amy_voice_patch *patch) {
             "v%uw%uf%u,1,0,0,0,0,1a0.%02u,0,1,1Q%u.%02uG%uF%uR%u.%02u"
             "d0.%02uA%u,1,%u,%u.%02u,%u,0Z",
             (unsigned)layout.offsets[i], (unsigned)wire_wave[v[TONE_WAVE][i]], (unsigned)src->hz[i],
-            (unsigned)v[TONE_LEVEL][i], pan / 100, pan % 100, lowpass * ((src->filters >> i) & 1u),
+            (unsigned)v[TONE_LEVEL][i], pan / 100, pan % 100, layout.lowpass * ((src->filters >> i) & 1u),
             cutoff, q / 100, q % 100, (unsigned)v[TONE_WIDTH][i],
             (unsigned)v[TONE_ATTACK][i], (unsigned)v[TONE_DECAY][i],
             sustain / 100, sustain % 100, (unsigned)v[TONE_RELEASE][i]);
@@ -361,8 +366,9 @@ static bool format_patch(const noju_sound *src, amy_voice_patch *patch) {
 #ifdef NOJU_SOUND_NOISE
     _Static_assert(NOJU_SOUND_NOISE >= 1 && NOJU_SOUND_NOISE <= 5, "Noise level in percent");
     int n = snprintf(wire, capacity,
-        "v1w5a0.%02u,0,1,1G1F3200R0.70A3,1,150,0.25,200,0Z"
-        "v2a0,0,0,0Zv3a0,0,0,0Zv4a0,0,0,0Z", (unsigned)NOJU_SOUND_NOISE);
+        "v1w%ua0.%02u,0,1,1G%uF3200R0.70A3,1,150,0.25,200,0Z"
+        "v2a0,0,0,0Zv3a0,0,0,0Zv4a0,0,0,0Z",
+        (unsigned)AMY_WIRE_NOISE, (unsigned)NOJU_SOUND_NOISE, (unsigned)AMY_WIRE_LPF);
 #else
     int n = snprintf(wire, capacity, "v1a0,0,0,0Zv2a0,0,0,0Zv3a0,0,0,0Zv4a0,0,0,0Z");
 #endif

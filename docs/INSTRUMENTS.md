@@ -2,6 +2,12 @@
 
 Start with the [execution model](architecture/EXECUTION_MODEL.md) and [NOJU boundary](NOJU_ARCH_001_RESULTS.md). Follow the [static lifecycle and failure rules](MODULA_MODULES.md). Design for R11 timing and bounded memory using standard C and existing services. Validate both native targets. Keep musical policy in the instrument and voice allocation and all private synthesis state inside AMY.
 
+The instrument sets the low-pass type and positive smoothing times in its static
+`amy_voice_layout`. Use the same `lowpass` for the patch and live bypass. Cutoff
+and Q use `filter_smooth_ms`, while other ramps use `smooth_ms`. Keep waveform
+and filter wire IDs in the shared interface. `AMY_WIRE_NOISE` is for a dedicated
+patch oscillator and cannot be selected by the live waveform crossfade.
+
 1. Define stable parameter IDs, units, ranges, defaults and edit rules together. See [NOJU IDs](../tulip/shared/modula/noju_parameters.h) and [controls, noju_sound, encode and decode](../tulip/shared/modula/noju_module.c). Include hidden musical values such as base tuning. Keep transient voices and pointers out of saved data.
 2. Register a unique bank identity, schema version and fixed byte size with the [preset API](../tulip/shared/modula/preset.h). Supply factory, validation and apply callbacks. Bind the platform store before activation. Follow the [save contract](PRESET_001_RESULTS.md) and [input and recovery rules](ROBUSTNESS_001_RESULTS.md). Pass NULL to preset_restore unless the schema can safely repair a local copy during startup. The library revalidates that copy before apply. For live persistence open a [preset session](PRESET_ASYNC_001_RESULTS.md) after restoration. Use cached reads and send detached jobs to the sole writer. Drain before deactivation.
 3. Implement the [module lifecycle](../tulip/shared/modula/module.h). Use the [AMY voice interface](../tulip/shared/amy_voice_control.h) for open, apply, recall and close. Generate trusted patches from validated values. Preserve the single active layout and retain ownership on close failure.
