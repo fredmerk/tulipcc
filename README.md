@@ -80,6 +80,12 @@ NOJU is a six-voice synth with two tones and 24 controls on a single screen.
 It makes round bass sounds, soft pads, slightly imperfect strings
 and a few other noises we happen to like.
 
+NOJU grew out of [Tulip’s Juno-6 instrument](tulip/shared/py/juno6.py).
+We kept AMY as the sound engine and rebuilt the instrument in native C, so it runs without
+MicroPython or TinyCC. We made [16 sounds of our own](docs/NOJU_BANK_001_RESULTS.md)
+and [excluded the inherited Juno factory bank](docs/NOJU_001B1_RESULTS.md) from both native builds
+because we couldn’t verify permission to redistribute it.
+
 Each row on the screen shapes one of the two tones. Pick a sine, triangle or pulse wave on the left.
 Mix the tones and adjust their brightness in the middle. On the right, set how quickly each tone
 comes in and how long it lingers after you let go.
@@ -172,7 +178,7 @@ apply.
 [Credits](CREDITS.md) · [Original license](LICENSE) · [Component licenses](LICENSES/README.md) ·
 [Third-party notices](THIRD_PARTY_NOTICES.md) · [License inventory](docs/audit/LICENSE_AUDIT.md)
 
-NOJU is a working name. The native builds use [original sounds](docs/NOJU_BANK_001_RESULTS.md) and exclude the inherited Juno factory bank.
+NOJU is a working name. The original credits and license notices remain in place.
 Final source and binary packages still require provenance and redistribution checks.
 [Sound provenance](docs/NOJU_001B1_RESULTS.md)
 
