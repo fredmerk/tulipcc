@@ -176,6 +176,8 @@ See [M1-010B results](M1_010B_RESULTS.md) for independent validation and
 
 ## MODULA diagnostics
 
+The [review capture for #33](https://github.com/fredmerk/tulipcc/blob/e7d5729fd5e6aefd8430d7b74b92c7f2816e6730/docs/design/modula-diag-001.png) is retained as [issue evidence](https://github.com/fredmerk/tulipcc/issues/33#issuecomment-8217201968) outside the delivered tree. Git blob `0c1b00a5efe9236fa48d8850f685b7ae036b3b43` encodes the 1024 × 600 RGB332 framebuffer from the Windows Release controls test at `424545a2` with injected heap and MIDI values.
+
 Tap the MODULA version to sample diagnostics. Close and reopen to refresh. The last header sample supplies RX + TX drops and RX + TX errors separately, excluding disconnects. Opening leaves the lamp and counters intact. Individual 32-bit counters can wrap. Windows resets them at MIDI initialization. R11 Play counts input only and retains counts until reboot. Audio overruns show N/A on both targets because neither player times whole render blocks. R11 qualification times individual cores.
 
 R11 registers a byte reader with `modula_header_set_heap_reader` after header creation. ESP-IDF samples 8-bit internal and external heaps separately before panel allocation. Internal KiB truncate and PSRAM MiB round to tenths. The boot minimum sums regional low points that can occur at different times. A zero total means unavailable (N/A), including absent PSRAM. Windows supplies no ESP heap reader.
