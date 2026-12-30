@@ -287,6 +287,10 @@ Parameter edits try the render lock with zero wait and only pan also tries the q
 
 The startup owner reads [global settings](../../tulip/shared/modula/midi_settings.h) before musical control service. The WinMM worker consumes a single automatic lookup on a completed scan. Its existing selection state machine validates the interface again before admission. Only explicit, acknowledged changes update the preferred identity or channel. The input lock protects these updates and the handoff of one immutable snapshot. The common control owner alternates ready MIDI and sound jobs on one storage worker, including when draining after PANIC. No input lock is held across file I/O. A storage completion only updates persistence status.
 
+R11 uses the transport byte in the same MM v1 record. Zero keeps the legacy channel-only behavior, 1 carries a WinMM identity and 2–4 select TRS, USB or Unassigned without a payload. Only an explicit request acknowledged by the owner changes the choice. USB acknowledgement requires a submitted transfer with the current ingress token. Main snapshots the choice under the mailbox before staging storage. Volatile keeps it in RAM.
+
+On cold start, the owner checks USB presence when enabling play. Later USB notifications use the same ingress fence as manual changes. The single-device host admits one compatible input endpoint. Ambiguous descriptors stay unavailable. Loss silences notes and sustain and invalidates the token. Reconnection can restore USB while it remains preferred and no manual request is pending. Audio recovery alone leaves the input unassigned.
+
 ## PRESET-001 storage and selection (accepted)
 
 The owner checks each incoming edit batch against the instrument schema before changing targets. Invalid requests acknowledge the previous values. Busy and queue admission remain per control. Runtime preset loads require complete valid records. At startup only, an instrument may recover an isolated value in scratch storage after structural checks. The bank validates the result again before applying it. Recovery writes nothing. See [input boundaries](../ROBUSTNESS_001_RESULTS.md).

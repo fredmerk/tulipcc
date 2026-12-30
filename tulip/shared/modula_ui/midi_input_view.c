@@ -197,6 +197,7 @@ bool modula_midi_input_view_create(lv_obj_t *screen, lv_obj_t *button, lv_obj_t 
     lv_obj_set_height(midi_view.header, 22);
     lv_label_set_long_mode(midi_view.header, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(midi_view.header, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(midi_view.header, lv_color_hex(BORDER), LV_STATE_DISABLED);
     lv_obj_set_style_border_color(button, lv_color_hex(AMBER), LV_STATE_PRESSED);
 
     lv_obj_t *popup = midi_view.popup = lv_obj_create(screen);
@@ -287,6 +288,11 @@ void modula_midi_input_view_sync(const modula_midi_inputs *inputs,
             }
             break;
         case MODULA_MIDI_UNAVAILABLE:
+            if (port < 0 && status->preferred[0]) {
+                lv_label_set_text(midi_view.header, status->preferred);
+                lv_label_set_text_fmt(midi_view.active, "Unavailable: %s", status->preferred);
+                break;
+            }
             lv_label_set_text(midi_view.header, "Unavailable");
             lv_label_set_text_fmt(midi_view.active, "MIDI input %d unavailable", port);
             break;
@@ -303,9 +309,11 @@ void modula_midi_input_view_sync(const modula_midi_inputs *inputs,
         }
     }
     if (active_changed || updated) {
-        lv_obj_set_state(midi_view.active, LV_STATE_DISABLED,
-                         status->active_state == MODULA_MIDI_UNASSIGNED &&
-                         status->preferred[0] && !status->preferred_available);
+        bool waiting = status->active_state == MODULA_MIDI_UNAVAILABLE && port < 0 && status->preferred[0];
+        lv_obj_set_state(midi_view.header, LV_STATE_DISABLED, waiting && !status->settings_failed);
+        lv_obj_set_state(midi_view.active, LV_STATE_DISABLED, waiting ||
+                         (status->active_state == MODULA_MIDI_UNASSIGNED &&
+                          status->preferred[0] && !status->preferred_available));
         if (status->settings_failed) lv_label_set_text(midi_view.header, "MIDI unsaved");
     }
     bool catalog_changed = updated || midi_view.change.ready != status->ready;

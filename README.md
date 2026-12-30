@@ -124,6 +124,9 @@ priority we give sound and MIDI when the instrument is busy.
 
 **Development hardware only.** The [R11 prototype](https://github.com/fredmerk/tulipcc/issues/30) accepts a MIDI keyboard through **MIDI IN (TRS)** or a compatible USB MIDI controller through **USB-KEY**, one input at a time.
 The prototype runs on a prepared TULIP4_R11. The current prototype expects a 1024 × 600 touchscreen configuration.
+
+On R11, **Writes** remembers the last confirmed MIDI input and channel across instruments and restarts. First boot and older channel-only settings use **MIDI TRS** when ready, otherwise **Unassigned**. A saved **USB MIDI** choice appears grey while waiting for a compatible controller. Audio and controls start immediately. Connecting or reconnecting the controller activates USB automatically. Choose **MIDI TRS** or **Unassigned** to cancel the wait. **Volatile** starts with the defaults each time.
+
 Stock boards may differ. Hardware qualification is ongoing and the default development build keeps audio off.
 
 ### Installation and risks

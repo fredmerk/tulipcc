@@ -52,8 +52,8 @@ static void settings_changed(void) {
 uint8_t win_midi_load_settings(const preset_store *store, HANDLE wake) {
     midi_settings initial;
     preset_result result = midi_settings_load(store, &initial);
-    if (initial.label[0] && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                                                initial.label, -1, NULL, 0)) {
+    if (initial.r11_source || (initial.label[0] && !MultiByteToWideChar(
+            CP_UTF8, MB_ERR_INVALID_CHARS, initial.label, -1, NULL, 0))) {
         initial = (midi_settings){.channel = MODULA_MIDI_DEFAULT_CHANNEL};
         result = PRESET_CORRUPT;
     }

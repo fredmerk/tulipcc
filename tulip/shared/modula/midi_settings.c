@@ -9,6 +9,8 @@ enum { HEADER = 8, CHECK = 4, WINMM = 1,
        MAX_BYTES = HEADER + (MIDI_ID_UNITS - 1) * 2 + MODULA_MIDI_NAME_BYTES - 1 + CHECK };
 
 static bool valid(const midi_settings *s, size_t units, size_t label) {
+    if (s->r11_source && (units || s->r11_source < MIDI_R11_TRS ||
+                          s->r11_source > MIDI_R11_UNASSIGNED)) return false;
     if (s->channel > MODULA_MIDI_LAST_CHANNEL || units >= MIDI_ID_UNITS ||
         label >= sizeof(s->label) || (!units != !label)) return false;
     for (size_t i = 0; i < label; ++i)
@@ -34,11 +36,12 @@ preset_result midi_settings_load(const preset_store *store, midi_settings *out) 
     if (n < HEADER + CHECK || n > MAX_BYTES || memcmp(bytes, "MM", 2)) return PRESET_CORRUPT;
     if (bytes[2] != 1) return PRESET_INCOMPATIBLE;
     size_t units = bytes[6] + 256u * bytes[7], label = bytes[5];
-    if (bytes[4] != (units ? WINMM : 0) || units >= MIDI_ID_UNITS || label >= sizeof(out->label) ||
+    if ((bytes[4] == WINMM) != (units != 0) || units >= MIDI_ID_UNITS || label >= sizeof(out->label) ||
         n != HEADER + units * 2 + label + CHECK) return PRESET_CORRUPT;
     record_put32(check, record_checksum(bytes, n - CHECK));
     if (memcmp(check, bytes + n - CHECK, CHECK)) return PRESET_CORRUPT;
     out->channel = bytes[3];
+    out->r11_source = units ? MIDI_R11_DEFAULT : bytes[4];
     for (size_t i = 0; i < units; ++i)
         out->id[i] = bytes[HEADER + i * 2] | (bytes[HEADER + i * 2 + 1] << 8);
     memcpy(out->label, bytes + HEADER + units * 2, label);
@@ -52,7 +55,7 @@ bool midi_settings_write(const preset_store *store, const midi_settings *s) {
     while (units < MIDI_ID_UNITS && s->id[units]) ++units;
     while (label < sizeof(s->label) && s->label[label]) ++label;
     if (!store || !valid(s, units, label)) return false;
-    uint8_t bytes[MAX_BYTES] = {'M','M',1,s->channel,units ? WINMM : 0,
+    uint8_t bytes[MAX_BYTES] = {'M','M',1,s->channel,units ? WINMM : s->r11_source,
                                 (uint8_t)label,(uint8_t)units,(uint8_t)(units >> 8)};
     for (size_t i = 0; i < units; ++i) {
         bytes[HEADER + i * 2] = (uint8_t)s->id[i];
@@ -76,6 +79,7 @@ void midi_preferences_complete(midi_preferences *p) {
     // If the player returned to the in-flight choice, a successful commit
     // already covers it. Never replace current from a completion.
     if (p->ok && p->current.channel == p->snapshot.channel &&
+        p->current.r11_source == p->snapshot.r11_source &&
         !memcmp(p->current.id, p->snapshot.id, sizeof(p->current.id))) p->pending = false;
     if (!p->pending) p->failed = !p->ok;
 }

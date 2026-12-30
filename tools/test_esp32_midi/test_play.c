@@ -68,6 +68,7 @@ esp_err_t modula_platform_report_startup(modula_startup_check check, esp_err_t r
 
 static struct { char key[24]; uint8_t bytes[128]; size_t size; } records[6];
 static bool fail_write;
+static unsigned midi_writes;
 
 static preset_result read_file(const char *key, uint8_t *bytes, size_t cap, size_t *n) {
     for (unsigned i = 0; i < 6; ++i) {
@@ -80,6 +81,7 @@ static preset_result read_file(const char *key, uint8_t *bytes, size_t cap, size
 }
 
 static bool write_file(const char *key, const uint8_t *bytes, size_t size) {
+    if (!strcmp(key, MIDI_SETTINGS_FILE)) ++midi_writes;
     if (key[0] == 'p' && blocked) {
         SetEvent(blocked);
         assert(WaitForSingleObject(resume, 8000) == WAIT_OBJECT_0);
@@ -115,8 +117,12 @@ static bool audible(void) {
         if (pcm[i] < -8 || pcm[i] > 8) return true;
     return false;
 }
-static void assign(void) {
+static void connect_usb(void) {
     event(&(usb_host_client_event_msg_t){.event = USB_HOST_CLIENT_EVENT_NEW_DEV, .new_dev.address = 3}, NULL);
+    assert(service(play_usb_command()));
+}
+static void assign(void) {
+    connect_usb();
     cycle();
     assert(present && status.requested_port != USB_PORT && !submitted);
     assert(!select_input(scan - 1, 0) && select_input(scan, 0));
@@ -855,6 +861,110 @@ static void check_trs(bool missing_driver) {
     puts("PASS: TRS framing, six voices, faults, switching, silence and restart");
 }
 
+// Each invocation starts a fresh process. Only the MM record crosses boots.
+static void preference_boot(const char *test, const char *path) {
+    bool blank = !strcmp(test, "blank");
+    bool legacy = !strcmp(test, "legacy");
+    bool early = !strcmp(test, "early");
+    bool none = !strcmp(test, "none");
+    bool serial = !strcmp(test, "trs");
+    bool rejected = !strcmp(test, "rejected");
+    bool error = !strcmp(test, "error");
+    if (!blank) {
+        FILE *file = fopen(path, "rb");
+        assert(file);
+        strcpy(records[0].key, MIDI_SETTINGS_FILE);
+        records[0].size = fread(records[0].bytes, 1, sizeof(records[0].bytes), file);
+        assert(records[0].size == 12 && !fclose(file));
+    }
+    play_init();
+    assert(modula_module_load(0) == MODULA_MODULE_OK && modula_module_activate() == MODULA_MODULE_OK);
+    lv_init();
+    assert(lv_display_create(1024, 600) && play_create_ui());
+    if (early) connect_usb();
+    assert(play_start());
+    cycle();
+    exchange(NULL);
+    assert(channel == (blank ? 1 : 16) && !midi_writes);
+    unsigned writes = 0;
+    if (rejected) {
+        assert(trs_token && preferred_source == MIDI_R11_TRS);
+        connect_usb();
+        assert(select_input(scan, USB_PORT));
+        cycle();
+        uint32_t stale = play_usb_command().token;
+        assert(stale && flushing);
+        event(&(usb_host_client_event_msg_t){.event = USB_HOST_CLIENT_EVENT_DEV_GONE,
+                                             .dev_gone.dev_hdl = device}, NULL);
+        play_usb_armed(stale);
+        cycle();
+        assert(preferred_source == MIDI_R11_TRS && status.active_port == UNASSIGNED);
+    } else if (blank || legacy || serial) {
+        assert(trs_token && status.active_port == TRS_PORT);
+        assert(preferred_source == (serial ? MIDI_R11_TRS : MIDI_R11_DEFAULT));
+        if (blank) select_channel(16);
+        else assign();
+        cycle();
+        writes = 1;
+    } else if (none) {
+        assert(preferred_source == MIDI_R11_UNASSIGNED);
+        connect_usb();
+        cycle();
+        assert(!trs_token && !submitted && status.active_port == UNASSIGNED);
+        assert(select_input(scan, TRS_PORT));
+        cycle();
+        writes = 1;
+    } else {
+        assert(!trs_token && preferred_source == MIDI_R11_USB);
+        if (!early) {
+            assert(status.active_port == UNASSIGNED && !select_input(scan, USB_PORT));
+            lv_obj_update_layout(lv_screen_active());
+            lv_obj_t *button = lv_indev_search_obj(lv_screen_active(), &(lv_point_t){570, 30});
+            lv_obj_t *label = lv_obj_get_child(button, 0);
+            assert(label && !strcmp(lv_label_get_text(label), "USB MIDI") &&
+                   lv_obj_has_state(label, LV_STATE_DISABLED));
+        }
+        if (early || !strcmp(test, "late")) {
+            if (!early) { connect_usb(); cycle(); }
+            assert(flushing);
+            packet(0x9f, 60, 110);
+            cycle();
+            assert(submitted && status.active_port == USB_PORT && !audible());
+            packet(0x9f, 60, 110);
+            packet(0xbf, 64, 127);
+            packet(0x8f, 60, 0);
+            cycle();
+            audible();
+            assert(audible());
+            event(&(usb_host_client_event_msg_t){.event = USB_HOST_CLIENT_EVENT_DEV_GONE,
+                                                 .dev_gone.dev_hdl = device}, NULL);
+            cycle();
+            packet(0x9f, 61, 110);
+            connect_usb();
+            cycle();
+            packet(0x9f, 62, 110);
+            cycle();
+            assert(submitted && !trs_token && status.active_port == USB_PORT && !audible());
+        } else {
+            fail_write = error;
+            int port = !strcmp(test, "cancel") ? UNASSIGNED : TRS_PORT;
+            assert(select_input(scan, port));
+            play_usb_present(true, false); // Notification before acknowledgement.
+            cycle();
+            assert(!command.token && status.active_port == port);
+            writes = 1;
+        }
+    }
+    assert(play_quiesce(false) && play_drain());
+    assert(midi_writes == writes && preferences.failed == error);
+    midi_settings saved;
+    assert(midi_settings_load(&memory_store, &saved) == PRESET_OK && saved.channel == 16);
+    assert(saved.r11_source == (error ? MIDI_R11_USB : preferred_source));
+    FILE *file = fopen(path, "wb");
+    assert(file && fwrite(records[0].bytes, 1, records[0].size, file) == 12 && !fclose(file));
+    puts("PASS: R11 MIDI preference boot");
+}
+
 int main(int argc, char **argv) {
     midi_endpoint found;
     for (unsigned n = 0; n < sizeof(descriptor); ++n)
@@ -888,6 +998,10 @@ int main(int argc, char **argv) {
     config.platform.multicore = config.platform.multithread = 0;
     config.features.default_synths = config.features.startup_bleep = 0;
     assert(amy_core_init(config) == AMY_OK);
+    if (argc == 3) {
+        preference_boot(argv[1], argv[2]);
+        return 0;
+    }
     play_init();
     assert(modula_module_load(0) == MODULA_MODULE_OK && modula_module_activate() == MODULA_MODULE_OK);
     if (argc == 2) {
@@ -977,7 +1091,11 @@ int main(int argc, char **argv) {
     assert(!audible() && !freed && status.requested_port != USB_PORT);
     packet(0x90, 65, 100);
     assert(freed == 1);
-    assign();
+    connect_usb();
+    cycle();
+    assert(flushing);
+    packet(0x90, 64, 120);
+    assert(submitted && !audible());
     packet(0x90, 65, 100);
     cycle();
     audible();

@@ -28,7 +28,18 @@ static uint32_t owner_ms(void) { return xTaskGetTickCount() * portTICK_PERIOD_MS
 static void control_lock(void) {}
 static void control_unlock(void) {}
 static bool owner_midi_settings_enabled(void) { return settings != NULL; }
-static bool owner_midi_stage_settings(void) { return midi_preferences_stage(&preferences); }
+static uint8_t preferred_source; // Mailbox protected. Only main stages the record.
+static bool owner_midi_stage_settings(void) {
+    if (!settings) return false;
+    mailbox_enter();
+    uint8_t source = preferred_source;
+    mailbox_leave();
+    if (preferences.current.r11_source != source) {
+        preferences.current.r11_source = source;
+        preferences.pending = true;
+    }
+    return midi_preferences_stage(&preferences);
+}
 static void owner_midi_write_settings(void) {
     preferences.ok = midi_settings_write(settings, &preferences.snapshot);
 }
@@ -66,6 +77,7 @@ void play_init(void) {
     preferences.current.channel = MODULA_MIDI_DEFAULT_CHANNEL;
 #endif
     channel = desired = preferences.current.channel;
+    preferred_source = preferences.current.r11_source;
 }
 
 static void fence(void) {
@@ -84,6 +96,12 @@ play_command play_usb_command(void) {
 
 void play_usb_present(bool connected, bool failed) {
     mailbox_enter();
+    if (connected && !present && running && !stopping && preferred_source == MIDI_R11_USB &&
+        status.requested_port == UNASSIGNED && status.result != MODULA_MIDI_CHANGE_PENDING) {
+        status.requested_port = USB_PORT;
+        status.result = MODULA_MIDI_CHANGE_IDLE;
+        fence();
+    }
     if (!connected && status.requested_port == USB_PORT) {
         if (present) ++counts.disconnects;
         if (running) fence();
@@ -97,15 +115,26 @@ void play_usb_present(bool connected, bool failed) {
     play_usb_wake();
 }
 
+// Only a pending user request can change the preference. Boot, recovery
+// and transfer resubmissions share the same activation path.
+static bool applied(uint8_t source) {
+    bool changed = status.result == MODULA_MIDI_CHANGE_PENDING && source != preferred_source;
+    if (changed) preferred_source = source;
+    status.result = MODULA_MIDI_CHANGE_APPLIED;
+    return changed;
+}
+
 void play_usb_armed(uint32_t token) {
+    bool changed = false;
     mailbox_enter();
     if (token && command.token == token) {
         status.active_state = MODULA_MIDI_ACTIVE;
         status.active_port = USB_PORT;
         status.active_revision = scan;
-        status.result = MODULA_MIDI_CHANGE_APPLIED;
+        changed = applied(MIDI_R11_USB);
     }
     mailbox_leave();
+    if (changed) play_usb_wake();
 }
 
 static void input_loss(bool overflow) {
@@ -216,6 +245,11 @@ static void exchange(lv_timer_t *timer) {
     stop_failed = false;
     uint8_t selected = channel;
     modula_midi_change_status change = status;
+    if (change.active_port == UNASSIGNED && preferred_source == MIDI_R11_USB && !present) {
+        change.active_state = MODULA_MIDI_UNAVAILABLE;
+        strcpy(change.preferred, "USB MIDI");
+        if (change.result == MODULA_MIDI_CHANGE_DISCONNECTED) change.result = MODULA_MIDI_CHANGE_IDLE;
+    }
     modula_midi_counters stats = counts;
     bool refresh_names = inputs.revision != scan;
     inputs.revision = scan;
@@ -320,12 +354,12 @@ bool play_start(void) {
         if (!owner_started(host_started)) return false;
     }
     if (!open_ingress()) return false;
-    if (!host_started) {
+    bool boot = !host_started;
+    if (boot) {
         host_started = true;
         bool serial = trs_midi_start();
         mailbox_enter();
         trs_ready = serial;
-        status.requested_port = serial ? TRS_PORT : UNASSIGNED;
         status.ready = true;
         ++scan;
         mailbox_leave();
@@ -337,6 +371,12 @@ bool play_start(void) {
     }
     mailbox_enter();
     running = true;
+    if (boot) {
+        if (preferred_source == MIDI_R11_USB)
+            status.requested_port = present ? USB_PORT : UNASSIGNED;
+        else if (preferred_source != MIDI_R11_UNASSIGNED && trs_ready)
+            status.requested_port = TRS_PORT;
+    }
     command.hold = true;
     mailbox_leave();
     return true;
@@ -381,12 +421,12 @@ bool play_service(void) {
                 status.active_port = TRS_PORT;
                 status.active_revision = scan;
                 status.active_state = MODULA_MIDI_ACTIVE;
-                status.result = MODULA_MIDI_CHANGE_APPLIED;
+                applied(MIDI_R11_TRS);
             }
         } else if (status.requested_port == USB_PORT) {
             command.token = modula_midi_ingress_open(MODULA_MIDI_USB);
         } else if (status.result == MODULA_MIDI_CHANGE_PENDING) {
-            status.result = MODULA_MIDI_CHANGE_APPLIED;
+            applied(MIDI_R11_UNASSIGNED);
         }
         if (status.requested_port != UNASSIGNED && !trs_token && !command.token) {
             status.requested_port = UNASSIGNED;

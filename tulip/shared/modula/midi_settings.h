@@ -5,8 +5,11 @@
 #include "../modula_ui/midi_inputs.h"
 
 enum { MIDI_ID_UNITS = 512 };
+// MM v1 transport 0 is channel-only, 1 carries a WinMM identity.
+enum { MIDI_R11_DEFAULT = 0, MIDI_R11_TRS = 2, MIDI_R11_USB, MIDI_R11_UNASSIGNED };
 typedef struct {
     uint8_t channel;
+    uint8_t r11_source;
     uint16_t id[MIDI_ID_UNITS]; // WinMM interface, UTF-16, never an ordinal
     char label[MODULA_MIDI_NAME_BYTES]; // Display only
 } midi_settings;

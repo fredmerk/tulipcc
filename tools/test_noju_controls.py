@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +78,13 @@ def run(configuration):
             run_with_evidence([str(play)], (
                 b"PASS: R11 USB, bounded owner, PCM fences, storage and retained cleanup",
             ), cwd=WINDOWS, env=env)
+            if mode == "WRITES":
+                with tempfile.TemporaryDirectory() as directory:
+                    record = str(Path(directory) / "midi-v1.bin")
+                    for case in ("blank", "legacy", "early", "late", "error", "cancel",
+                                 "none", "rejected", "trs", "switch"):
+                        run_with_evidence([str(play), case, record], [b"PASS: R11 MIDI preference boot"],
+                                          cwd=WINDOWS, env=env)
             for case, marker in (("pointer", b"PASS: pointer navigation"),
                                  ("serial", b"PASS: TRS framing, six voices, faults, switching, silence and restart"),
                                  ("no_uart", b"PASS: TRS unavailable, explicit USB only")):

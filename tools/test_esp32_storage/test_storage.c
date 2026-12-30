@@ -526,8 +526,26 @@ static void test_preset_storage(void) {
     midi_settings saved = {.channel = 16}, restored;
     assert(midi_settings_write(&native_preset_store, &saved));
     assert(midi_settings_load(&native_preset_store, &restored) == PRESET_OK && restored.channel == 16);
+    assert(restored.r11_source == MIDI_R11_DEFAULT);
+    saved.r11_source = MIDI_R11_USB;
+    assert(midi_settings_write(&native_preset_store, &saved));
+    assert(modula_storage_unmount(MODULA_STORAGE_USER) == 0);
+    assert(modula_storage_mount(MODULA_STORAGE_USER) == 0);
+    assert(midi_settings_load(&native_preset_store, &restored) == PRESET_OK &&
+           restored.r11_source == MIDI_R11_USB && restored.channel == 16);
+    midi_preferences p = {.current = restored, .pending = true};
+    assert(midi_preferences_stage(&p));
+    p.current.r11_source = MIDI_R11_UNASSIGNED;
+    p.pending = p.ok = true;
+    midi_preferences_complete(&p);
+    assert(p.pending);
+    saved.r11_source = 99;
+    assert(!midi_settings_write(&native_preset_store, &saved));
     saved.id[0] = 'W';
     strcpy(saved.label, "WinMM");
+    saved.r11_source = MIDI_R11_TRS;
+    assert(!midi_settings_write(&native_preset_store, &saved));
+    saved.r11_source = MIDI_R11_DEFAULT;
     assert(midi_settings_write(&native_preset_store, &saved));
     assert(!midi_settings_write(&native_preset_store, &restored));
     assert(midi_settings_load(&native_preset_store, &restored) == PRESET_OK && restored.id[0] == 'W');
