@@ -66,15 +66,22 @@ def run(configuration):
         "-I" + str(lvgl), "-I" + str(lvgl / "lvgl/src"),
     ]
     if configuration == "debug":
-        for mode in ("VOLATILE", "WRITES"):
+        for mode in ("GESTURE", "VOLATILE", "WRITES"):
             play = obj / f"test_play_{mode}.exe"
-            subprocess.run([*compile_command, "-DMODULA_PLAY_" + mode,
+            flags = (["-DMODULA_PLAY_VOLATILE", "-DNOJU_SOUND_TRIAL"] if mode == "GESTURE"
+                     else ["-DMODULA_PLAY_" + mode])
+            subprocess.run([*compile_command, *flags,
                             "-I../../tools/test_esp32_midi", "-I../../tools/test_esp32_platform",
                             "-I../esp32s3", "-idirafter", "../../tools/test_esp32_amy",
                             "../../tools/test_esp32_midi/test_play.c",
                             "../../tools/test_esp32_midi/play_touch.c",
                             "../esp32s3/native_midi_ingress.c", "@" + str(response), "-o", str(play)],
                            cwd=WINDOWS, env=env, check=True)
+            if mode == "GESTURE":
+                run_with_evidence([str(play), "gesture"],
+                                  [b"PASS: USB trigger, six voices, timed sweeps and release"],
+                                  cwd=WINDOWS, env=env)
+                continue
             run_with_evidence([str(play)], (
                 b"PASS: R11 USB, bounded owner, PCM fences, storage and retained cleanup",
             ), cwd=WINDOWS, env=env)

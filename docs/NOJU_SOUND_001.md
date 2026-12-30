@@ -46,7 +46,7 @@ The script checks final loudness difference, a silent last 100 ms, all 16
 factory sounds at six voices with maximum velocity, levels and normal Q range,
 cutoff extremes, sustain, live recall and PANIC across five builds.
 
-## R11 measurement protocol, pending authorization
+## R11 measurement protocol
 
 Use `.vscode/Build-Tulip.ps1 -Playable Volatile -SoundTrial A`, then
 `FAST24` or `NOISE` in place of `A`. Keep each BIN/ELF and hash before
@@ -54,16 +54,20 @@ reusing the isolated `tulip/esp32s3/build/noju-sound-001` folder. Never use
 a lab image for qualification or distribution. Hardware writing and activation
 require separate approval.
 
-1. Use the same board, MIDI input, channel 1, master level and active UI.
-   Select Copper by touch, set Q A to 1.05 and cutoff A to 350 Hz. No earlier
-   notes. Send MIDI 38/45/53/60/64/69 at velocity 97 together and hold for
-   ten seconds. Move cutoff A from 180 to 5100 Hz and back twice at the same
-   pace. Release all six. Check silence and use Hold STOP.
+1. Use the same board, USB MIDI input, channel 1, low monitoring level and
+   active UI. Check the menu before playing. Tap one key once, then leave
+   the controls alone. The first USB note triggers the owner to load Copper,
+   set Q A to 1.05 and cutoff A to 350 Hz, then settle for 500 ms. The owner
+   routes MIDI 38/45/53/60/64/69 at velocity 97, performs two triangular sweeps
+   from 180 to 5100 Hz (200 targets, 50 ms apart) and releases all six notes
+   after ten seconds. Check silence, then use Hold STOP. The lab route consumes
+   the physical USB stream separately. Only the trigger and other real input
+   count toward USB RX. The twelve generated messages do not test transport.
 2. Capture one private UART log per trial. Run
    `python -B tools/noju_sound_001/report.py A.log FAST24.log NOISE.log`.
-   Check 12 messages when only the six note pairs were sent. Discard any
+   Check at least the USB trigger and release and all 200 targets. Discard any
    run with unintended gestures, other notes, resets or transport faults.
-3. The window runs from receipt of note six to the first release. FreeRTOS
+3. The window runs from dispatch of note six to the first release. FreeRTOS
    runtime counter deltas (ESP timer, µs) estimate scheduled CPU per pinned
    task divided by elapsed window time. Core 0 runs the render helper and core
    1 runs the fill task including its render half, mix and driver work. These

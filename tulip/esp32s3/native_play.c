@@ -306,6 +306,12 @@ bool play_create_ui(void) {
     return lv_timer_create(exchange, 16, NULL) != NULL;
 }
 
+#ifdef NOJU_SOUND_TRIAL
+#include "../../tools/noju_sound_001/gesture.h"
+bool play_trial_active(void) { return trial_phase != WAIT_KEY && trial_phase != FINISHED; }
+unsigned play_trial_steps(void) { return trial_step; }
+#endif
+
 static void message(void *ctx, modula_midi_source src, const uint8_t *data, size_t length) {
     (void)ctx;
     if (!modula_midi_short_valid(data, length) || !play_voice_length(data)) return;
@@ -315,8 +321,12 @@ static void message(void *ctx, modula_midi_source src, const uint8_t *data, size
     if (accept) ++counts.received;
     mailbox_leave();
 #ifdef NOJU_SOUND_TRIAL
-    extern void sound_probe_midi(const uint8_t *data);
-    if (accept && length == 3 && (data[0] & 15) == 0) sound_probe_midi(data);
+    // Count USB traffic separately. Never mix the trigger or aftertouch into the test chord.
+    if (accept && src == MODULA_MIDI_USB && channel == 1) {
+        if (trial_phase == WAIT_KEY && length == 3 && data[0] == 0x90 && data[2])
+            trial_phase = PREPARE;
+        return;
+    }
 #endif
     if (accept && native_ui_fault() == ESP_OK)
         route_voice_message(data, length, channel, owner_program);
@@ -390,6 +400,9 @@ bool play_start(void) {
  * ingress budget or a contended panic without relying on another wake. */
 bool play_service(void) {
     if (play_usb_command().hold) {
+#ifdef NOJU_SOUND_TRIAL
+        if (play_trial_active()) trial_phase = FINISHED; // PANIC or disconnect cancels the run.
+#endif
         amy_voice_request_panic();
         if (!amy_voice_service_panic()) {
             vTaskDelay(1);
@@ -452,6 +465,9 @@ bool play_service(void) {
     bool more = modula_midi_ingress_process(0) == MODULA_MIDI_MORE;
     if (play_usb_command().hold || native_ui_fault() != ESP_OK) return true;
     owner_service();
+#ifdef NOJU_SOUND_TRIAL
+    if (play_trial_active()) trial_service(owner_ms());
+#endif
     mailbox_enter();
     status.settings_failed = preferences.failed;
     mailbox_leave();

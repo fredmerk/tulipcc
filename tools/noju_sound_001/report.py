@@ -11,8 +11,19 @@ def fields(log, prefix):
     return {key: int(value) for key, value in re.findall(r"(\w+)=(-?\d+)", lines[0])}
 
 
+def timing(log, prefix):
+    t = fields(log, prefix)
+    if (not {"n", "sum_us", "max_us", "late"} <= t.keys()
+            or not 0 <= t["late"] <= t["n"]
+            or not 0 < t["max_us"] <= t["sum_us"] <= t["max_us"] * t["n"]):
+        raise ValueError(f"Invalid timing for {prefix}")
+    return t
+
+
 def trial(log, name):
     info = fields(log, "Sound " + name)
+    if fields(log, "Sound gesture").get("steps") != 200:
+        raise ValueError("Incomplete automated sweep")
     if info["notes"] != 6 or info["complete"] != 1 or not 9500000 <= info["window_us"] <= 10500000:
         raise ValueError("Expected a ten-second six-note hold on channel 1")
     if ("Play exit reason=hold-stop ui=0 panel=0 touch=0 audio=0 recovery=0 hold=1" not in log
@@ -20,11 +31,13 @@ def trial(log, name):
             or "Play platform shutdown result=0" not in log):
         raise ValueError("Incomplete or faulted shutdown")
     midi = fields(log, "Play MIDI")
-    block = fields(log, "Sound block")
+    if midi["messages"] < 2:
+        raise ValueError("Expected USB trigger and release")
+    block = timing(log, "Sound block")
     if block["n"] <= 0 or info["period_us"] != 5804:
         raise ValueError("Check block size and sample rate")
     for key in ("core0", "core1"):
-        core = fields(log, "Sound " + key)
+        core = timing(log, "Sound " + key)
         if core["n"] != block["n"]:
             raise ValueError("Incomplete worker measurements")
         info[key] = f"{core['sum_us']/core['n']:.1f}/{core['max_us']}"

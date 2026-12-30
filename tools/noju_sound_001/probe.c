@@ -73,8 +73,13 @@ int16_t *__wrap_amy_fill_buffer(void) {
 }
 
 static void report(const char *name, timing t) {
-    printf("Sound %s n=%u sum_us=%llu max_us=%u late=%u\n", name, t.n,
-           (unsigned long long)t.sum, t.longest, t.late);
+    // R11 newlib-nano does not support %llu. Reject an out-of-range capture.
+    if (t.sum > UINT32_MAX) {
+        printf("Sound %s invalid sum\n", name);
+        return;
+    }
+    printf("Sound %s n=%u sum_us=%u max_us=%u late=%u\n", name, t.n,
+           (unsigned)t.sum, t.longest, t.late);
 }
 
 void sound_probe_report(void) {

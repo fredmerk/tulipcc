@@ -132,7 +132,11 @@ static void own_audio(void) {
         }
         if (play_service()) continue;
         uint32_t events;
-        xTaskNotifyWait(0, UINT32_MAX, &events, portMAX_DELAY);
+        TickType_t timeout = portMAX_DELAY;
+#ifdef NOJU_SOUND_TRIAL
+        if (play_trial_active()) timeout = pdMS_TO_TICKS(5);
+#endif
+        xTaskNotifyWait(0, UINT32_MAX, &events, timeout);
     }
     const char *reason = native_ui_fault() != ESP_OK ? "ui-fault" : terminal ? "audio-terminal" :
                          play_stopping() ? "hold-stop" : "play-start";
@@ -150,7 +154,10 @@ static void own_audio(void) {
     bool trs = trs_midi_stop();
 #ifdef NOJU_SOUND_TRIAL
     extern void sound_probe_report(void);
-    if (audio) sound_probe_report();
+    if (audio) {
+        printf("Sound gesture steps=%u\n", play_trial_steps());
+        sound_probe_report();
+    }
 #endif
     bool usb = play_usb_stop();
     printf("Play end audio=%d usb=%d first_fault=%d trs=%d main_stack_free=%u internal_heap_low=%u\n",

@@ -25,6 +25,10 @@ void play_panic(void);
 bool play_create_ui(void);
 bool play_start(void);
 bool play_service(void);
+#ifdef NOJU_SOUND_TRIAL
+bool play_trial_active(void);
+unsigned play_trial_steps(void);
+#endif
 bool play_stopping(void);
 void play_stop_failed(void);
 bool play_quiesce(bool terminal);

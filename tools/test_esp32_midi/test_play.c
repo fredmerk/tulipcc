@@ -13,7 +13,12 @@ static HANDLE wake_event, blocked, resume;
 #define pdMS_TO_TICKS(t) (t)
 #define pdPASS 1
 #define xTaskNotify(t, n, a) SetEvent(t)
+#ifdef NOJU_SOUND_TRIAL
+static unsigned fake_ms, generated;
+#define xTaskGetTickCount() fake_ms
+#else
 #define xTaskGetTickCount() GetTickCount()
+#endif
 #define vTaskDelay(t) Sleep(t)
 #define native_preset_store memory_store
 #define xSemaphoreCreateMutexStatic(s) ((s)->pending = TRUE, (s))
@@ -131,6 +136,37 @@ static void assign(void) {
     packet(0x90, 64, 120);
     assert(!audible() && submitted && status.active_state == MODULA_MIDI_ACTIVE);
 }
+#ifdef NOJU_SOUND_TRIAL
+void sound_probe_report(void) {} // No FreeRTOS runtime counters on the host.
+void sound_probe_midi(const uint8_t *msg) {
+    assert(msg[0] == (generated < 6 ? 0x90 : 0x80));
+    assert(msg[2] == (generated < 6 ? 97 : 0));
+    ++generated;
+}
+
+static void check_gesture(void) {
+    assert(play_start());
+    cycle();
+    assign();
+    packet(0x90, 55, 110);
+    cycle();
+    packet(0x80, 55, 0);
+    cycle();
+    assert(play_trial_active() && published.preset == NOJU_PRESET_COPPER);
+    for (fake_ms = 5; fake_ms <= 10500; fake_ms += 5) {
+        cycle();
+        bool sound = audible();
+        if (fake_ms == 1000) assert(sound && generated == 6);
+        if (fake_ms == 3000) assert(published.values[NOJU_PARAM_TONE_A_CUTOFF_HZ - 1] == 5100);
+    }
+    assert(!play_trial_active() && play_trial_steps() == 200 && generated == 12);
+    assert(counts.received == 2 && !counts.rx_dropped && !counts.rx_errors);
+    for (int i = 0; i < 100; ++i) audible();
+    assert(!audible());
+    puts("PASS: USB trigger, six voices, timed sweeps and release");
+}
+#endif
+
 static void edit_level(unsigned value) {
     owner_submit(&(noju_control_request){.token = 13, .edits = 4, .values = {[2] = value}});
     cycle();
@@ -1068,6 +1104,9 @@ int main(int argc, char **argv) {
     play_init();
     assert(modula_module_load(0) == MODULA_MODULE_OK && modula_module_activate() == MODULA_MODULE_OK);
     if (argc == 2) {
+#ifdef NOJU_SOUND_TRIAL
+        if (!strcmp(argv[1], "gesture")) { check_gesture(); return 0; }
+#endif
         if (!strcmp(argv[1], "serial")) check_trs(false);
         else if (!strcmp(argv[1], "no_uart")) check_trs(true);
         else if (!strcmp(argv[1], "pointer")) check_pointer();
