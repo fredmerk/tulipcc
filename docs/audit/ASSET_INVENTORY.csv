@@ -18,7 +18,6 @@ path,git_blob,status,license,source,evidence
 "lv_binding_micropython_tulip/lvgl/scripts/built_in_font/DejaVuSans.ttf","5267218852f631928716a8005d7bf4b492aaf83d","PENDING","","",""
 "lv_binding_micropython_tulip/lvgl/scripts/built_in_font/FontAwesome5-Solid+Brands+Regular.woff","791b4101398bdd5b8ff606d2628c38a0876727eb","PENDING","","",""
 "lv_binding_micropython_tulip/lvgl/scripts/built_in_font/Montserrat-Medium.ttf","6e079f6984098cc53f68a24390936a73a6dcd944","PENDING","","",""
-"lv_binding_micropython_tulip/lvgl/scripts/built_in_font/SimSun.woff","8d0817463598e78736ce1fad342447b5c4c26263","PENDING","","",""
 "lv_binding_micropython_tulip/lvgl/scripts/built_in_font/unscii-8.ttf","cea4a04d18da0e544357cbab21dee59654b638e9","PENDING","","",""
 "tulip/amyboard/hwci/ref/acid_generator.wav","df6f3e4af6abd320639c26e7f1929baf39f48ad6","PENDING","","",""
 "tulip/amyboard/hwci/ref/house_generator.wav","08054c4dc1238171798992122ec4e718f3708a83","PENDING","","",""
