@@ -10,6 +10,16 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 
 **1.0.0 feature freeze, 29 December 2026.** [Decision](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191622460) for both targets. The [001–128 UI change](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191731893) and [#35][audit-music] are accepted changes. Continue fixes, stabilization, qualification, installation, recovery, tests, documentation and packaging. Scope additions require owner approval.
 
+### RELEASE-LICENSE-003
+
+[#46](https://github.com/fredmerk/tulipcc/issues/46) follows accepted
+#45. Preserve the validated Windows bitmaps, the HAL MIT attribution,
+the documented Iowa piano lineage and mathematical generator evidence
+within their original scope. [All 24 pending resources](docs/audit/RELEASE_LICENSE_003.csv)
+remain present. Review the native runtime evidence and retained source
+rights separately. Keep all three distributions suspended. No change
+to the installation or recovery work.
+
 ### RELEASE-LICENSE-002
 
 [#45](https://github.com/fredmerk/tulipcc/issues/45) extends accepted

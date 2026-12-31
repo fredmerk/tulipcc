@@ -18,8 +18,11 @@ All original file notices remain in force.
   (AMYboard), the oscillator, log and clipping tables, and the partials
   from experiments/piano-params.json. The analysis notebook cites the
   [Iowa collection](https://theremin.music.uiowa.edu/MIS.html) of
-  Lawrence Fritts, University of Iowa Electronic Music Studios. Confirm
-  the recording chain separately before clearing the derived parameters. The pin retains original
+  Lawrence Fritts, University of Iowa Electronic Music Studios. The #45
+  owner review accepts this documentary attribution for the piano.
+  Original recording hashes and a separate reproduction of the
+  recording-to-parameter step remain unavailable. This decision does
+  not cover the other banks or a recursive source distribution. The pin retains original
   sources including excluded banks.
 - LVGL 9.1.1 and binding tree, MIT texts included. LVGL's generated
   12/18/24/36 px tables name Montserrat Medium and Font Awesome. The
@@ -43,6 +46,10 @@ All original file notices remain in force.
 - Windows includes SDL2 2.30.9 (Zlib), Miniaudio 0.11.21 from AMY
   (David Reid, retain both alternatives in notices/miniaudio.txt,
   use MIT-0) and MinGW-w64 runtime notices including winpthreads.
+  Retain notices/MinGW-w64.txt for the static 13.0.0 runtime, including
+  the mingw-w64 project conditions, Lucent Technologies (David M. Gay)
+  conversion routines and winpthreads. Preserve the non-endorsement
+  and modification clauses. The Windows OS libraries are imports.
 - R11 includes LittleFS, ESP-IDF 5.4.1, FreeRTOS and Mbed TLS texts.
   Use the Apache-2.0 option for dual-licensed Mbed TLS files. Preserve
   the FreeRTOS MIT text, applicable component notices and the composite
@@ -52,10 +59,24 @@ All original file notices remain in force.
   Source b014610edd0096a0fbba4adbbbe124aa0d4a9158 is identified in
   [Espressif's import](https://github.com/espressif/esp-idf/commit/3ce1fa70aa952afd78c0b7790fc50a2f9b55e5aa).
   Preserve the separate Xtensa port notice appended to notices/IDF.txt.
+  That file also includes Matthew Conte's TLSF allocator terms
+  (BSD-3-Clause) and the ESP-IDF ubsan.c notice for Linaro, the HelenOS
+  adaptation and Espressif (two clauses). FreeRTOS.txt credits Amazon,
+  Cadence and Espressif. newlib 4.3.0 includes the nano C and math
+  archives. Retain their individual terms, including applicable
+  attribution, disclaimer and advertising restrictions.
 - Both previews include notices/GPL-3.0.txt and notices/GCC-exception.txt
   (GCC Runtime Library Exception 3.1). Verify coverage per linked object
   and eligible compilation before relying on the exception. Check any
   remaining source, attribution and relinking duties independently.
+  The accepted HAL evidence does not cover the distinct Xtensa
+  libgcc _sqrtf.o (ieee754-sf.S) or the libstdc++ runtime.
+- Historical source checkout. AMYboard VCV Rack 2.0.0 identifies
+  Shore Pine Sound Systems and MIT in plugin.json. Confirm panel
+  artwork rights independently. Preserve the Amyboard faceplate
+  contribution by Andy Tanguay and the upstream hardware and recording
+  credits. Neither a path import nor a project license clears an
+  individual image, recording, MIDI sequence or generated font.
 - Retired site dependencies (#45): Font Awesome Free 6.7.2 by @fontawesome, copyright 2024 Fonticons, Inc.
   ([font OFL 1.1, code MIT, applicable icons CC BY 4.0](https://github.com/FortAwesome/Font-Awesome/blob/6.7.2/LICENSE.txt)).
   Inter v12 and its local loading rules are also retired. The #44 retirement

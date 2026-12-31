@@ -1,6 +1,11 @@
 # License audit
 
-See the [current review](../RELEASE_LICENSE_002.md),
+The [#46 ledger](RELEASE_LICENSE_003.csv) retains the initial proposals
+and records actual scope separately. Only the actual column describes
+the working tree. The controlling inventory remains ASSET_INVENTORY.csv.
+All 24 pending assets remain pending.
+
+See the [#45 review](../RELEASE_LICENSE_002.md),
 [78-path ledger](RELEASE_LICENSE_002.csv),
 [previous evidence and decisions](../RELEASE_LICENSE_001.md)
 and the [243-path disposition ledger](RELEASE_LICENSE_001.csv).
