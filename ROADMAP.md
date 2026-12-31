@@ -13,7 +13,7 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 ### LICENSE-RUNTIME-001
 
 [#48](https://github.com/fredmerk/tulipcc/issues/48) follows accepted
-#47. Review [linked runtime evidence](docs/audit/LICENSE_RUNTIME_001.csv),
+#47. Review the [report](docs/LICENSE_RUNTIME_001.md) and [linked runtime evidence](docs/audit/LICENSE_RUNTIME_001.csv),
 including startup, mixed import archives and newlib file notices.
 Keep sources and both native distributions on hold.
 
