@@ -27,39 +27,76 @@ def blob_id(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def exclude_juno_factory_bank(stage):
-    """Empty the inherited slots in the verified copy, keeping all later IDs."""
-    count = 128
+def exclude_factory_content(stage):
+    """Preserve the pinned ROM indices. Only piano and AMYboard are independent."""
     header = stage / "patches.h"
-    source = header.read_bytes().decode("ascii")
-    commands, separator, oscillator_table = source.partition(
-        "const uint16_t patch_oscs[391] PROGMEM = {\n"
-    )
-    entries = list(re.finditer(r'^\t/\* (\d+): Juno [^\n]* \*/ "[^\n]*",\n',
-                               commands, re.MULTILINE))
-    if not separator or [int(entry[1]) for entry in entries] != list(range(count)):
-        raise RuntimeError("Unexpected pinned AMY factory patch table")
-    if any(left.end() != right.start() for left, right in zip(entries, entries[1:])):
-        raise RuntimeError("Pinned AMY factory patch entries are not contiguous")
-    if not oscillator_table.startswith("6," * count):
-        raise RuntimeError("Unexpected pinned AMY factory oscillator counts")
-    commands = (commands[:entries[0].start()] + "\tNULL,\n" * count
-                + commands[entries[-1].end():])
-    oscillator_table = "0," * count + oscillator_table[2 * count:]
-    header.write_bytes((commands + separator + oscillator_table).encode("ascii"))
+    lines = header.read_bytes().decode("ascii").splitlines()
+    keep = [line for line in lines if line.startswith(("\t/* 256:", "\t/* 257:"))]
+    counts = lines[-3].split(",")
+    if (len(keep) != 2 or counts[256:258] != ["25", "4"] or
+            len(counts) != 392 or "patch_commands[391]" not in lines[5] or
+            "patch_oscs[391]" not in lines[-4]):
+        raise RuntimeError("Unexpected pinned ROM layout")
+    commands = ["\tNULL,"] * 391
+    commands[256:258] = keep
+    counts = ["0"] * 256 + counts[256:258] + ["0"] * 133
+    header.write_bytes(("\n".join(lines[:6] + commands + [lines[-4], ",".join(counts) + ",",
+                                                           "};", "#endif"]) + "\n").encode())
+    # Overwrite stale generated headers in incremental build trees as well.
+    for name in ("pcm_gamma808.h", "pcm_samples_gamma808.h", "pcm_gamma9001.h"):
+        (stage / name).write_bytes(b'#error "No bundled PCM in native Modula"\n')
 
-    # The pinned loader normally checks the table after touching live voices.
-    # Reject the deliberately excluded slots before any voice mutation.
-    loader = stage / "patches.c"
-    code = loader.read_bytes().replace(b"\r\n", b"\n")
-    anchor = b'    peek_stack("load_patch");\n'
-    if code.count(anchor) != 1:
-        raise RuntimeError("Unexpected pinned AMY patch loader")
-    guard = (f"    if (e->patch_number < {count} && patch_commands[e->patch_number] == NULL) {{\n"
-             '        fprintf(stderr, "Excluded native factory patch %u\\n", (unsigned)e->patch_number);\n'
-             "        return;\n"
-             "    }\n").encode("ascii")
-    loader.write_bytes(code.replace(anchor, anchor + guard, 1))
+    def replace(name, old, new):
+        path = stage / name
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+        if data.count(old.encode()) != 1:
+            raise RuntimeError("Unexpected pinned content anchor in " + name)
+        path.write_bytes(data.replace(old.encode(), new.encode()))
+
+    # Check before settling deltas, changing a bus, allocating voices or
+    # processing other fields in the same message. Preserve memory patch IDs.
+    replace("amy.h", "extern void pcm_init();",
+            "bool modula_missing_patch(uint16_t id);\n"
+            "bool modula_missing_pcm(uint16_t id);\nextern void pcm_init();")
+    replace("patches.c", "void patches_load_patch(amy_event *e) {", """
+bool modula_missing_patch(uint16_t id) {
+    return id < _PATCHES_NUM_BUILTIN && patch_commands[id] == NULL;
+}
+
+void patches_load_patch(amy_event *e) {
+    if (modula_missing_patch(e->patch_number)) return;""")
+    check = """
+    if (modula_missing_patch(e->patch_number)) return;
+    if (AMY_WAVE_IS_PCM(e->wave) && AMY_IS_SET(e->preset) &&
+        modula_missing_pcm(e->preset)) return;"""
+    for name, anchor in (("api.c", "void amy_add_event(amy_event *e) {"),
+                         ("amy.c", '    peek_stack("event_to_deltas");')):
+        replace(name, anchor, anchor + check)
+
+    # AMY_NO_BUILTIN_PCM also skips initialization and rendering of user
+    # samples upstream. Keep those paths active, without a ROM fallback.
+    replace("amy.c", "if (pcm_samples) {\n        pcm_init();", "{\n        pcm_init();")
+    replace("amy.c", "                if(pcm_samples)\n                    if (AMY_WAVE_IS_PCM",
+            "                if (AMY_WAVE_IS_PCM")
+    replace("envelope.c", "    if(pcm_samples)\n        if(synth[mod_osc]->wave == PCM)",
+            "    if(synth[mod_osc]->wave == PCM)")
+    replace("pcm.c", "    if (preset_number >= pcm_samples) preset_number = 0;",
+            "    if (preset_number >= pcm_samples) return NULL;")
+    replace("pcm.c", "void pcm_note_on(uint16_t osc) {", """
+bool modula_missing_pcm(uint16_t id) {
+    return get_preset_for_preset_number(id, NULL) == NULL;
+}
+
+void pcm_note_on(uint16_t osc) {""")
+    lookup = "get_preset_for_preset_number(synth[osc]->preset, &rom_local);\n"
+    by_file = "        if (preset->type == AMY_PCM_TYPE_FILE) {"
+    replace("pcm.c", lookup + by_file, lookup + "        if (!preset) return;\n" + by_file)
+    replace("pcm.c", "        // fit= notes render through the granular stretch engine instead.",
+            "        if (!preset) return 0;")
+    replace("amy.c", "        if (pcm_loop_config_allowed(d->osc, mode, preset, setting_mode)) {",
+            "        if (!setting_mode && AMY_WAVE_IS_PCM(synth[d->osc]->wave) &&\n"
+            "            modula_missing_pcm(preset)) return;\n"
+            "        if (pcm_loop_config_allowed(d->osc, mode, preset, setting_mode)) {")
 
 
 def support_noju_recall(stage):
@@ -175,7 +212,7 @@ def prepare(output):
                     ["git", "apply", *options, "-"],
                     input=patch_data, cwd=stage, env=env, check=True,
                 )
-        exclude_juno_factory_bank(stage)
+        exclude_factory_content(stage)
         support_noju_recall(stage)
         expose_queue_try_lock(stage)
         add_native_render_boundary(stage)

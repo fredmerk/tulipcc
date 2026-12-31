@@ -25,7 +25,7 @@ def run():
     env = dict(os.environ, PATH=str(GCC.parent.resolve()) + os.pathsep + os.environ["PATH"])
     subprocess.run([
         str(GCC.resolve()), "-std=gnu99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-        "-DUNIX", "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL", "-DGAMMA9001",
+        "-DUNIX", "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL", "-DAMY_NO_BUILTIN_PCM",
         "-I" + str(ROOT / "tulip/windows"), "-I" + str(OBJ), "-I" + str(OBJ / "amy_core"), str(ROOT / "tools/test_windows_miniaudio_lifecycle.c"),
         "-Wl,--wrap=free", "-Wl,--wrap=__imp_CreateThread", "-o", str(exe),
     ], env=env, check=True)

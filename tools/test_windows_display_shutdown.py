@@ -34,7 +34,7 @@ def run():
                "__imp_midiOutReset", "__imp_midiOutClose", "__imp_CloseHandle", "__imp_Sleep")
     subprocess.run([
         str(gcc.resolve()), "-std=c11", "-Wall", "-Wextra", "-Werror",
-        "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DGAMMA9001",
+        "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DAMY_NO_BUILTIN_PCM",
         "-I.", "-I../shared", "-I" + str(LINK_ARGS.parent / "amy_core"),
         "-I" + str((sdl / "include/SDL2").resolve()),
         str(ROOT / "tools/test_windows_display_shutdown.c"), "@" + str(LINK_ARGS),

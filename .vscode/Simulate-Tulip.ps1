@@ -35,20 +35,6 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0 -or ($tulipSubmodules | Where-Object { $_ -match '^[-+U]' })) {
         throw 'Submodules must be initialized at recorded pins. See docs/WINDOWS.md.'
     }
-    if (-not (Test-Path "$tulipRoot/amy/build/drums_bin.c")) {
-        if ($Configuration -eq 'Coverage') { throw 'Prepare the Windows audio bank with the standard build first.' }
-        # Preserve the committed header; the generator changes its path comments.
-        $tulipHeader = Join-Path $tulipRoot 'amy/src/pcm_samples_gamma808.h'
-        $tulipHeaderBytes = [IO.File]::ReadAllBytes($tulipHeader)
-        Push-Location (Join-Path $tulipRoot 'amy')
-        try {
-            & $tulipPython -m amy.headers gamma9001
-            if ($LASTEXITCODE -ne 0) { throw 'Generation des banques de sons impossible (numpy requis).' }
-        } finally {
-            [IO.File]::WriteAllBytes($tulipHeader, $tulipHeaderBytes)
-            Pop-Location
-        }
-    }
     $tulipSdlMake = $tulipSdl.Replace('\', '/')
     $tulipDebug = if ($Configuration -eq 'Release') { '0' } else { '1' }
     $tulipCoverage = if ($Configuration -eq 'Coverage') { '1' } else { '0' }

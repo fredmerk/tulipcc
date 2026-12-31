@@ -36,7 +36,6 @@ SRC_C += $(addprefix ../../amy/src/, \
     amy.c algorithms.c custom.c patches.c delay.c envelope.c filters.c \
     oscillators.c transfer.c sequencer.c pcm.c log2_exp2.c interp_partials.c \
     parse.c amy_midi.c instrument.c api.c midi_mappings.c note_output.c cv_trigger.c)
-SRC_C += ../../amy/build/drums_bin.c
 SRC_C += $(filter-out $(LVGL_DIR)/src/stdlib/micropython/%, \
     $(call rwildcard,$(LVGL_DIR)/src/,*.c))
 
@@ -52,7 +51,7 @@ CWARN = -Wall -Wno-error -Wextra -Wno-unused-parameter -Wno-unused-variable \
     -Wno-double-promotion -Wno-unused-function
 CFLAGS += $(INC) $(CWARN) -std=gnu99 -DUNIX -DTULIP_DESKTOP -DTULIP_WINDOWS_PORT \
     -DMODULA_NATIVE_LVGL -DLV_CONF_INCLUDE_SIMPLE \
-    -D__USE_MINGW_ANSI_STDIO=1 -DGAMMA9001 $(LV_CFLAGS) $(CFLAGS_EXTRA)
+    -D__USE_MINGW_ANSI_STDIO=1 -DAMY_NO_BUILTIN_PCM $(LV_CFLAGS) $(CFLAGS_EXTRA)
 ifeq ($(DEBUG),1)
 CFLAGS += -O0 -g
 else
@@ -106,9 +105,6 @@ $(PROG): $(OBJ) Makefile
 	@echo "LINK $@ (response file)"
 	$(Q)$(CC) -o "$@" @$(BUILD)/link-args.txt
 	$(Q)$(SIZE) "$@"
-
-../../amy/build/drums_bin.c: ../../amy/sounds/gamma9001/manifest.json ../../amy/amy/headers.py
-	cd ../../amy && $(PYTHON) -m amy.headers gamma9001
 
 -include $(OBJ:.o=.P)
 

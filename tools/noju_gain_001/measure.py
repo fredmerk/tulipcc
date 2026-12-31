@@ -22,7 +22,7 @@ BANK = OUTPUT / "noju-bank-001"
 RUN_DIR = BANK / "stress"
 ENV = dict(os.environ, PATH=os.pathsep.join((str(GCC.parent), str(OUTPUT), os.environ["PATH"])))
 CONFIG = ("-DUNIX", "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL",
-          "-DGAMMA9001", "-D__USE_MINGW_ANSI_STDIO=1")
+          "-DAMY_NO_BUILTIN_PCM", "-D__USE_MINGW_ANSI_STDIO=1")
 WRAPPED = ("malloc", "free", "__imp_InitializeCriticalSectionAndSpinCount",
            "__imp_DeleteCriticalSection", "amy_platform_init", "run_midi",
            "miniaudio_start", "transfer_init", "amy_event_to_deltas_queue")

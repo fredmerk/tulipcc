@@ -61,7 +61,7 @@ def run(configuration):
     compile_command = [
         str(toolchain / "gcc.exe"), "-std=gnu99", "-Wall", "-Wextra", "-Werror",
         "-DUNIX", "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL",
-        "-DGAMMA9001", "-DLV_CONF_INCLUDE_SIMPLE", "-I../shared", "-I.",
+        "-DAMY_NO_BUILTIN_PCM", "-DLV_CONF_INCLUDE_SIMPLE", "-I../shared", "-I.",
         "-I" + str(obj / "amy_core"), "-I" + str(sdl / "include/SDL2"),
         "-I" + str(lvgl), "-I" + str(lvgl / "lvgl/src"),
     ]

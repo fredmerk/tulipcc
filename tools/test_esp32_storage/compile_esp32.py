@@ -62,7 +62,7 @@ def main():
         adapter_flags = [arg for arg in shlex.split(amy_entry["command"], posix=False)
                          if arg.startswith("-I") and Path(arg[2:]).resolve().is_relative_to(sdk)
                          and arg not in flags]
-        adapter_flags += [f"-I{AMY}", "-DGAMMA9001"]
+        adapter_flags += [f"-I{AMY}", "-DAMY_NO_BUILTIN_PCM"]
     objects = []
     commands = []
     nm = compiler.with_name("xtensa-esp32s3-elf-nm.exe")

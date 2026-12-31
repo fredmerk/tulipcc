@@ -22,7 +22,7 @@ def run():
         [str(GCC.parent), str(OUTPUT), os.environ["PATH"]]))
     subprocess.run([
         str(GCC), "-std=gnu99", "-O0", "-g", "-DUNIX", "-DTULIP_DESKTOP",
-        "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL", "-DGAMMA9001",
+        "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL", "-DAMY_NO_BUILTIN_PCM",
         "-D__USE_MINGW_ANSI_STDIO=1", "-I" + str(CORE), "-I../shared",
         "-c", str(ROOT / "tools/test_amy_core.c"), "-o", str(test_object),
     ], cwd=WINDOWS, env=env, check=True)

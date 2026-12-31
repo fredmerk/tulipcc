@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as d:
     link.write_text(args.replace(glue,"").replace("-mwindows",""))
     exe = Path(d) / "loss.exe"
     subprocess.run([str(GCC / "gcc.exe"), "-std=gnu99", "-O1", "-DUNIX", "-DTULIP_DESKTOP",
-                    "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL", "-DGAMMA9001",
+                    "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL", "-DAMY_NO_BUILTIN_PCM",
                     "-I.", "-I../shared", "-I"+str(obj), "-I"+str(obj/"amy_core"),
                     "-I"+str(SDL/"include/SDL2"), str(ROOT/"tools/test_windows_audio_loss.c"),
                     "@"+str(link), *("-Wl,--wrap="+s for s in symbols), "-lpsapi", "-o",str(exe)],

@@ -251,14 +251,39 @@ static void test_noju_module(bool partial) {
             }
         }
         struct delta *queue = amy_global.delta_queue;
-        for (unsigned id = 0; id < 128; ++id) {
+        assert(!pcm_samples && !pcm_wavetable_samples);
+        for (unsigned id = 0; id < 391; ++id) {
+            if (id == 256 || id == 257) {
+                assert(!modula_missing_patch(id));
+                continue;
+            }
+            assert(modula_missing_patch(id));
             amy_event event = amy_default_event();
+            event.volume = 0.125f; // excluded references reject the entire event
             event.synth = 1;
             event.num_voices = NOJU_VOICE_COUNT;
             event.patch_number = id;
             amy_add_event(&event);
             assert(amy_global.delta_queue == queue);
         }
+        assert(!modula_missing_patch(391));
+        for (unsigned id = 0; id < 392; ++id) {
+            uint32_t length = 1;
+            assert(!pcm_get_sample_ram_for_preset(id, &length) && length == 0);
+            amy_event event = amy_default_event();
+            event.wave = PCM;
+            event.preset = id;
+            event.velocity = 1;
+            event.volume = 0.125f;
+            amy_add_event(&event);
+            assert(amy_global.delta_queue == queue && AMY_IS_UNSET(event.time));
+        }
+        // A user sample can still occupy a formerly bundled identifier.
+        int16_t *sample = pcm_load(3, 256, 22050, 1, 60, 0, 0);
+        uint32_t length = 0;
+        assert(sample && pcm_get_sample_ram_for_preset(3, &length) == sample && length == 256);
+        pcm_unload_preset(3);
+        assert(!pcm_get_sample_ram_for_preset(3, &length) && !length);
         uint16_t current[MAX_VOICES_PER_INSTRUMENT];
         assert(instrument_get_num_voices(1, current) == NOJU_VOICE_COUNT);
         assert(!memcmp(voices, current, NOJU_VOICE_COUNT * sizeof(voices[0])));
@@ -2297,6 +2322,40 @@ static void test_input_bounds(void) {
     puts("PASS: ROBUSTNESS-001 boundaries and recovery");
 }
 
+// Optional deterministic PCM witness. One fresh process per Noise setting.
+static int render_bank(const char *path) {
+    FILE *out = fopen(path, "wb");
+    assert(out);
+    srand(1);
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    assert(modula_module_load(0) == MODULA_MODULE_OK);
+    assert(modula_module_activate() == MODULA_MODULE_OK);
+    int noise = atoi(getenv("MODULA_TEST_NOISE"));
+    for (int id = NOJU_PRESET_INIT; id <= NOJU_FACTORY_COUNT; ++id) {
+        assert(recall(id) == NOJU_RECALL_OK);
+        render_blocks(4);
+        if (noise) assert(set_parameter(NOJU_PARAM_NOISE, noise) == NOJU_PARAM_OK);
+        render_blocks(24);
+        noju_note(true);
+        for (unsigned block = 0; block < 144; ++block) {
+            if (block == 96) noju_note(false);
+            const int16_t *samples = amy_simple_fill_buffer();
+            size_t count = AMY_BLOCK_SIZE * AMY_NCHANS;
+            assert(samples && fwrite(samples, sizeof(*samples), count, out) == count);
+        }
+        render_blocks(420);
+    }
+    assert(fclose(out) == 0);
+    printf("PCM %d sounds, noise %d, block %d, channels %d\n",
+           NOJU_FACTORY_COUNT, noise, AMY_BLOCK_SIZE, AMY_NCHANS);
+    assert(modula_module_deactivate() == MODULA_MODULE_OK);
+    render_blocks(1);
+    assert(modula_module_unload() == MODULA_MODULE_OK);
+    assert(amy_core_deinit() == AMY_OK);
+    return 0;
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     // Distinguish the production malloc_caps call site from MinGW TLS/CRT
@@ -2306,6 +2365,8 @@ int main(void) {
     capture_amy_malloc_site = false;
     assert(probe && amy_malloc_site);
     free(probe);
+    if (getenv("MODULA_TEST_PCM") && getenv("MODULA_TEST_NOISE"))
+        return render_bank(getenv("MODULA_TEST_PCM"));
     amy_config_t config = offline_config();
     test_failures(config);
     config.max_buses = 2;
