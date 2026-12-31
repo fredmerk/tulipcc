@@ -24,19 +24,17 @@ All original file notices remain in force.
   recording-to-parameter step remain unavailable. This decision does
   not cover the other banks or a recursive source distribution. The pin retains original
   sources including excluded banks.
-- LVGL 9.1.1 and binding tree, MIT texts included. LVGL's generated
-  12/18/24/36 px tables name Montserrat Medium and Font Awesome. The
-  local Montserrat Medium 7.200 reports copyright 2011 The Montserrat
-  Project Authors (https://github.com/JulietaUla/Montserrat) and
-  [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/).
-  The combined WOFF identifies Font Awesome 5 Free Solid 5.9.0,
-  copyright Font Awesome. See the [5.9.0 license](https://github.com/FortAwesome/Font-Awesome/blob/5.9.0/LICENSE.txt).
-  These are LVGL bitmap conversions, including the local 1 bpp
-  variants, not upstream font releases. Retain the full
-  [Montserrat copyright and OFL 1.1](LICENSES/Montserrat-OFL.txt)
-  and [Font Awesome Free 5.9.0 terms](LICENSES/FontAwesome-5.9.0.txt)
-  by Fonticons, Inc. OFL 1.1 applies to the font data and its derivatives.
-  The origin of LVGL's extra newline glyph is under review.
+- LVGL 9.1.1 and binding tree, MIT texts included. Modula's modified
+  LVGL font data are distributed under SIL OFL 1.1. Native builds use
+  12/18/24/36 px at 1 bpp. These subsets combine Montserrat Medium
+  7.200, copyright 2011 The Montserrat Project Authors
+  (https://github.com/JulietaUla/Montserrat), Font Awesome Free 5.9.0
+  Solid and Brands, Copyright (c) Font Awesome (Fonticons, Inc.),
+  and an original Modula return symbol at U+F8A2 by Modula contributors.
+  Preserve these credits, the [full SIL OFL 1.1 text](LICENSES/Montserrat-OFL.txt)
+  for the font data and [Font Awesome terms](LICENSES/FontAwesome-5.9.0.txt).
+  The conversions are unofficial. Respect trademark and endorsement
+  restrictions. The isolated generation tools are not shipped in the apps.
 - Windows text cells use Viznut's [Unscii](https://viznut.fi/unscii/)
   (8, 8-thin and 16, public domain), with Modula adaptations and
   original additions under the project license. Retain this credit.

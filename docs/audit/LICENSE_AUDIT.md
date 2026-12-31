@@ -5,7 +5,10 @@ See the [#46 report](../RELEASE_LICENSE_003.md) and [runtime evidence](RELEASE_L
 The [#46 ledger](RELEASE_LICENSE_003.csv) retains the initial proposals
 and records actual scope separately. Only the actual column describes
 the working tree. The controlling inventory remains ASSET_INVENTORY.csv.
-All 24 pending assets remain pending.
+At #46 all 24 remained pending. #47 retires two unused conversions and
+replaces two local generation inputs with hash-checked external originals.
+20 entries remain pending, including the LVGL Unscii TTF. Generated C
+font data require separate review. No status promotion.
 
 See the [#45 review](../RELEASE_LICENSE_002.md),
 [78-path ledger](RELEASE_LICENSE_002.csv),

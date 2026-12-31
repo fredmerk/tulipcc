@@ -15,8 +15,6 @@ path,git_blob,status,license,source,evidence
 "docs/design/header-001/save.png","735f5cc7d3049f06cea9da237641eb9630a07b3d","VERIFIED","MIT","Modula Windows framebuffer from tools/test_noju_controls.c at 5c223efa","docs/MODULA_HEADER_001_RESULTS.md#capture-provenance (rendered documentation only)"
 "docs/design/modula-noju.webp","2b1b5d482aa14035b1212c67db94cd0f8b98b48b","VERIFIED","MIT","Modula cover illustration adapted with ChatGPT from Fred Merk’s two R11 photographs","README.md#credits-and-licenses (owner review and MIT approval, 2026-12-29)"
 "docs/design/noju-ui-v2.png","57ca55617db80568280c11c70f9dc46d9497eaa7","VERIFIED","MIT","Original Modula design reference created with ChatGPT (17be3d93)","https://github.com/fredmerk/tulipcc/issues/15 (owner review and MIT approval); docs/design/NOJU_UI.md"
-"lv_binding_micropython_tulip/lvgl/scripts/built_in_font/FontAwesome5-Solid+Brands+Regular.woff","791b4101398bdd5b8ff606d2628c38a0876727eb","PENDING","","",""
-"lv_binding_micropython_tulip/lvgl/scripts/built_in_font/Montserrat-Medium.ttf","6e079f6984098cc53f68a24390936a73a6dcd944","PENDING","","",""
 "lv_binding_micropython_tulip/lvgl/scripts/built_in_font/unscii-8.ttf","cea4a04d18da0e544357cbab21dee59654b638e9","PENDING","","",""
 "tulip/amyboard/hwci/ref/acid_generator.wav","df6f3e4af6abd320639c26e7f1929baf39f48ad6","PENDING","","",""
 "tulip/amyboard/hwci/ref/house_generator.wav","08054c4dc1238171798992122ec4e718f3708a83","PENDING","","",""
