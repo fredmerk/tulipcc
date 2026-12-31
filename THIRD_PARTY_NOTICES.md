@@ -2,6 +2,15 @@
 
 The original LICENSE and component notices remain authoritative. This is not a complete redistribution notice. See [the license audit](docs/audit/LICENSE_AUDIT.md), [dependency inventory](docs/audit/DEPENDENCY_INVENTORY.csv) and [asset audit](docs/audit/ASSET_AUDIT.md). AMY uses MIT with component-specific exceptions to review. MicroPython is historical. LVGL bindings use MIT, with fonts reviewed separately. SDL2 uses Zlib. ESP-IDF uses Apache-2.0 and component-specific terms. Exact texts and binary obligations must be completed before distribution.
 
+## Origin of Modula
+
+Modula is a modified fork of [Tulip Creative Computer](https://github.com/shorepine/tulipcc)
+for Windows and TULIP4_R11, including the NOJU instrument. Original Tulip
+software copyright (c) 2017-2022 Brian Whitman, MIT. Retain the accompanying
+LICENSE and all applicable component credits and terms below. Third-party
+artwork, recordings and banks require their own rights review. Redistribution
+of these review packages remains suspended.
+
 ## Modula native distribution review
 
 Private inventory. The preview archives carry the following texts.

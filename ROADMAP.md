@@ -10,7 +10,12 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 
 **1.0.0 feature freeze, 29 December 2026.** [Decision](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191622460) for both targets. The [001–128 UI change](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191731893) and [#35][audit-music] are accepted changes. Continue fixes, stabilization, qualification, installation, recovery, tests, documentation and packaging. Scope additions require owner approval.
 
-### LICENSE-RUNTIME-001
+### LICENSE-FINAL-REVIEW-001
+
+[#49](https://github.com/fredmerk/tulipcc/issues/49) records the [decision by scope](docs/LICENSE_FINAL_REVIEW_001.md).
+Review Windows first. All redistribution remains suspended pending rights and artifact checks.
+
+### LICENSE-RUNTIME-001 (accepted)
 
 [#48](https://github.com/fredmerk/tulipcc/issues/48) follows accepted
 #47. Review the [report](docs/LICENSE_RUNTIME_001.md) and [linked runtime evidence](docs/audit/LICENSE_RUNTIME_001.csv),
