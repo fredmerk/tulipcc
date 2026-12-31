@@ -14,11 +14,11 @@ The [AMYboard Online editor](https://amyboard.com/editor) includes a built-in fi
 2. Hold down both buttons on the side of the AMYboard, then release RST first, then release BOOT. This puts the board into bootloader mode.
 3. Open the firmware upgrade page and click **Search for AMYboard**.
 
-<img src="img/upgrade_firmware.png" width=600>
+[Upgrade firmware (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/upgrade_firmware.png)
 
 4. Choose the serial port that corresponds to your AMYboard (it shows up as "USB JTAG/serial debug unit")
 
-<img src="img/serial_ports.png" width=400>
+[Serial ports (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/serial_ports.png)
 
 5. Choose to either **Upgrade AMYboard firmware** (keeps your files) or **Fully erase and re-flash AMYboard** (fresh start).
 6. Wait for the process to complete. You then need to hit RST to restart your AMYboard into the upgraded firmware!

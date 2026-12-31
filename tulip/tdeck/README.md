@@ -4,7 +4,7 @@ Historical Tulip instructions. Modula firmware builds target TULIP4_R11.
 See the [historical build manifest](../../docs/LEGACY_TULIP_BUILD_MANIFEST.md)
 for the legacy source revision.
 
-![T-Deck](../../docs/pics/tdeck_editor.jpg)
+[T-Deck (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/pics/tdeck_editor.jpg)
 
 
 The [T-Deck](https://www.aliexpress.us/item/3256805505920840.html?gatewayAdapt=glo2usa4itemAdapt) is a ESP32-S3 device with (small) touchscreen, small blackberry-style keyboard, LoRA (optional), speaker, microphone, SD card slot, battery charging IC, trackball. The price flucuates but I got the one with LoRA for $60 shipped. It's running a ESP32-S3 N16R8 (16MB flash, 8MB RAM), which meets Tulip CC specs.
@@ -18,7 +18,7 @@ We default the T-Deck to a 6x8 REPL font, to get 53x30 REPL / editor screen inst
 
 **PLEASE NOTE** -- Tulip works on a T-Deck, but it's not "supported" in the sense that we'll always test new features on it. Our main focus is on the [7" Tulip CC from Makerfabs.](https://tulip.computer/). For example, many of the newer music making tools on Tulip (voices, Juno-6 editor) won't work well on the T-Deck and we're not likely to port it to the smaller screen. But it's still quite usable! 
 
-![T-Deck](../../docs/pics/tdeck_game.jpg)
+[T-Deck (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/pics/tdeck_game.jpg)
 
 Keyboard Characters:
 
@@ -70,5 +70,5 @@ Still todo
  * Microphone support 
  * Try 120MHz SPI 
 
-![T-Deck](../../docs/pics/tdeck_repl.jpg)
+[T-Deck (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/pics/tdeck_repl.jpg)
 

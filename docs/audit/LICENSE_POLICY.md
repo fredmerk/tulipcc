@@ -14,6 +14,10 @@ python -B tools/audit/test_release_content.py
 python -B tools/audit/check_licenses.py --release --artifacts $dir --reviews $decisions
 ```
 
+Both native archives must include notices/GPL-3.0.txt and
+notices/GCC-exception.txt. R11 must also include notices/newlib.txt.
+Compare the extracted texts with the toolchain copies during review.
+
 Use a dedicated directory with only source.zip, source.tar.gz, Windows.zip
 and R11.zip. Use unprefixed Git exports of HEAD with core.autocrlf=false.
 For a GitHub download check the tag's commit and strip only its common

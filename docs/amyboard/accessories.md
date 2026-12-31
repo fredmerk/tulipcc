@@ -34,7 +34,7 @@ You can add more DACs, ADCs, displays, or sensors to expand AMYboard's capabilit
 
 ### Displays
 
- - ![Adafruit 1.5" 128x128 OLED](img/accessory_adafruit_oled.jpg)  
+ - [Adafruit 1.5" 128x128 OLED (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_adafruit_oled.jpg)
    [**Adafruit Grayscale 1.5" 128x128 OLED Display (STEMMA QT)**](https://www.adafruit.com/product/4741) -- A high-contrast 128x128 grayscale OLED with 16 shades of gray. AMYboard has built-in support for this display, including waveform visualization. Connects directly via the STEMMA QT cable.
 
    The AMYboard front panel has a sized cutout for this display, with four M2-sized nut/bolt holes that will easily attach through the bolt holes on the display as well.  We strongly recommend using spacers to make sure the screen glass doesn't press against the front panel, else it can crack (and die) when you tighten the nuts.
@@ -163,7 +163,7 @@ If no encoder is attached `enc.encoders` is 0 and every method returns a safe de
 so sketches still run. The per-device functions documented below still work for
 advanced use, but new code should prefer `amyboard.encoder()`.
 
- - ![Adafruit STEMMA QT Rotary Encoder](img/accessory_adafruit_encoder.jpg)  
+ - [Adafruit STEMMA QT Rotary Encoder (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_adafruit_encoder.jpg)
    [**Adafruit I2C STEMMA QT Rotary Encoder Breakout**](https://www.adafruit.com/product/5880) -- A single rotary encoder with push button and NeoPixel LED, running seesaw firmware over I2C. Supports up to 8 on one I2C bus via address jumpers. AMYboard has built-in Python support for reading encoder position and button state.
 
 ```python
@@ -187,7 +187,7 @@ amyboard.show_neopixels(seesaw_dev=0x36)
 amyboard.monitor_encoders()
 ```
 
- - ![Adafruit QT Quad Rotary Encoder](img/accessory_adafruit_quad_encoder.jpg)  
+ - [Adafruit QT Quad Rotary Encoder (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_adafruit_quad_encoder.jpg)
    [**Adafruit I2C QT Quad Rotary Encoder Breakout**](https://www.adafruit.com/product/5752) -- Four rotary encoders with built-in push buttons and one RGB NeoPixel per encoder on a single I2C breakout, running seesaw firmware. AMYboard has built-in support via `read_encoder()`, `init_buttons()`, `read_buttons()`, and `init_neopixels()`/`set_neopixel()`/`show_neopixels()`.
 
 ```python
@@ -222,7 +222,7 @@ if enc.button(amyboard.ANO_SELECT):    # ANO_SELECT/UP/LEFT/DOWN/RIGHT == 0..4
     print("center pressed")
 ```
 
- - ![M5Stack 8-Encoder Unit](img/accessory_m5_8encoder.jpg)  
+ - [M5Stack 8-Encoder Unit (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_m5_8encoder.jpg)
    [**M5Stack 8-Encoder Unit (STM32F030)**](https://shop.m5stack.com/products/8-encoder-unit-stm32f030) -- Eight rotary encoders with RGB LEDs and a toggle switch, all on one I2C unit. Great for controlling multiple synth parameters at once. Use `amyboard.encoder()` (above) for portable code, or the lower-level `m5_8encoder` module directly:
 
 ```python
@@ -245,7 +245,7 @@ m5_8encoder.set_led(0, bytes([255, 0, 0]))
 
 ### Knobs and joysticks
 
- - ![M5Stack 8-Angle Unit](img/accessory_m5_8angle.jpg)  
+ - [M5Stack 8-Angle Unit (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_m5_8angle.jpg)
    [**M5Stack 8-Angle Unit**](https://shop.m5stack.com/products/8-angle-unit-with-potentiometer) -- Eight potentiometer knobs on one I2C unit. Each knob reads as a float 0.0--1.0.
 
 ```python
@@ -277,7 +277,7 @@ def loop(tick):
         amy.send(synth=1, osc=0, filter_freq=100 * 64 ** s.value())
 ```
 
- - ![M5Stack I2C Joystick](img/accessory_m5_joystick.jpg)  
+ - [M5Stack I2C Joystick (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_m5_joystick.jpg)
    [**M5Stack I2C Joystick**](https://shop.m5stack.com/products/i2c-joystick-unit-v1-1-mega8a) -- Two-axis analog stick with a push-button.
 
 ```python
@@ -291,7 +291,7 @@ x, y, btn = m5joy.get()
 
 These units pair well with AMYboard's CV outputs for driving modular gear, or for reading sensors. See [Modular Synth Setup](modular.md) for more on CV.
 
- - ![Mabee DAC GP8413](img/accessory_mabee_dac.jpg)  
+ - [Mabee DAC GP8413 (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_mabee_dac.jpg)
    [**Mabee DAC (GP8413, dual channel up to 10V)**](https://www.makerfabs.com/mabee-dac-gp8413.html) -- Two CV outputs per unit, up to four units (8 channels) on one bus by changing the address jumpers.
 
 ```python
@@ -302,7 +302,7 @@ mabeedac.set(5.0, channel=0)
 mabeedac.set(2.5, channel=1)
 ```
 
- - ![M5Stack DAC2 Unit](img/accessory_m5_dac2.jpg)  
+ - [M5Stack DAC2 Unit (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_m5_dac2.jpg)
    [**M5Stack DAC2 Unit (GP8413, dual channel up to 10V)**](https://shop.m5stack.com/products/dac-2-i2c-unit-gp8413) -- Same chip as the Mabee DAC, in an M5 enclosure.
 
 ```python
@@ -312,7 +312,7 @@ m5dac2.set(7.5, channel=0)
 m5dac2.set(0.0, channel=1)
 ```
 
- - ![M5Stack DAC Unit](img/accessory_m5_dac.jpg)  
+ - [M5Stack DAC Unit (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_m5_dac.jpg)
    [**M5Stack DAC Unit (single channel, up to 3.3V)**](https://shop.m5stack.com/products/dac-unit) -- One 12-bit output, 0--3.3V.
 
 ```python
@@ -321,7 +321,7 @@ import m5dac
 m5dac.set(1.65)  # half-scale
 ```
 
- - ![M5Stack ADC Unit](img/accessory_m5_adc.jpg)  
+ - [M5Stack ADC Unit (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_m5_adc.jpg)
    [**M5Stack ADC Unit (ADS1100, up to 12V)**](https://shop.m5stack.com/products/adc-i2c-unit-v1-1-ads1100?variant=44321440399617) -- Read external voltages (e.g. a CV input) up to 12V.
 
 ```python
@@ -333,7 +333,7 @@ print(volts)
 
 ### General-purpose I/O
 
- - ![M5Stack Extend I/O Unit](img/accessory_m5_extend.jpg)  
+ - [M5Stack Extend I/O Unit (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_m5_extend.jpg)
    [**M5Stack Extend I/O Unit (PCA9554PW)**](https://shop.m5stack.com/products/official-extend-serial-i-o-unit) -- 8 GPIO pins over I2C, each configurable as input or output.
 
 ```python
@@ -350,7 +350,7 @@ state = m5extend.read_pin(1)
 
 ### Clocks
 
- - ![M5Stack 7-Segment Digi-Clock Unit](img/accessory_m5_digiclock.jpg)  
+ - [M5Stack 7-Segment Digi-Clock Unit (archived image)](https://github.com/fredmerk/tulipcc/blob/b4b08b04942b0a10462d1a685ed8802d351a9788/docs/amyboard/img/accessory_m5_digiclock.jpg)
    [**M5Stack 7-Segment Digi-Clock Unit**](https://shop.m5stack.com/products/red-7-segment-digit-clock-unit) -- Four red 7-segment digits over I2C. Pass a 4-character string.
 
 ```python

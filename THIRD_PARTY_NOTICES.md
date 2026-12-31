@@ -1,6 +1,6 @@
 # Third-party notices — working inventory
 
-The original LICENSE and component notices remain authoritative. This is not a complete redistribution notice. See [the license audit](docs/audit/LICENSE_AUDIT.md), [dependency inventory](docs/audit/DEPENDENCY_INVENTORY.csv) and [asset audit](docs/audit/ASSET_AUDIT.md). AMY and MicroPython use MIT with component-specific exceptions to review. LVGL bindings use MIT, with fonts reviewed separately. SDL2 uses Zlib. ESP-IDF uses Apache-2.0 and component-specific terms. Exact texts and binary obligations must be completed before distribution.
+The original LICENSE and component notices remain authoritative. This is not a complete redistribution notice. See [the license audit](docs/audit/LICENSE_AUDIT.md), [dependency inventory](docs/audit/DEPENDENCY_INVENTORY.csv) and [asset audit](docs/audit/ASSET_AUDIT.md). AMY uses MIT with component-specific exceptions to review. MicroPython is historical. LVGL bindings use MIT, with fonts reviewed separately. SDL2 uses Zlib. ESP-IDF uses Apache-2.0 and component-specific terms. Exact texts and binary obligations must be completed before distribution.
 
 ## Modula native distribution review
 
@@ -14,8 +14,12 @@ All original file notices remain in force.
   Whitman and Daniel PW Ellis, MIT root license. Build-local changes omit
   Juno and DX7 commands, PCM drum kits and Gamma808/Gamma9001 data.
   These exclusions apply to native binaries only. Retain component credits.
-  Piano partials, patch 256, AMYboard patch 257 and generated synthesis
-  tables require separate provenance review. The pin retains original
+  The pinned amy/headers.py reproduces commands 256 (piano) and 257
+  (AMYboard), the oscillator, log and clipping tables, and the partials
+  from experiments/piano-params.json. The analysis notebook cites the
+  [Iowa collection](https://theremin.music.uiowa.edu/MIS.html) of
+  Lawrence Fritts, University of Iowa Electronic Music Studios. Confirm
+  the recording chain separately before clearing the derived parameters. The pin retains original
   sources including excluded banks.
 - LVGL 9.1.1 and binding tree, MIT texts included. LVGL's generated
   12/18/24/36 px tables name Montserrat Medium and Font Awesome. The
@@ -27,12 +31,22 @@ All original file notices remain in force.
   Confirm exact inputs, merged faces and conversion terms and supply the
   full applicable texts before redistribution. Windows bitmap tables in
   bigfont.c and smallfont.c still need independent attribution and rights.
-- Windows includes SDL2 2.30.9 (Zlib), Miniaudio from AMY (David Reid,
-  upstream license alternatives) and MinGW-w64 runtime notices. Complete
-  runtime and bundled component review against the linked objects.
+- Windows includes SDL2 2.30.9 (Zlib), Miniaudio 0.11.21 from AMY
+  (David Reid, retain both alternatives in notices/miniaudio.txt,
+  use MIT-0) and MinGW-w64 runtime notices including winpthreads.
 - R11 includes LittleFS, ESP-IDF 5.4.1, FreeRTOS and Mbed TLS texts.
-  Check remaining ESP components, newlib and Xtensa runtime exceptions
-  and corresponding source obligations against the final map.
+  Use the Apache-2.0 option for dual-licensed Mbed TLS files. Preserve
+  the FreeRTOS MIT text, applicable component notices and the composite
+  newlib attribution and conditions (notices/newlib.txt).
+- Both previews include notices/GPL-3.0.txt and notices/GCC-exception.txt
+  (GCC Runtime Library Exception 3.1). Verify coverage per linked object
+  and eligible compilation before relying on the exception. Check any
+  remaining source, attribution and relinking duties independently.
+- Source checkout only: Font Awesome Free 6.7.2 by Fonticons, Inc.
+  ([font OFL 1.1, code MIT, applicable icons CC BY 4.0](https://github.com/FortAwesome/Font-Awesome/blob/6.7.2/LICENSE.txt)).
+  Keep embedded notices. Review Inter v12 separately. The #44 retirement
+  ledger records the original paths and blobs at b4b08b04. Historical
+  files retain their original terms.
 
 Historical runtime compiler components were removed in M1-001. The
 [TinyCC COPYING text](LICENSES/TinyCC-COPYING.txt) is preserved from
