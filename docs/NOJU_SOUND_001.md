@@ -96,8 +96,9 @@ python -B -c "import render as r; r.subprocess.run([r.build('live'),'final','liv
 ```
 
 Tap and release one USB key. Listen for Copper C4 at 0, 3 and 0 percent
-(1.2 s each). Both six-note windows follow automatically at 3 then 0 percent.
-Wait at least 32 seconds from trigger before Hold STOP. After the trial only,
+(1.2 s each). A diagnostic chord at 3 percent uses the old five-tick retry. Both measured
+windows follow automatically at 3 then 0 percent.
+Wait at least 45 seconds from trigger before Hold STOP. After the trial only,
 USB channel 1 CC2 maps 0-127 to 0-5 percent for live playing. Keep it untouched
 for the timed session. Run report.py with the single UART log. Each check
 counts generator calls, filter entries, calls past the AMY silence guard,
@@ -105,4 +106,8 @@ nonzero filtered blocks and the final PCM peak over 250 ms starting 1.2 s
 after release. Extra instrumentation is included in elapsed timings.
 The owner normally wakes every 5 ms. Retry a refused cutoff after one tick
 to avoid repeatedly meeting the render lock. Require 200 accepted targets
-per window and a maximum dispatch lag below the 50 ms target interval.
+per measured window and a maximum dispatch lag below the 50 ms target interval.
+The cadence and sweep records separate render-lock BUSY results from other
+failures. Retried counts distinct targets with refusals, longest counts
+consecutive refusals. Lag uses the owner tick at the successful attempt,
+relative to the target deadline. It excludes smoothing and output latency.

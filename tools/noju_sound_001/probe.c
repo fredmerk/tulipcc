@@ -19,13 +19,13 @@ typedef struct {
     unsigned noise[2], filters[2], work[2], signal[2], tail, peak;
 #endif
 } capture;
-static capture runs[2];
+static capture runs[3];
 static unsigned gate, start, current;
 static capture *recording;
 #ifdef MODULA_LIVE_TRIAL
-void sound_probe_next(void) { current = 1; }
+void sound_probe_next(void) { ++current; }
 void sound_probe_tail(bool enable) {
-    __atomic_store_n(&gate, enable ? 3 + current : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gate, enable ? 4 + current : 0, __ATOMIC_RELEASE);
 }
 SAMPLE __real_render_noise(SAMPLE *, uint16_t);
 SAMPLE __wrap_render_noise(SAMPLE *buf, uint16_t osc) {
@@ -91,9 +91,9 @@ void sound_probe_midi(const uint8_t *msg) {
 void __real_amy_execute_deltas(void);
 void __wrap_amy_execute_deltas(void) {
     unsigned phase = __atomic_load_n(&gate, __ATOMIC_ACQUIRE);
-    recording = phase && phase <= 2 ? &runs[phase - 1] : NULL;
+    recording = phase && phase <= 3 ? &runs[phase - 1] : NULL;
 #ifdef MODULA_LIVE_TRIAL
-    tail = phase >= 3 ? &runs[phase - 3] : NULL;
+    tail = phase >= 4 ? &runs[phase - 4] : NULL;
 #endif
     if (recording) start = esp_timer_get_time();
     __real_amy_execute_deltas();
@@ -143,8 +143,11 @@ static void summary(const char *name, capture *c) {
 
 void sound_probe_report(void) {
 #ifdef MODULA_LIVE_TRIAL
+    printf("Sound diagnostic complete=%u window_us=%u blocks=%u late=%u tail=%u peak=%u\n",
+           runs[0].complete, runs[0].window, runs[0].whole.n, runs[0].whole.late,
+           runs[0].tail, runs[0].peak);
     for (unsigned i = 0; i < 2; ++i) {
-        capture *c = &runs[i];
+        capture *c = &runs[i + 1];
         summary(i ? "ZERO" : "LIVE", c);
         printf("Sound check noise=%u filter=%u work=%u signal=%u tail=%u peak=%u\n",
                c->noise[0]+c->noise[1], c->filters[0]+c->filters[1],
