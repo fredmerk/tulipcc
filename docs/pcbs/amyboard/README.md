@@ -1,6 +1,6 @@
 # AMYboard Schematics
 
-![AMYBoard 1.4](https://github.com/shorepine/tulipcc/blob/main/docs/pcbs/amyboard/amyboard-1.4-sch.png)
+[View the AMYboard 1.4 schematic on the official Tulip repository](https://github.com/shorepine/tulipcc/blob/main/docs/pcbs/amyboard/amyboard-1.4-sch.png)
 
 ## Revisions
 
@@ -9,5 +9,5 @@
   GP8413 DACs on the v1.5 production run are a newer date-code batch that powers up in
   a half-scale output range — see the
   [CV troubleshooting entry](../../amyboard/troubleshooting.md#cv-out-voltages-are-wrong-v15-boards).
-- **v1.4** — first production revision (`amyboard-v1.4.sch` / `.brd`, PNG above).
+- **v1.4** — first production revision (`amyboard-v1.4.sch` / `.brd`, see the schematic link above).
 - **v1.0 / v1.1dpwe** — prototypes.

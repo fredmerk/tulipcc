@@ -39,22 +39,26 @@
           <li>Chromium-based browsers with WebSerial enabled</li>
         </ul>
         You can also upgrade your AMYboard via Wi-Fi or serial directly. 
-        See <a href="https://github.com/shorepine/tulipcc/blob/main/docs/amyboard/firmware.md" target="_blank">AMYboard Getting Started</a> for more info.
+        See <a href="https://github.com/shorepine/tulipcc/blob/main/docs/amyboard/firmware.md" target="_blank">AMYboard firmware guide (online)</a> for more info.
       </div>
       <div id="instructions">
         Here you can upgrade the firmware on your AMYboard using a USB connection right from your browser. 
-        See <a href="https://github.com/shorepine/tulipcc/blob/main/docs/amyboard/firmware.md" target="_blank">AMYboard Getting Started</a>
+        See <a href="https://github.com/shorepine/tulipcc/blob/main/docs/amyboard/firmware.md" target="_blank">AMYboard firmware guide (online)</a>
         for other options for upgrading your firmware.
         <br/>
         <br/>
         To upgrade your AMYboard from this web page:
         <UL>
           <li>Connect your AMYboard to your device over USB.</li>
-          <li>Hold down both buttons on the side, then let go of RST, then let go of BOOT.
-            <details>
-              <summary>See button locations:</summary>
-              <img src="/img/boot_rst.jpeg" width=400/>
-            </details>
+          <li>Find the two small buttons on the edge of the AMYboard.
+            With the flat underside facing up, the USB connector away from you
+            and the buttons facing you, <b>BOOT</b> is on the left and
+            <b>RST (reset)</b> on the right. Check the labels on your board.
+            <ol>
+              <li>Press and hold both buttons.</li>
+              <li>Release RST while holding BOOT.</li>
+              <li>Release BOOT. The board is now in bootloader mode.</li>
+            </ol>
           </li>
           <li>Click the <b>Search for AMYboard</b> button below and choose the device that says USB/JTAG when the window pops up, then Connect</li>
           <li>Choose to either:</li>
