@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum { PRESET_USER = 64, PRESET_COUNT = 128, PRESET_NONE = 128, PRESET_MAX = 64 };
+enum { PRESET_USER = 64, PRESET_COUNT = 128, PRESET_NONE = 128, PRESET_MAX = 65 };
 typedef enum {
     PRESET_OK, PRESET_EMPTY, PRESET_READ_ONLY, PRESET_INVALID, PRESET_INCOMPATIBLE,
     PRESET_CORRUPT, PRESET_IO, PRESET_BUSY, PRESET_FAILED, PRESET_LOST,
@@ -35,6 +35,9 @@ typedef struct {
     uint8_t legacy_size;
     uint16_t legacy_schema;
     bool (*upgrade)(unsigned slot, uint8_t *record);
+    // An exact older prefix can be extended with zeroes without conversion.
+    uint16_t prefix_schema;
+    uint8_t prefix_size;
 } preset_bank;
 
 preset_result preset_get(const preset_bank *bank, unsigned slot, void *data, size_t size);

@@ -7,6 +7,8 @@
 #define NOJU_MARK { .suffix = "JU", .accent = 0xa04000 }
 
 enum { NOJU_VOICE_COUNT = 6, NOJU_NAME = 12 };
+enum { NOJU_BANK_ID = 0x4e4f4a55, NOJU_V1_SIZE = 52, NOJU_V2_SIZE = NOJU_V1_SIZE + NOJU_NAME,
+       NOJU_V3_SIZE = NOJU_V2_SIZE + 1 };
 typedef struct {
     char name[NOJU_NAME + 1];
     preset_result status;

@@ -15,5 +15,8 @@ bool win_noju_started(void);
 bool win_noju_stop(DWORD timeout_ms);
 void win_noju_program(unsigned slot);
 void win_noju_service(void);
+void win_noju_noise_cc(unsigned value);
+void win_noju_cancel_noise(void);
+bool win_noju_retry_pending(void);
 
 #endif

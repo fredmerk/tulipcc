@@ -21,7 +21,21 @@ static bool worker_active, writing_midi, prefer_preset;
 static uint32_t save_token, save_completed;
 static preset_result save_result;
 
+// NOJU-specific CC2 assignment, serialized with patch changes. A zero target
+// is a real command. Keep one outstanding target, not a queue of CC events.
+static unsigned noise_target;
+static bool noise_pending, noise_failed;
+static void owner_cancel_noise(void) {
+    noise_pending = noise_failed = false;
+}
+static void owner_noise_cc(unsigned value) {
+    noise_target = (value * modula_noju_range(NOJU_PARAM_NOISE)->max + 63) / 127;
+    noise_pending = true;
+    noise_failed = false;
+}
+
 static void changed(void) {
+    owner_cancel_noise();
     if (!++generation) ++generation;
 }
 
@@ -50,6 +64,8 @@ static bool owner_read(uint32_t revision, noju_control_snapshot *state) {
 
 /* The caller owns AMY control. Publish all values from one owner operation. */
 static void publish(noju_control_snapshot *snapshot) {
+    snapshot->noise_pending = noise_pending;
+    snapshot->noise_failed = noise_failed;
     snapshot->preset = modula_noju_current_preset();
     snapshot->edited = modula_noju_is_edited();
     snapshot->generation = generation;
@@ -178,6 +194,7 @@ static void dispatch(void) {
 }
 
 static bool owner_stop(uint32_t timeout_ms) {
+    owner_cancel_noise();
     if (!worker_active) return true;
     if (attached) storage.stopping = true;
     // No AMY or mailbox lock while draining a job and the last selection.
@@ -214,7 +231,7 @@ static bool valid_request(const noju_control_request *r) {
         switch (r->operation) {
         case NOJU_LOAD: return r->recall < PRESET_COUNT;
         case NOJU_SAVE:
-            return user && r->generation == generation && r->source_revision == published.revision &&
+            return !noise_pending && user && r->generation == generation && r->source_revision == published.revision &&
                    modula_noju_is_edited() &&
                    modula_noju_name_valid(r->name);
         case NOJU_RESET: return r->recall == modula_noju_current_preset();
@@ -233,6 +250,7 @@ static bool valid_request(const noju_control_request *r) {
 // MIDI and touch use the same zero-based bank. A fallback changes the
 // playing patch (also during Save), never the last requested startup slot.
 static void navigate(noju_control_snapshot *state, unsigned slot) {
+    owner_cancel_noise();
     state->cursor = slot;
     state->navigation = NAV_OK;
     state->recall_result = modula_noju_program(slot);
@@ -277,7 +295,21 @@ static void owner_service(void) {
     noju_control_snapshot snapshot = {0};
     if (complete) finish_job();
     dispatch();
+    // Service at most one CC target per owner turn, even during unrelated
+    // touch edits. A patch change or a fresh Noise edit takes precedence.
+    bool noise_applied = false;
+    if (noise_pending && request.operation == NOJU_EDIT &&
+        !(request.edits & (UINT32_C(1) << (NOJU_PARAM_NOISE - 1)))) {
+        noju_parameter_result result = modula_noju_set_parameter(NOJU_PARAM_NOISE, noise_target);
+        noise_pending = result == NOJU_PARAM_BUSY;
+        noise_failed = !noise_pending && result != NOJU_PARAM_OK;
+        noise_applied = result == NOJU_PARAM_OK;
+    }
     if (empty) {
+        if (noise_applied || published.noise_pending != noise_pending || published.noise_failed != noise_failed) {
+            snapshot = published;
+            publish(&snapshot);
+        }
         control_unlock();
         return;
     }
@@ -302,6 +334,8 @@ static void owner_service(void) {
         control_unlock();
         return;
     }
+    if (request.operation == NOJU_RESET || (request.edits & (UINT32_C(1) << (NOJU_PARAM_NOISE - 1))))
+        owner_cancel_noise();
     if (request.operation != NOJU_EDIT) {
         if (request.operation == NOJU_SAVE) {
             snapshot.storage_result = attached ?

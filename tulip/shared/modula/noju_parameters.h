@@ -30,6 +30,7 @@ typedef enum {
     NOJU_PARAM_TONE_B_SUSTAIN = 22,
     NOJU_PARAM_TONE_A_RELEASE_MS = 23,
     NOJU_PARAM_TONE_B_RELEASE_MS = 24,
+    NOJU_PARAM_NOISE = 25,
 } noju_parameter_id;
 
 typedef enum {

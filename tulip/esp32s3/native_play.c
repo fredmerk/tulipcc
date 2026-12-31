@@ -308,12 +308,18 @@ bool play_create_ui(void) {
 
 #ifdef NOJU_SOUND_TRIAL
 #include "../../tools/noju_sound_001/gesture.h"
-#ifdef MODULA_LIVE_TRIAL
-static unsigned pending_noise;
-#endif
 bool play_trial_active(void) { return trial_phase != WAIT_KEY && trial_phase != FINISHED; }
 unsigned play_trial_steps(void) { return trial_step; }
 #endif
+
+bool play_control_pending(void) { return noise_pending; }
+
+static void play_route(const uint8_t *data, size_t length) {
+    if ((data[0] & 0xf0) == 0xb0 && data[1] == 2) {
+        if (channel == MODULA_MIDI_OMNI || channel == (data[0] & 15) + 1)
+            owner_noise_cc(data[2]);
+    } else route_voice_message(data, length, channel, owner_program);
+}
 
 static void message(void *ctx, modula_midi_source src, const uint8_t *data, size_t length) {
     (void)ctx;
@@ -328,9 +334,7 @@ static void message(void *ctx, modula_midi_source src, const uint8_t *data, size
     if (accept && src == MODULA_MIDI_USB && channel == 1) {
 #ifdef MODULA_LIVE_TRIAL
         if (trial_phase == FINISHED && native_ui_fault() == ESP_OK) {
-            if (data[0] == 0xb0 && data[1] == 2)
-                pending_noise = 1 + (data[2] * 5u + 63) / 127;
-            else route_voice_message(data, length, channel, owner_program);
+            play_route(data, length);
             return;
         }
 #endif
@@ -340,7 +344,7 @@ static void message(void *ctx, modula_midi_source src, const uint8_t *data, size
     }
 #endif
     if (accept && native_ui_fault() == ESP_OK)
-        route_voice_message(data, length, channel, owner_program);
+        play_route(data, length);
 }
 
 static void notice(void *ctx, modula_midi_source src, unsigned flags) {
@@ -364,6 +368,7 @@ static bool discard_input(void) {
         if (modula_midi_ingress_process(0) != MODULA_MIDI_STOPPED) return false;
         ingress = false;
     }
+    owner_cancel_noise();
     clear_sources();
     return true;
 }
@@ -478,9 +483,6 @@ bool play_service(void) {
     owner_service();
 #ifdef NOJU_SOUND_TRIAL
     if (play_trial_active()) trial_service(owner_ms());
-#ifdef MODULA_LIVE_TRIAL
-    if (pending_noise && modula_noju_noise_percent(pending_noise - 1)) pending_noise = 0;
-#endif
 #endif
     mailbox_enter();
     status.settings_failed = preferences.failed;

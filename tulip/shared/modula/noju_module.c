@@ -12,18 +12,14 @@
 _Static_assert(NOJU_SMOOTH_MS > 0 && NOJU_SMOOTH_MS <= UINT16_MAX, "Invalid ramp duration");
 static const amy_voice_layout layout = {
     .channel = 1, .voices = NOJU_VOICE_COUNT, .stride = 6,
-#ifdef MODULA_LIVE_TRIAL
-    .offsets = {0, 5, 1},
-#else
-    .offsets = {0, 5},
-#endif
+    .offsets = {0, 5, 1}, .auxiliary = true,
     .smooth_ms = NOJU_SMOOTH_MS,
-#ifdef NOJU_SOUND_FAST
+#if !defined(NOJU_SOUND_LEGACY) || defined(NOJU_SOUND_FAST)
     .filter_smooth_ms = 20,
 #else
     .filter_smooth_ms = NOJU_SMOOTH_MS,
 #endif
-#ifdef NOJU_SOUND_24
+#if !defined(NOJU_SOUND_LEGACY) || defined(NOJU_SOUND_24)
     .lowpass = AMY_WIRE_LPF24
 #else
     .lowpass = AMY_WIRE_LPF
@@ -126,10 +122,10 @@ _Static_assert(sizeof(noju_bank) / sizeof(noju_bank[0]) == NOJU_FACTORY_COUNT + 
 typedef struct {
     uint16_t hz[2];
     uint16_t values[TONE_CONTROL_COUNT][2];
-    uint8_t filters;
+    uint8_t filters, noise;
     char name[NOJU_NAME + 1];
 } noju_sound;
-enum { V1_BYTES = 52, SOUND_BYTES = V1_BYTES + NOJU_NAME };
+enum { V1_BYTES = NOJU_V1_SIZE, V2_BYTES = NOJU_V2_SIZE, SOUND_BYTES = NOJU_V3_SIZE };
 _Static_assert(4 + TONE_CONTROL_COUNT * 4 == V1_BYTES && SOUND_BYTES <= (int)PRESET_MAX, "Review NOJU schema version");
 static noju_sound sound, saved;
 static preset_bank bank;
@@ -181,9 +177,8 @@ noju_preset_id modula_noju_current_preset(void) {
 
 bool modula_noju_get_parameter(noju_parameter_id id, unsigned *value) {
     unsigned field = (unsigned)id - NOJU_PARAM_TONE_A_PAN;
-    if (field >= 2 * TONE_CONTROL_COUNT || !value || bank.selected == PRESET_NONE)
-        return false;
-    *value = sound.values[field / 2][field % 2];
+    if (!value || bank.selected == PRESET_NONE || (unsigned)id > NOJU_PARAM_NOISE || !id) return false;
+    *value = id == NOJU_PARAM_NOISE ? sound.noise : sound.values[field / 2][field % 2];
     return true;
 }
 
@@ -206,16 +201,19 @@ static unsigned noju_preset_default(const noju_patch *patch, unsigned control, u
 }
 
 bool modula_noju_is_edited(void) {
-    return bank.selected != PRESET_NONE && (recovered || sound.filters != saved.filters ||
+    return bank.selected != PRESET_NONE && (recovered || sound.noise != saved.noise || sound.filters != saved.filters ||
            memcmp(sound.values, saved.values, sizeof(sound.values)));
 }
 
 const noju_range *modula_noju_range(noju_parameter_id id) {
+    static const noju_range noise = {0, 5, 0, NOJU_PERCENT};
+    if (id == NOJU_PARAM_NOISE) return &noise;
     unsigned control = ((unsigned)id - 1) / 2;
     return control < TONE_CONTROL_COUNT ? &controls[control].range : NULL;
 }
 
 unsigned modula_noju_initial(noju_parameter_id id) {
+    if (id == NOJU_PARAM_NOISE) return 0;
     unsigned index = (unsigned)id - 1;
     return modula_noju_range(id) ? noju_preset_default(&noju_bank[NOJU_PRESET_INIT],
                                                       index / 2, index % 2) : 0;
@@ -223,6 +221,7 @@ unsigned modula_noju_initial(noju_parameter_id id) {
 
 noju_edit_mode modula_noju_mode(noju_parameter_id id, unsigned wave, unsigned cutoff) {
     unsigned control = ((unsigned)id - 1) / 2;
+    if (id == NOJU_PARAM_NOISE) return NOJU_LIVE;
     if (control >= TONE_CONTROL_COUNT) return NOJU_UNAVAILABLE;
     (void)wave;
     (void)cutoff;
@@ -234,6 +233,15 @@ noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int64_t re
     if (!range || requested < range->min || requested > range->max) return NOJU_PARAM_INVALID;
     int value = (int)requested;
     if (bank.selected == PRESET_NONE) return NOJU_PARAM_INACTIVE;
+    if (id == NOJU_PARAM_NOISE) {
+        amy_voice_edit gain = {.field = AMY_GAIN, .slot = AMY_EDIT_SLOTS,
+                               .expected_wave = AMY_WIRE_NOISE, .value = value / 100.f};
+        amy_edit_result result = amy_voice_apply(&gain);
+        if (result == AMY_EDIT_BUSY) return NOJU_PARAM_BUSY;
+        if (result != AMY_EDIT_OK) return NOJU_PARAM_FAILED;
+        sound.noise = (uint8_t)value;
+        return NOJU_PARAM_OK;
+    }
     unsigned index = (unsigned)id - 1, tone = index % 2, control = index / 2;
     unsigned wave = sound.values[TONE_WAVE][tone];
     noju_edit_mode mode = modula_noju_mode(id, wave, sound.values[TONE_CUTOFF][tone]);
@@ -271,6 +279,7 @@ static void encode(const noju_sound *src, uint8_t *data) {
         data[2 * i + 1] = (uint8_t)(word >> 8);
     }
     memcpy(data + V1_BYTES, src->name, NOJU_NAME);
+    data[V2_BYTES] = src->noise;
 }
 
 static bool factory(unsigned slot, uint8_t *data) {
@@ -306,10 +315,11 @@ static bool upgrade(unsigned slot, uint8_t *data) {
 static bool decode(const uint8_t *data, noju_sound *out, uint8_t *repair) {
     char name[NOJU_NAME + 1] = {0};
     memcpy(name, data + V1_BYTES, NOJU_NAME);
-    if (!modula_noju_name_valid(name)) return false;
+    if (!modula_noju_name_valid(name) || data[V2_BYTES] > modula_noju_range(NOJU_PARAM_NOISE)->max) return false;
     for (size_t i = strlen(name); i < NOJU_NAME; ++i) if (name[i]) return false;
     if (out) {
         out->filters = 0;
+        out->noise = data[V2_BYTES];
         memcpy(out->name, name, sizeof(name));
     }
     for (unsigned i = 0; i < V1_BYTES / 2; ++i) {
@@ -367,13 +377,17 @@ static bool format_patch(const noju_sound *src, amy_voice_patch *patch) {
         wire += length;
         capacity -= (size_t)length;
     }
-    // Lab overlay only. Noise has its own velocity-sensitive, gated contour.
+    unsigned noise = src->noise;
 #ifdef NOJU_SOUND_NOISE
     _Static_assert(NOJU_SOUND_NOISE >= 0 && NOJU_SOUND_NOISE <= 5, "Noise level in percent");
+    noise = NOJU_SOUND_NOISE;
+#endif
+    patch->auxiliary_gain = noise / 100.f;
+#if !defined(NOJU_SOUND_LEGACY) || defined(NOJU_SOUND_NOISE)
     int n = snprintf(wire, capacity,
         "v1w%ua0.%02u,0,1,1G%uF3200R0.70A3,1,150,0.25,200,0Z"
         "v2a0,0,0,0Zv3a0,0,0,0Zv4a0,0,0,0Z",
-        (unsigned)AMY_WIRE_NOISE, (unsigned)NOJU_SOUND_NOISE, (unsigned)AMY_WIRE_LPF);
+        (unsigned)AMY_WIRE_NOISE, noise, (unsigned)AMY_WIRE_LPF);
 #else
     int n = snprintf(wire, capacity, "v1a0,0,0,0Zv2a0,0,0,0Zv3a0,0,0,0Zv4a0,0,0,0Z");
 #endif
@@ -382,10 +396,7 @@ static bool format_patch(const noju_sound *src, amy_voice_patch *patch) {
 
 #ifdef MODULA_LIVE_TRIAL
 bool modula_noju_noise_percent(unsigned percent) {
-    if (percent > 5) return false;
-    amy_voice_edit edit = {.field = AMY_GAIN, .slot = 2, .expected_wave = AMY_WIRE_NOISE,
-                           .value = percent / 100.f};
-    return amy_voice_apply(&edit) == AMY_EDIT_OK;
+    return modula_noju_set_parameter(NOJU_PARAM_NOISE, percent) == NOJU_PARAM_OK;
 }
 #endif
 
@@ -419,7 +430,8 @@ static preset_result apply_sound(const uint8_t *data) {
 }
 
 static preset_bank bank = {
-    .identity = 0x4e4f4a55, .schema = 2, .size = SOUND_BYTES, .legacy_schema = 1, .legacy_size = V1_BYTES, .upgrade = upgrade,
+    .identity = NOJU_BANK_ID, .schema = 3, .size = SOUND_BYTES, .prefix_schema = 2, .prefix_size = V2_BYTES,
+    .legacy_schema = 1, .legacy_size = V1_BYTES, .upgrade = upgrade,
     .factory = factory, .valid = valid_sound, .apply = apply_sound, .selected = PRESET_NONE
 };
 

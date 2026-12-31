@@ -44,7 +44,6 @@ static struct {
     lv_obj_t *edited;
     noju_control_snapshot state;
     noju_control_request pending, sent;
-    uint8_t retries[NOJU_CONTROL_COUNT];
     bool syncing, loading;
     void (*gate_touch)(bool);
 } view;
@@ -126,7 +125,7 @@ static void restore_control(unsigned slot) {
 }
 
 static bool can_save(void) {
-    return view.state.preset && view.state.edited && !view.state.read_only && !view.state.saving &&
+    return !view.state.noise_pending && view.state.preset && view.state.edited && !view.state.read_only && !view.state.saving &&
            !view.loading && !view.sent.token && !view.pending.operation &&
            !view.pending.edits && !view.pending.filter_mask;
 }
@@ -144,7 +143,6 @@ static void queue_parameter(unsigned slot, int32_t value) {
     } else if ((view.sent.edits & bit) && view.sent.values[slot] == value) {
         return;
     }
-    view.retries[slot] = 0;
     if (!(view.sent.edits & bit) && value == view.state.values[slot]) {
         view.pending.edits &= ~bit;
         return;
@@ -174,10 +172,12 @@ static void parameter_input(lv_event_t *event) {
 
 static bool slider_row(lv_obj_t *parent, const slider_spec *spec, unsigned tone, int32_t center_y) {
     lv_obj_t *caption = header_label(parent, spec->name, 14, center_y - 11, &lv_font_montserrat_18, CREAM);
-    lv_obj_t *value = header_label(parent, "", VALUE_X, center_y - 11, &lv_font_montserrat_18, CREAM);
-    lv_obj_t *obj = slider(parent, SLIDER_X, center_y - SLIDER_HEIGHT / 2, SLIDER_WIDTH, spec->first_id + tone);
+    bool noise = spec->first_id == NOJU_PARAM_NOISE;
+    lv_obj_t *value = header_label(parent, "", noise ? 180 : VALUE_X, center_y - 11, &lv_font_montserrat_18, CREAM);
+    lv_obj_t *obj = slider(parent, noise ? 82 : SLIDER_X, center_y - SLIDER_HEIGHT / 2,
+                           noise ? 90 : SLIDER_WIDTH, spec->first_id + tone);
     if (!caption || !value || !obj) return false;
-    lv_obj_set_width(value, VALUE_WIDTH);
+    lv_obj_set_width(value, noise ? 36 : VALUE_WIDTH);
     lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_text_color(value, lv_color_hex(MUTED_CREAM), LV_STATE_DISABLED);
     unsigned slot = spec->first_id + tone - 1;
@@ -678,11 +678,13 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     if (!view.ready) return false;
     lv_obj_set_width(view.ready, 94);
     lv_obj_set_style_text_align(view.ready, LV_TEXT_ALIGN_CENTER, 0);
-    view.status = header_label(screen, "Waiting for instrument", 16, 572, &lv_font_montserrat_18, MUTED_CREAM);
+    const slider_spec noise = {"Noise", NOJU_PARAM_NOISE};
+    if (!slider_row(screen, &noise, 0, 580)) return false;
+    view.status = header_label(screen, "Waiting for instrument", 226, 574, &lv_font_montserrat_12, MUTED_CREAM);
     view.edited = header_label(screen, "", 460, 574, &lv_font_montserrat_12, MUTED_CREAM);
     if (!view.status || !view.edited) return false;
-    lv_obj_set_width(view.status, 448);
-    lv_label_set_long_mode(view.status, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(view.status, 230);
+    lv_label_set_long_mode(view.status, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_width(view.edited, 88);
     lv_obj_set_style_text_align(view.edited, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_add_state(view.bar.preset, LV_STATE_DISABLED);
@@ -716,7 +718,7 @@ static void invalidate_recall_panels(const noju_control_snapshot *prior,
     // Otherwise simultaneous slider, label and curve updates can fill LVGL's
     // invalidation buffer and trigger a full-screen refresh.
     for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
-        if (prior->values[i] != state->values[i])
+        if (i != NOJU_PARAM_NOISE - 1 && prior->values[i] != state->values[i])
             lv_obj_invalidate(lv_obj_get_parent(view.slots[i].control));
 }
 
@@ -805,7 +807,7 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
                 readout(view.slots[i].readout, i + 1,
                         (int)state->values[i] - control_offset(i));
             }
-            if (i >= NOJU_PARAM_TONE_A_ATTACK_MS - 1) refresh_envelope[i % 2] = true;
+            if (i >= NOJU_PARAM_TONE_A_ATTACK_MS - 1 && i < NOJU_PARAM_TONE_B_RELEASE_MS) refresh_envelope[i % 2] = true;
         }
         for (unsigned tone = 0; tone < 2; ++tone)
             if (refresh_envelope[tone]) update_envelope(tone);
@@ -834,13 +836,12 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         }
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) {
             uint32_t bit = UINT32_C(1) << i;
-            if (!ack || state->midi || !(view.sent.edits & bit) || state->results[i] == NOJU_PARAM_OK) continue;
+            if (!ack || changed || state->midi || !(view.sent.edits & bit) || state->results[i] == NOJU_PARAM_OK) continue;
             bool live = edit_mode(i, state) == NOJU_LIVE;
             bool transient = state->results[i] == NOJU_PARAM_BUSY || state->results[i] == NOJU_PARAM_QUEUE_FULL;
             if ((view.pending.edits & bit) || view.pending.operation) continue;
             // Retry short render/queue contention on the GUI cadence.
-            if (transient && live && view.retries[i] < 2) {
-                ++view.retries[i];
+            if (transient && live) {
                 view.pending.edits |= bit;
                 view.pending.values[i] = view.sent.values[i];
             } else {
@@ -863,6 +864,7 @@ void modula_noju_view_sync(const noju_control_snapshot *state) {
         lv_slider_set_value(view.bar.master.slider, state->master, LV_ANIM_OFF);
         lv_label_set_text_fmt(view.bar.master.value, "%u%%", (unsigned)state->master);
     }
+    if (state->noise_failed) status = "Noise control failed.";
     if (lv_label_get_text(view.status) != status) lv_label_set_text_static(view.status, status);
     if (ack) view.sent = (noju_control_request){0};
     view.syncing = false;

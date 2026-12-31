@@ -61,8 +61,8 @@ static preset_result apply_b(const uint8_t *data) {
 }
 
 int main(void) {
-    preset_bank a = {1, 1, 2, factory_a, valid_a, apply_a, &storage, PRESET_NONE, 0, 0, NULL};
-    preset_bank b = {2, 7, PRESET_MAX, factory_b, valid_b, apply_b, &storage, PRESET_NONE, 0, 0, NULL};
+    preset_bank a = {1, 1, 2, factory_a, valid_a, apply_a, &storage, PRESET_NONE, 0, 0, NULL, 0, 0};
+    preset_bank b = {2, 7, PRESET_MAX, factory_b, valid_b, apply_b, &storage, PRESET_NONE, 0, 0, NULL, 0, 0};
     uint8_t data[PRESET_MAX], value[] = {8, 99};
     assert(preset_reset(&a) == PRESET_INVALID);
     assert(preset_restore(&a, 0, NULL) == PRESET_OK && playing[0] == 7 && !writes);

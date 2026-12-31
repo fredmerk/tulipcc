@@ -98,7 +98,7 @@ try {
     Invoke-Test 'noju-controls' $python @('tools/test_noju_controls.py') @(
         '^PASS: RGB332 bounds, transparency and keyboard navigation$',
         '^PASS: PANIC during blocked Save$',
-        '^PASS: 24 widgets, preset readback/recall, six held voices, rejected edits and final convergence$')
+        '^PASS: 25 widgets, preset readback/recall, six held voices, rejected edits and final convergence$')
 
     # Use current link inputs to keep old objects and notes out of the report after renames.
     $objectPrefix = "$buildRoot/$env:MODULA_WINDOWS_TEST_OBJECTS/"

@@ -208,8 +208,8 @@ static unsigned __stdcall run_native_audio(void *unused) {
             for (;;) {
                 if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) break;
                 service_native_controls();
-                DWORD wait = win_midi_wait_rx_or_control(audio_stop_event, &audio_stop_requested,
-                                                       audio_control_event);
+                DWORD wait = win_midi_wait_control(audio_stop_event, &audio_stop_requested,
+                                                   audio_control_event, win_noju_retry_pending());
                 if (wait == WAIT_OBJECT_0) break;
                 if (wait == WAIT_TIMEOUT || wait == WAIT_OBJECT_0 + 2) continue;
                 if (wait == WAIT_OBJECT_0 + 1) {

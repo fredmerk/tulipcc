@@ -183,6 +183,10 @@ if(MODULA_PLAYABLE)
             "NOJU_SOUND_TRIAL=\"${NOJU_SOUND_TRIAL}\"")
         target_link_libraries(${COMPONENT_LIB} INTERFACE
             "-Wl,--wrap=amy_execute_deltas" "-Wl,--wrap=amy_render" "-Wl,--wrap=amy_fill_buffer")
+        if(NOT NOJU_SOUND_TRIAL STREQUAL "LIVE")
+            set_property(SOURCE ${TULIP_SHARED_DIR}/modula/noju_module.c
+                APPEND PROPERTY COMPILE_DEFINITIONS NOJU_SOUND_LEGACY)
+        endif()
         if(NOJU_SOUND_TRIAL STREQUAL "LIVE")
             target_compile_definitions(${COMPONENT_LIB} PRIVATE MODULA_LIVE_TRIAL)
             set_property(SOURCE ${TULIP_SHARED_DIR}/modula/noju_module.c

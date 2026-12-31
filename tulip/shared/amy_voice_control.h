@@ -11,14 +11,11 @@
 enum { AMY_EDIT_VOICES = 6, AMY_EDIT_SLOTS = 2 };
 enum { AMY_WIRE_LPF = 1, AMY_WIRE_LPF24 = 4 };
 // Optional gain-only lane. Tone recall and tuning retain their two-slot ABI.
-#ifdef MODULA_LIVE_TRIAL
 enum { AMY_GAIN_SLOTS = AMY_EDIT_SLOTS + 1 };
-#else
-enum { AMY_GAIN_SLOTS = AMY_EDIT_SLOTS };
-#endif
 typedef struct {
     uint8_t channel, voices, stride, offsets[AMY_GAIN_SLOTS];
     uint8_t lowpass;
+    bool auxiliary; // extra gain-only slot at offsets[AMY_EDIT_SLOTS]
     uint16_t smooth_ms, filter_smooth_ms;
 } amy_voice_layout;
 
@@ -52,7 +49,8 @@ typedef enum {
 /* Keep relative tuning exact. Converting through decimal Hz would
  * round through AMY's frequency table a second time. */
 typedef struct {
-    char wire[288];
+    char wire[320];
+    float auxiliary_gain;
     int16_t cents[AMY_EDIT_SLOTS];
 } amy_voice_patch;
 

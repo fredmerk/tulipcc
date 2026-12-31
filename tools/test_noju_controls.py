@@ -134,7 +134,9 @@ def run(configuration):
         b"PASS: MIDI popup, active and unavailable status, and pointer refresh",
         b"PASS: MIDI channels 1-16, Omni, acknowledgement, rapid changes, held notes and sustain cleanup",
         b"PASS: live pitch, waveform dependencies and ADSR on sustained voices",
-        b"PASS: 24 widgets, preset readback/recall, six held voices, rejected edits and final convergence",
+        b"PASS: Noise slider release to zero after four render refusals",
+        b"PASS: Noise CC2 latest target, four render refusals, zero and recall fence",
+        b"PASS: 25 widgets, preset readback/recall, six held voices, rejected edits and final convergence",
     ), cwd=WINDOWS, env=env)
 
     win_midi = (obj.relative_to(WINDOWS) / "tulip/windows/win_midi.o").as_posix()

@@ -175,7 +175,7 @@ try {
                 '^PASS: circular 128 slots, numeric and duplicate name lookup$',
                 '^PASS: Save completion survives MIDI before LVGL read$',
                 '^PASS: asynchronous Save, edited reference, MIDI switch, retained stop and restart$',
-                '^PASS: live pitch, waveform dependencies and ADSR on sustained voices$', '^PASS: unified selector, named Save and MIDI programs$', '^PASS: 24 widgets,', '^PASS: WinMM scenario --input-change-audio$',
+                '^PASS: live pitch, waveform dependencies and ADSR on sustained voices$', '^PASS: unified selector, named Save and MIDI programs$', '^PASS: 25 widgets,', '^PASS: WinMM scenario --input-change-audio$',
                 '^PASS: WinMM scenario --combined-midi-load$', '^PASS: WinMM scenario --loss-release-during-failed-cleanup$'
             ) -Requires "windows-$config"
         }

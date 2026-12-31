@@ -132,7 +132,7 @@ static void own_audio(void) {
         }
         if (play_service()) continue;
         uint32_t events;
-        TickType_t timeout = portMAX_DELAY;
+        TickType_t timeout = play_control_pending() ? pdMS_TO_TICKS(2) : portMAX_DELAY;
 #ifdef NOJU_SOUND_TRIAL
 #ifdef MODULA_LIVE_TRIAL
         // A five-tick retry can repeatedly land inside the render lock.

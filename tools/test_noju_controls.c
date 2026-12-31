@@ -120,6 +120,7 @@ static lv_obj_t *control_widget(noju_parameter_id id) {
         {192, 216, false}, {192, 258, false}, {192, 174, false}, {192, 132, true},
         {855, 168, false}, {855, 209, false}, {855, 250, false}, {855, 291, false},
     };
+    if (id == NOJU_PARAM_NOISE) return find_widget(lv_screen_active(), &lv_slider_class, 127, 580);
     unsigned pair = (id - 1) / 2, tone = (id - 1) % 2;
     lv_obj_t *widget = find_widget(lv_screen_active(),
         locations[pair].wave ? &lv_dropdown_class : &lv_slider_class,
@@ -1134,6 +1135,7 @@ static void test_user_presets(void) {
     capture("clean");
     test_header();
     test_outside_press();
+    edit(NOJU_PARAM_NOISE, 3);
     edit(NOJU_PARAM_TONE_A_SUSTAIN, 100);
     assert(accept_batch().edited && !lv_obj_has_state(save, LV_STATE_DISABLED));
     capture("edited");
@@ -1222,6 +1224,7 @@ static void test_user_presets(void) {
     lv_dropdown_open(find_widget(lv_screen_active(), &lv_dropdown_class, 345, 30));
     tap(778, 85);
     noju_control_snapshot state = accept_batch();
+    assert(state.values[NOJU_PARAM_NOISE - 1] == 3 && visible_value(NOJU_PARAM_NOISE) == 3);
     assert(state.preset == 127 && !state.edited && state.values[20] == 80 && !strcmp(state.name, "Nightfall"));
     click_at(545, 97);
     assert(accept_batch().filters == 1);
@@ -1317,6 +1320,20 @@ static void test_user_presets(void) {
             int desired = before.values[i] == range->min ? range->max : range->min;
             edit(i + 1, desired - range->center);
         }
+        if (k == 0) {
+            // Every slot has a new target. Four consecutive failed owner
+            // turns must leave the widgets at their confirmed values.
+            amy_grab_render_lock();
+            uint32_t revision = before.revision;
+            for (unsigned attempt = 0; attempt < 4; ++attempt) {
+                frame();
+                noju_control_snapshot refused = await_owner(revision);
+                revision = refused.revision;
+                for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
+                    assert(refused.results[i] == NOJU_PARAM_BUSY && refused.values[i] == before.values[i]);
+            }
+            amy_release_render_lock();
+        }
         noju_control_snapshot after = accept_batch();
         for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i)
             assert(after.results[i] == NOJU_PARAM_OK && after.values[i] != before.values[i]);
@@ -1396,6 +1413,49 @@ static void test_save_master(void) {
     assert(ack.master == 100 && !lv_obj_has_state(save, LV_STATE_DISABLED));
     render(2);
     puts("PASS: Save waits for MASTER acknowledgement");
+}
+
+static HANDLE held_lock, unlock_render;
+static DWORD WINAPI hold_render(void *unused) {
+    (void)unused;
+    amy_grab_render_lock();
+    SetEvent(held_lock);
+    assert(WaitForSingleObject(unlock_render, 5000) == WAIT_OBJECT_0);
+    amy_release_render_lock();
+    return 0;
+}
+
+// Owner thread joined. Drive the real CC route and service after RX is quiet.
+static void test_noise_cc(void) {
+    assert(win_midi_channel() == 14);
+    held_lock = CreateEvent(NULL, FALSE, FALSE, NULL);
+    unlock_render = CreateEvent(NULL, FALSE, FALSE, NULL);
+    uint8_t cc[] = {0xbd, 2, 127};
+    for (unsigned i = 0; i < 2; ++i) {
+        HANDLE holder = CreateThread(NULL, 0, hold_render, NULL, 0, NULL);
+        assert(holder && WaitForSingleObject(held_lock, 2000) == WAIT_OBJECT_0);
+        cc[2] = 76;
+        tulip_win_midi_route(cc, 3);
+        cc[2] = i ? 0 : 127;
+        tulip_win_midi_route(cc, 3);
+        for (unsigned j = 0; j < 4; ++j) {
+            win_noju_service();
+            assert(win_noju_retry_pending());
+        }
+        join(unlock_render, holder);
+        win_noju_service();
+        assert(!win_noju_retry_pending());
+        assert(snapshot().values[NOJU_PARAM_NOISE-1] == (i ? 0 : 5));
+    }
+    cc[2] = 127;
+    tulip_win_midi_route(cc, 3);
+    uint8_t program[] = {0xcd, 0};
+    tulip_win_midi_route(program, 2);
+    win_noju_service();
+    assert(!win_noju_retry_pending() && !snapshot().values[NOJU_PARAM_NOISE-1]);
+    CloseHandle(held_lock);
+    CloseHandle(unlock_render);
+    puts("PASS: Noise CC2 latest target, four render refusals, zero and recall fence");
 }
 
 static void test_save_then_midi(void) {
@@ -1853,16 +1913,40 @@ int main(void) {
     uint32_t revision = snapshot().revision;
     amy_grab_render_lock();
     edit(NOJU_PARAM_TONE_A_LEVEL, 33);
+    edit(NOJU_PARAM_NOISE, 3);
     frame();
     noju_control_snapshot state = await_owner(revision);
     assert(state.results[NOJU_PARAM_TONE_A_LEVEL - 1] == NOJU_PARAM_BUSY);
     assert(visible_value(NOJU_PARAM_TONE_A_LEVEL) == 30);
+    for (int retry = 0; retry < 3; ++retry) {
+        frame();
+        state = await_owner(state.revision);
+        assert(state.results[NOJU_PARAM_TONE_A_LEVEL - 1] == NOJU_PARAM_BUSY);
+    }
     amy_release_render_lock();
     frame();
     state = await_owner(state.revision);
     frame();
     assert(state.values[NOJU_PARAM_TONE_A_LEVEL - 1] == 33);
     assert(visible_value(NOJU_PARAM_TONE_A_LEVEL) == 33);
+    assert(visible_value(NOJU_PARAM_NOISE) == 3);
+    amy_grab_render_lock();
+    edit(NOJU_PARAM_NOISE, 5);
+    lv_obj_t *noise = control_widget(NOJU_PARAM_NOISE);
+    lv_slider_set_value(noise, 0, LV_ANIM_OFF);
+    lv_obj_send_event(noise, LV_EVENT_RELEASED, NULL);
+    for (int n = 0; n < 4; ++n) {
+        frame();
+        state = await_owner(state.revision);
+        assert(state.results[NOJU_PARAM_NOISE - 1] == NOJU_PARAM_BUSY);
+        assert(visible_value(NOJU_PARAM_NOISE) == 3);
+    }
+    amy_release_render_lock();
+    frame();
+    state = await_owner(state.revision);
+    frame();
+    assert(!visible_value(NOJU_PARAM_NOISE));
+    puts("PASS: Noise slider release to zero after four render refusals");
     assert(state.edited && has_label("Preset edited"));
     edit(NOJU_PARAM_TONE_A_LEVEL, 30);
     assert(!accept_batch().edited && !has_label("Preset edited"));
@@ -1912,7 +1996,7 @@ int main(void) {
 
     const int requested[] = {
         30, 70, 32, 26, 3600, 4200, 95, 90, -8, 8, 32, 68,
-        -2, 2, NOJU_WAVE_PULSE, NOJU_WAVE_PULSE, 30, 42, 131, 132, 46, 65, 310, 360,
+        -2, 2, NOJU_WAVE_PULSE, NOJU_WAVE_PULSE, 30, 42, 131, 132, 46, 65, 310, 360, 3,
     };
     for (unsigned i = 0; i < NOJU_CONTROL_COUNT; ++i) edit(i + 1, requested[i]);
     assert(lv_line_get_points(curve)[2].y == sustain_y);
@@ -1930,6 +2014,7 @@ int main(void) {
     test_midi_input_view();
     test_midi_channels();
     join(owner_stop, owner);
+    test_noise_cc();
     test_save_then_midi();
     test_async_save();
     test_midi_storage(&timed);
@@ -1962,6 +2047,6 @@ int main(void) {
     lv_deinit();
     display_teardown();
     SDL_Quit();
-    puts("PASS: 24 widgets, preset readback/recall, six held voices, rejected edits and final convergence");
+    puts("PASS: 25 widgets, preset readback/recall, six held voices, rejected edits and final convergence");
     return 0;
 }

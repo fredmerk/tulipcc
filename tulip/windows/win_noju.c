@@ -22,3 +22,11 @@ bool win_noju_started(void) { return owner_started(false); }
 bool win_noju_stop(DWORD ms) { return owner_stop(ms); }
 void win_noju_program(unsigned slot) { owner_program(slot); }
 void win_noju_service(void) { owner_service(); }
+void win_noju_noise_cc(unsigned value) { owner_noise_cc(value); }
+void win_noju_cancel_noise(void) { owner_cancel_noise(); }
+bool win_noju_retry_pending(void) {
+    control_lock();
+    bool retry = noise_pending;
+    control_unlock();
+    return retry;
+}

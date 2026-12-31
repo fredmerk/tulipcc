@@ -373,7 +373,7 @@ static amy_edit_result apply_live(const uint16_t *oscs, const amy_voice_edit *ed
 
 amy_edit_result amy_voice_apply(const amy_voice_edit *edit) {
     if (!layout || !edit || (unsigned)edit->field > AMY_RELEASE_MS ||
-        edit->slot >= (edit->field == AMY_GAIN ? AMY_GAIN_SLOTS : AMY_EDIT_SLOTS))
+        edit->slot >= (edit->field == AMY_GAIN && layout->auxiliary ? AMY_GAIN_SLOTS : AMY_EDIT_SLOTS))
         return AMY_EDIT_FAILED;
     // The instrument supplies the musical range. Protect engine conversions.
     if (!isfinite(edit->value) ||
@@ -536,7 +536,7 @@ amy_edit_result amy_voice_filter(unsigned lane, bool enabled) {
 
 // Both locks held. Preflight every operation that can reject before touching
 // either lane. No delta reservation, voice reset or event dispatch here.
-static amy_edit_result transition(const amy_voice_target *targets) {
+static amy_edit_result transition(const amy_voice_target *targets, float auxiliary_gain) {
     uint16_t ids[AMY_EDIT_SLOTS][AMY_EDIT_VOICES];
     for (unsigned lane = 0; lane < AMY_EDIT_SLOTS; ++lane) {
         unsigned first = ramp_bases[0] + layout->offsets[lane];
@@ -548,14 +548,15 @@ static amy_edit_result transition(const amy_voice_target *targets) {
                 if (applied(field, synth[ids[lane][v]]) != applied(field, synth[first]))
                     return AMY_EDIT_FAILED;
     }
-#ifdef MODULA_LIVE_TRIAL
-    // The auxiliary gain is transient. Clear it on held-note recall too.
-    uint16_t aux[AMY_EDIT_VOICES];
-    unsigned first = ramp_bases[0] + layout->offsets[2];
-    if (!synth[first]) return AMY_EDIT_FAILED;
-    amy_voice_edit mute = {.field = AMY_GAIN, .slot = 2, .expected_wave = synth[first]->wave};
-    if (!control_targets(&mute, aux) || retarget(aux, &mute) != AMY_EDIT_OK) return AMY_EDIT_FAILED;
-#endif
+    if (layout->auxiliary) {
+        uint16_t aux[AMY_EDIT_VOICES];
+        unsigned first = ramp_bases[0] + layout->offsets[AMY_EDIT_SLOTS];
+        if (!synth[first]) return AMY_EDIT_FAILED;
+        amy_voice_edit gain = {.field = AMY_GAIN, .slot = AMY_EDIT_SLOTS,
+                               .expected_wave = synth[first]->wave, .value = auxiliary_gain};
+        if (!control_targets(&gain, aux) || retarget(aux, &gain) != AMY_EDIT_OK)
+            return AMY_EDIT_FAILED;
+    }
     for (unsigned lane = 0; lane < AMY_EDIT_SLOTS; ++lane) {
         const amy_voice_target *t = &targets[lane];
         float values[] = {[AMY_GAIN] = t->gain, [AMY_LPF_HZ] = t->cutoff, [AMY_LPF_Q] = t->q,
@@ -585,7 +586,7 @@ amy_edit_result amy_voice_recall(amy_voice_patch *patch, const amy_voice_target 
     amy_edit_result result = AMY_EDIT_BUSY;
     if (modula_amy_try_grab_queue_lock()) {
         bool idle = is_idle(ramp_bases);
-        if (!idle) result = transition(targets);
+        if (!idle) result = transition(targets, layout->auxiliary ? patch->auxiliary_gain : 0);
         amy_release_lock();
         if (idle) result = replay(patch, false);
     }
@@ -596,10 +597,8 @@ amy_edit_result amy_voice_recall(amy_voice_patch *patch, const amy_voice_target 
 bool amy_voice_open(const amy_voice_layout *request, amy_voice_patch *patch) {
     if (!request || !patch || !request->voices || request->voices > AMY_EDIT_VOICES ||
         (request->lowpass != AMY_WIRE_LPF && request->lowpass != AMY_WIRE_LPF24) ||
-#ifdef MODULA_LIVE_TRIAL
-        request->offsets[2] >= request->stride || request->offsets[2] == request->offsets[0] ||
-        request->offsets[2] == request->offsets[1] ||
-#endif
+        (request->auxiliary && (request->offsets[2] >= request->stride ||
+         request->offsets[2] == request->offsets[0] || request->offsets[2] == request->offsets[1])) ||
         !request->smooth_ms || !request->filter_smooth_ms || request->offsets[0] >= request->stride ||
         request->offsets[1] >= request->stride || request->offsets[0] == request->offsets[1])
         return false;

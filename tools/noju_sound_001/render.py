@@ -26,6 +26,8 @@ def build(profile):
     flags = ["-DNOJU_SOUND_" + flag for flag in PROFILES[profile]]
     if profile == "live":
         flags.append("-DMODULA_LIVE_TRIAL")
+    else:
+        flags.append("-DNOJU_SOUND_LEGACY")
     args = (m.OBJ / "link-args.txt").read_text().replace("-mwindows", "")
     sources = {"windows/main": HERE / "listen.c"}
     if flags:
@@ -82,7 +84,7 @@ def loudness(path):
 
 def main():
     RAW.mkdir(parents=True, exist_ok=True)
-    builds = {name: build(name) for name in PROFILES}
+    builds = {name: build(name) for name in PROFILES if name != "live"}
     for name, exe in builds.items():
         render(exe, "stress", name)
     references = {}

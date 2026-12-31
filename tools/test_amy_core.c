@@ -247,7 +247,7 @@ static void test_noju_module(bool partial) {
             assert(synth[base]->amp_coefs[COEF_CONST] < 0.31f);
             for (unsigned i = 1; i < 6; ++i) {
                 assert(synth[base + i] && synth[base + i]->amp_coefs[COEF_CONST] == 0);
-                assert(synth[base + i]->amp_coefs[COEF_VEL] == (i == 5 ? 1.0f : 0.0f));
+                assert(synth[base + i]->amp_coefs[COEF_VEL] == ((i == 1 || i == 5) ? 1.0f : 0.0f));
             }
         }
         struct delta *queue = amy_global.delta_queue;
@@ -405,7 +405,7 @@ static void test_noju_presets(void) {
         assert(modula_noju_current_preset() == id);
         for (unsigned i = 1; i <= 4; ++i) {
             assert(synth[bases[0] + i]->amp_coefs[COEF_CONST] == 0);
-            assert(synth[bases[0] + i]->amp_coefs[COEF_VEL] == 0);
+            assert(synth[bases[0] + i]->amp_coefs[COEF_VEL] == (i == 1 ? 1.0f : 0.0f));
         }
         uint64_t signature = noju_signature();
         for (int prior = NOJU_PRESET_INIT; prior < id; ++prior)
@@ -905,8 +905,8 @@ static void test_noju_live_tone_controls(void) {
     assert_parameter_target(f, 980);
     assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
 
-    // The default settles in the last block of the rounded-up 100 ms ramp.
-    unsigned blocks = (100u * AMY_SAMPLE_RATE + 1000u * AMY_BLOCK_SIZE - 1) /
+    // The filter settles in the last block of its rounded-up 20 ms ramp.
+    unsigned blocks = (20u * AMY_SAMPLE_RATE + 1000u * AMY_BLOCK_SIZE - 1) /
                       (1000u * AMY_BLOCK_SIZE);
     float endpoint = logfreq_of_freq(8000);
     assert(set_parameter(f, 8000) == NOJU_PARAM_OK);
@@ -957,7 +957,7 @@ static void test_noju_live_tone_controls(void) {
                 struct synthinfo *osc = synth[bases[v]];
                 assert(voice_to_base_osc[voices[v]] == bases[v] && osc->note_on_clock == onset[v]);
                 assert(!AMY_IS_SET(osc->note_off_clock) && osc->status == SYNTH_AUDIBLE);
-                assert(osc->filter_type == FILTER_LPF);
+                assert(osc->filter_type == FILTER_LPF24);
                 assert(osc->filter_logfreq_coefs[COEF_CONST] == logfreq_of_freq(cutoffs[i]));
                 assert(osc->resonance == resonances[i] / 100.0f);
             }
@@ -1230,7 +1230,7 @@ static void test_noju_combined(void) {
     const size_t core_bytes = live_bytes;
     assert(modula_module_load(0) == MODULA_MODULE_OK);
     assert(modula_module_activate() == MODULA_MODULE_OK);
-    assert(!modula_noju_range(0) && !modula_noju_range(NOJU_PARAM_TONE_B_RELEASE_MS + 1));
+    assert(!modula_noju_range(0) && !modula_noju_range(NOJU_PARAM_NOISE + 1));
     assert(modula_noju_mode(NOJU_PARAM_TONE_A_DETUNE, NOJU_WAVE_SINE, 0) == NOJU_LIVE);
     assert(modula_noju_mode(NOJU_PARAM_TONE_B_DETUNE, NOJU_WAVE_TRIANGLE, 0) == NOJU_LIVE);
     assert(modula_noju_mode(NOJU_PARAM_TONE_A_RESONANCE_Q100, NOJU_WAVE_PULSE, 0) == NOJU_LIVE);
@@ -1636,6 +1636,7 @@ static void test_panic(void) {
     QueryPerformanceFrequency(&freq);
     for (int i = 0; i < 4; ++i) {
         assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+        live_set(NOJU_PARAM_NOISE, 5);
         strong_chord(true);
         render_blocks(12);
         if (i == 1) noju_pedal(true);
@@ -1917,7 +1918,7 @@ static void test_live_edits(void) {
     puts("PASS: NOJU live edits on both tones, held and sustained");
 }
 
-static uint8_t user_record[80], catalog_record[80];
+static uint8_t user_record[81], catalog_record[80];
 static size_t user_length, catalog_length;
 static unsigned storage_calls;
 static bool reject_commit;
@@ -1976,7 +1977,7 @@ static void test_saved_sound(void) {
     assert(!user_record[offset] && !user_record[offset+1]);
     noju_note(false);
     render_blocks(100);
-    assert(user_length == 80 && (user_record[12] | user_record[13] << 8) == 439);
+    assert(user_length == 81 && (user_record[12] | user_record[13] << 8) == 439);
     assert((user_record[14] | user_record[15] << 8) == 442);
     unsigned calls = storage_calls;
     uint64_t signature = noju_signature();
@@ -2002,6 +2003,35 @@ static void test_saved_sound(void) {
     assert(!strcmp(modula_noju_name(), "123456789012"));
     for (unsigned i = 0; i < 24; ++i) assert_parameter_target(i + 1, targets[i]);
     assert(noju_signature() == signature);
+    assert(set_parameter(NOJU_PARAM_NOISE, 3) == NOJU_PARAM_OK && modula_noju_is_edited());
+    // Replace our in-memory fixture with a checksummed v3 record with noise.
+    user_record[76] = 3;
+    uint32_t v3_sum = 2166136261u;
+    for (unsigned i = 0; i < 77; ++i) v3_sum = (v3_sum ^ user_record[i]) * 16777619u;
+    for (unsigned i = 0; i < 4; ++i) user_record[77+i] = v3_sum >> (8*i);
+    assert(set_parameter(NOJU_PARAM_NOISE, 0) == NOJU_PARAM_OK);
+    noju_note(true);
+    render_blocks(4);
+    assert(recall(127) == NOJU_RECALL_OK);
+    render_blocks(24);
+    assert_parameter_target(NOJU_PARAM_NOISE, 3);
+    assert(set_parameter(NOJU_PARAM_NOISE, 0) == NOJU_PARAM_OK && modula_noju_is_edited());
+    assert(modula_noju_reset() == NOJU_RECALL_OK && !modula_noju_is_edited());
+    assert_parameter_target(NOJU_PARAM_NOISE, 3);
+    noju_note(false);
+    render_blocks(100);
+    // Named v2 is an exact prefix. Its full name survives, with noise off.
+    user_length = 80;
+    user_record[8] = 2;
+    user_record[10] = user_record[11] = 64;
+    uint32_t v2_sum = 2166136261u;
+    for (unsigned i = 0; i < 76; ++i) v2_sum = (v2_sum ^ user_record[i]) * 16777619u;
+    for (unsigned i = 0; i < 4; ++i) user_record[76+i] = v2_sum >> (8*i);
+    assert(set_parameter(NOJU_PARAM_NOISE, 5) == NOJU_PARAM_OK);
+    render_blocks(25);
+    assert(recall(127) == NOJU_RECALL_OK && !strcmp(modula_noju_name(), "123456789012"));
+    assert_parameter_target(NOJU_PARAM_NOISE, 0);
+    assert(!modula_noju_is_edited());
     // Rebuild the exact v1 representation for strict compatibility/recovery probes.
     user_length = 68;
     user_record[8] = 1;
@@ -2011,6 +2041,7 @@ static void test_saved_sound(void) {
     for (unsigned i = 0; i < 4; ++i) user_record[64+i] = legacy_sum >> (8*i);
     assert(recall(127) == NOJU_RECALL_OK);
     assert(!strcmp(modula_noju_name(), "User 127"));
+    assert_parameter_target(NOJU_PARAM_NOISE, 0);
     uint8_t original[68], damaged[68];
     memcpy(original, user_record, sizeof(original));
     user_record[24] = user_record[25] = 0;
@@ -2188,13 +2219,13 @@ static void test_input_bounds(void) {
     assert(set_parameter(NOJU_PARAM_TONE_B_WAVEFORM, NOJU_WAVE_PULSE) == NOJU_PARAM_OK);
     render_blocks(24); // Warm AMY before counting control allocations.
     size_t attempts = allocation_attempts;
-    const noju_parameter_id ids[] = {0, 25, -1, INT_MIN, INT_MAX, UINT_MAX};
+    const noju_parameter_id ids[] = {0, NOJU_PARAM_NOISE + 1, -1, INT_MIN, INT_MAX, UINT_MAX};
     for (unsigned j = 0; j < sizeof(ids)/sizeof(ids[0]); ++j) {
         unsigned out;
         assert(!modula_noju_range(ids[j]) && !modula_noju_get_parameter(ids[j], &out));
         assert(set_parameter(ids[j], 1) == NOJU_PARAM_INVALID);
     }
-    for (unsigned id = 1; id <= NOJU_PARAM_TONE_B_RELEASE_MS; ++id) {
+    for (unsigned id = 1; id <= NOJU_PARAM_NOISE; ++id) {
         render_blocks(24);
         const noju_range *r = modula_noju_range(id);
         int64_t lo = r->min, hi = r->max;

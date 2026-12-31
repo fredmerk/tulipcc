@@ -11,6 +11,7 @@ enum { COPY = 8, LAST = 16, CATALOG = 17, HEADER = 12, CHECK = 4, NAME = 16 };
 static bool configured(const preset_bank *b) {
     return b && b->identity && b->schema && b->size && b->size <= PRESET_MAX &&
            (!b->legacy_size || (b->upgrade && b->legacy_schema && b->legacy_size < b->size)) &&
+           (!b->prefix_size || (b->prefix_schema && b->prefix_size < b->size && b->prefix_size != b->legacy_size)) &&
            b->factory && b->valid && b->apply &&
            (!b->store || (b->store->read && b->store->replace));
 }
@@ -39,6 +40,12 @@ static preset_result read_file(const preset_bank *b, unsigned key, uint8_t *data
     if (r != PRESET_OK) return r;
     if (n < HEADER + CHECK || n > sizeof(bytes) - 1) return PRESET_CORRUPT;
     bool legacy = key != PRESET_COUNT && b->legacy_size && bytes[10] == b->legacy_size;
+    bool prefix = key != PRESET_COUNT && b->prefix_size && bytes[10] == b->prefix_size;
+    if (prefix) {
+        expected[8] = (uint8_t)b->prefix_schema;
+        expected[9] = (uint8_t)(b->prefix_schema >> 8);
+        expected[10] = expected[11] = b->prefix_size;
+    }
     if (legacy) {
         expected[8] = (uint8_t)b->legacy_schema;
         expected[9] = (uint8_t)(b->legacy_schema >> 8);
@@ -48,7 +55,7 @@ static preset_result read_file(const preset_bank *b, unsigned key, uint8_t *data
     if (n != (size_t)HEADER + expected[11] + CHECK) return PRESET_CORRUPT;
     record_put32(check, record_checksum(bytes, n - CHECK));
     if (memcmp(check, bytes + n - CHECK, CHECK)) return PRESET_CORRUPT;
-    if (legacy) memset(data, 0, b->size);
+    if (legacy || prefix) memset(data, 0, b->size);
     memcpy(data, bytes + HEADER, expected[11]);
     if (legacy && !b->upgrade(PRESET_USER + key / 2, data)) return PRESET_CORRUPT;
     return PRESET_OK;

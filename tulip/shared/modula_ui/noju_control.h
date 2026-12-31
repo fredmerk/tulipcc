@@ -6,7 +6,7 @@
 #include "modula/noju_parameters.h"
 #include "modula/noju_presets.h"
 
-enum { NOJU_CONTROL_COUNT = NOJU_PARAM_TONE_B_RELEASE_MS };
+enum { NOJU_CONTROL_COUNT = NOJU_PARAM_NOISE };
 _Static_assert(NOJU_CONTROL_COUNT < 32, "Master requires a distinct edit bit");
 #define NOJU_MASTER_EDIT (UINT32_C(1) << NOJU_CONTROL_COUNT)
 
@@ -29,7 +29,7 @@ typedef struct {
     char name[NOJU_NAME + 1];
     uint8_t filters, cursor;
     enum { NAV_OK, NAV_EMPTY, NAV_INVALID, NAV_ERROR, NAV_FAILED } navigation;
-    bool recovered, midi, filter_failed;
+    bool recovered, midi, filter_failed, noise_failed, noise_pending;
     uint16_t values[NOJU_CONTROL_COUNT];
     uint8_t results[NOJU_CONTROL_COUNT];
     noju_preset_id preset;

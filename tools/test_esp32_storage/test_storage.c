@@ -549,6 +549,21 @@ static void test_preset_storage(void) {
     assert(midi_settings_write(&native_preset_store, &saved));
     assert(!midi_settings_write(&native_preset_store, &restored));
     assert(midi_settings_load(&native_preset_store, &restored) == PRESET_OK && restored.id[0] == 'W');
+    for (unsigned version = 1; version <= 2; ++version) {
+        const char *slot = version == 1 ? "p4e4f4a55-002" : "p4e4f4a55-003";
+        uint8_t copy[81] = {'M','P',1,version+1,0x55,0x4a,0x4f,0x4e,version,0};
+        copy[10] = copy[11] = version == 1 ? 52 : 64;
+        size_t size = 16 + copy[10];
+        record_put32(copy + size - 4, record_checksum(copy, size - 4));
+        assert(native_preset_store.replace(slot, copy, size));
+        copy[8] = 4;
+        copy[10] = copy[11] = 65;
+        record_put32(copy + 77, record_checksum(copy, 77));
+        assert(!native_preset_store.replace(slot, copy, sizeof(copy)));
+        copy[8] = 3;
+        record_put32(copy + 77, record_checksum(copy, 77));
+        assert(native_preset_store.replace(slot, copy, sizeof(copy)));
+    }
     protect("p4e4f4a55-001", "p4e4f4a55-001", record, sizeof(record));
     protect("modula-preset.tmp", name, record, sizeof(record));
     puts("PASS: playable foreign file, temp and preference protection");

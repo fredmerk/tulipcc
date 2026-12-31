@@ -205,6 +205,43 @@ static void enqueue(const uint8_t *data, unsigned n) {
 }
 #define MIDI(...) enqueue((uint8_t[]){__VA_ARGS__}, sizeof((uint8_t[]){__VA_ARGS__}))
 
+static HANDLE held_lock, unlock_render;
+static DWORD WINAPI hold_render(void *unused) {
+    (void)unused;
+    amy_grab_render_lock();
+    SetEvent(held_lock);
+    assert(WaitForSingleObject(unlock_render, 5000) == WAIT_OBJECT_0);
+    amy_release_render_lock();
+    return 0;
+}
+
+static void test_noise_input(bool trs) {
+    held_lock = CreateEvent(NULL, FALSE, FALSE, NULL);
+    unlock_render = CreateEvent(NULL, FALSE, FALSE, NULL);
+    uint8_t cc[] = {0xb0, 2, 127};
+    for (unsigned i = 0; i < 2; ++i) {
+        HANDLE holder = CreateThread(NULL, 0, hold_render, NULL, 0, NULL);
+        assert(holder && WaitForSingleObject(held_lock, 2000) == WAIT_OBJECT_0);
+        cc[2] = 76;
+        if (trs) { MIDI(0xb0, 2, cc[2]); } else packet(0xb0, 2, cc[2]);
+        cc[2] = i ? 0 : 127;
+        if (trs) { MIDI(0xb0, 2, cc[2]); } else packet(0xb0, 2, cc[2]);
+        for (unsigned j = 0; j < 4; ++j) {
+            cycle();
+            assert(play_control_pending());
+        }
+        SetEvent(unlock_render);
+        assert(WaitForSingleObject(holder, 2000) == WAIT_OBJECT_0);
+        CloseHandle(holder);
+        cycle();
+        assert(!play_control_pending());
+        assert(published.values[NOJU_PARAM_NOISE-1] == (i ? 0 : 5));
+    }
+    CloseHandle(held_lock);
+    CloseHandle(unlock_render);
+    printf("PASS: R11 %s Noise CC2, four render refusals then zero\n", trs ? "TRS" : "USB");
+}
+
 static void chord(void) {
     MIDI(0x90, 55, 100, 57, 100, 59, 100, 60, 100, 62, 100, 64, 100, 0xb0, 64, 127,
          0x90, 55, 0, 57, 0, 59, 0, 60, 0, 62, 0, 64, 0);
@@ -756,6 +793,7 @@ static void check_trs(bool missing_driver) {
     MIDI(0x9f, 61, 110, 0xf0, 1, 2, 0xf7, 0xf8, 0xb0, 7, 0, 0xe0, 1, 64);
     cycle();
     assert(!audible() && !counts.rx_errors);
+    test_noise_input(true);
     MIDI(0xb0, 0, 1, 0xc0, 3);
     cycle();
     assert(published.preset == NOJU_PRESET_INIT);
@@ -1126,6 +1164,7 @@ int main(int argc, char **argv) {
     receive(&buffer);
     cycle();
     assert(counts.rx_errors == 2 && !audible());
+    test_noise_input(false);
     packet(0x9f, 60, 100);
     cycle();
     assert(!audible());

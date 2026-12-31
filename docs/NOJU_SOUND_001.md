@@ -1,9 +1,27 @@
 # NOJU sound trial (#35)
 
 Listening reference A is Modula 0.0.0-dev at `d23b276c`, AMY `a3bd14b6`.
-The normal builds retain the two tones, six voices, bank, parameter ranges and
-wire format. No preset contains an experimental setting. The test patches are
-overlays in the offline harness or an explicitly selected Volatile build.
+
+## Normal Windows and R11 builds
+
+NOJU uses six voices, two tones and an auxiliary noise oscillator at offset 1.
+Enabled tone filters use LPF24. Cutoff and Q settle over 20 ms rounded up to
+four blocks. Other ramps retain their 100 ms setting. The shared AMY editor
+owns the optional gain-only lane, validates the offset and retargets its gain
+on held-note recall. NOJU supplies the musical range, envelope and LPF.
+
+The Noise slider in the footer reads the confirmed level from 0 to 5 percent.
+The NOJU control owner maps CC2 on the selected channel (including Omni)
+to the nearest integer percent in that range. A busy control retains its
+latest target until the next GUI or owner turn. Program changes discard
+pending edits. A port or channel change cancels pending MIDI targets.
+Save includes Noise in the named user preset. Reset reloads the selected
+sound. The 16 factory sounds and existing v1 and v2 records start at zero.
+Only explicit Save writes a v3 sound. The catalog is unchanged. Older
+firmware cannot read new v3 records.
+
+The following listening and timing procedures document lab builds. Normal
+startup has no trigger note, automated gesture or profiling hooks.
 
 ## Listen
 
@@ -85,10 +103,9 @@ require separate approval.
 
 ## Paired LIVE trial
 
-Use the same Volatile command with -SoundTrial LIVE. The shared voice editor
-adds one gain-only slot for this build. NOJU selects offset 1, 0-5 percent
-and the original noise contour. Recall clears the transient gain. No bank
-or schema change. Run the in-memory Windows check from tools/noju_sound_001
+Use the same Volatile command with -SoundTrial LIVE. The physical results
+in #35 used 240c6a06 before persistence was added. Run the in-memory
+Windows check from tools/noju_sound_001
 with the existing Release objects:
 
 ```powershell

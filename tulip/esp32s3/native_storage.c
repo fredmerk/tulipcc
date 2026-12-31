@@ -260,6 +260,7 @@ static preset_result read_preset(const char *name, uint8_t *data, size_t capacit
 #ifdef MODULA_PLAY_WRITES
 #include <string.h>
 #include "../shared/modula/record.h"
+#include "../shared/modula/noju_presets.h"
 #include "../shared/modula/midi_settings.h"
 
 // A vacant catalog slot can still collide with a file in the inactive copy.
@@ -278,7 +279,17 @@ static bool compatible_target(const char *name, const uint8_t *data, size_t leng
     if (result != PRESET_OK || n < 16 || n >= sizeof(old) || n != 16u + old[11] ||
         length < 16 || memcmp(old, data, 8)) return false;
     record_put32(check, record_checksum(old, n - 4));
-    return !memcmp(old + n - 4, check, 4) && !memcmp(old + 8, data + 8, 4);
+    if (memcmp(old + n - 4, check, 4)) return false;
+    if (!memcmp(old + 8, data + 8, 4)) return true;
+    // Explicit Save can rotate onto a checksummed earlier NOJU copy.
+    // Never authorize a catalog change or an unknown schema by size alone.
+    uint8_t identity[4];
+    record_put32(identity, NOJU_BANK_ID);
+    return !memcmp(old, "MP\1", 3) && old[3] < PRESET_COUNT && !memcmp(old + 4, identity, 4) &&
+           length == 16 + NOJU_V3_SIZE && data[8] == 3 && !data[9] &&
+           data[10] == NOJU_V3_SIZE && data[11] == NOJU_V3_SIZE &&
+           !old[9] && old[10] == old[11] &&
+           ((old[8] == 1 && old[10] == NOJU_V1_SIZE) || (old[8] == 2 && old[10] == NOJU_V2_SIZE));
 }
 #endif
 

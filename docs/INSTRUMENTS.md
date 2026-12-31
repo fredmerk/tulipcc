@@ -18,7 +18,7 @@ Keep slot numbers distinct from instrument IDs and labels. NOJU currently transl
 
 ## Live recall and record evolution
 
-See [NOJU-LIVE-001](NOJU_LIVE_001_RESULTS.md). Keep a complete validated target, including latent values, tuning and explicit topology. For a compatible two-lane voice layout, supply a startup wire patch and complete engine-unit targets to amy_voice_recall. The engine owns onset and release history. The control owner serializes slot selection and publishes acknowledged values. Keep file access outside rendering. The bank can recognize one older fixed schema and size with an upgrade callback on a checksummed local copy. Preserve the catalog header and write new-format records only on explicit Save.
+See [NOJU-LIVE-001](NOJU_LIVE_001_RESULTS.md). Keep a complete validated target, including latent values, tuning and explicit topology. For a compatible two-lane voice layout, supply a startup wire patch and complete engine-unit targets to amy_voice_recall. The engine owns onset and release history. The control owner serializes slot selection and publishes acknowledged values. Keep file access outside rendering. The bank accepts a checksummed legacy record through the upgrade callback and an optional exact prefix schema through zero extension. The prefix must have its own fixed size and all appended fields must default to zero. NOJU uses v1 (52 bytes), v2 (64, including the name) and v3 (65, adding Noise). Preserve the catalog header and write new-format records only on explicit Save.
 
 ## Header identity
 
