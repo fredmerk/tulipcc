@@ -114,6 +114,52 @@ int main(int argc, char **argv) {
         set_checked(NOJU_PARAM_TONE_A_CUTOFF_HZ, 350);
     }
     render_blocks(32);
+#ifdef MODULA_LIVE_TRIAL
+    assert(!modula_noju_noise_percent(6));
+    notes(chord, 6, 97);
+    render_blocks(40);
+    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+    assert(instrument_get_num_voices(1, voices) == 6);
+    for (unsigned step = 0; step < 3; ++step) {
+        unsigned level = step == 1 ? 3 : 0;
+        assert(modula_noju_noise_percent(level));
+        render_blocks(32);
+        for (unsigned i = 0; i < 6; ++i) {
+            unsigned base = voice_to_base_osc[voices[i]];
+            assert(synth[base+1]->wave == NOISE && synth[base+1]->filter_type == FILTER_LPF);
+            assert(fabsf(synth[base+1]->amp_coefs[COEF_CONST] - level / 100.f) < .00001f);
+            assert(msynth[base]->amp && msynth[base+5]->amp);
+        }
+    }
+    notes(chord, 6, 0);
+    render_blocks(240);
+    silent();
+    assert(recall(NOJU_PRESET_COPPER) == NOJU_RECALL_OK);
+    set_checked(NOJU_PARAM_TONE_A_LEVEL, 0);
+    set_checked(NOJU_PARAM_TONE_B_LEVEL, 0);
+    render_blocks(200);
+    notes(chord, 6, 97);
+    render_blocks(40);
+    silent();
+    assert(modula_noju_noise_percent(3));
+    render_blocks(40);
+    const int16_t *pcm = amy_simple_fill_buffer();
+    int peak = 0;
+    for (unsigned i = 0; i < SAMPLE_COUNT; ++i) if (abs(pcm[i]) > peak) peak = abs(pcm[i]);
+    assert(peak > 1);
+    assert(modula_noju_noise_percent(0));
+    render_blocks(200);
+    silent();
+    assert(modula_noju_noise_percent(5));
+    render_blocks(24);
+    assert(recall(NOJU_PRESET_PAD) == NOJU_RECALL_OK);
+    render_blocks(32);
+    assert(synth[voice_to_base_osc[voices[0]]+1]->amp_coefs[COEF_CONST] == 0);
+    notes(chord, 6, 0);
+    render_blocks(900);
+    silent();
+    printf("PASS live noise peak=%d\n", peak);
+#else
     if (!strcmp(scene, "stress")) stress(variant);
     else {
         FILE *out = fopen(argv[3], "wb");
@@ -148,6 +194,7 @@ int main(int argc, char **argv) {
         assert(!fclose(out));
         silent();
     }
+#endif
     printf("audio %u %u %u %u %llu %llu %llu %llu\n", AMY_SAMPLE_RATE, AMY_NCHANS,
            AMY_BLOCK_SIZE, pre_peak, soft_samples, hard_samples, rails, mismatches);
     assert(!mismatches && !hard_samples && !rails && !amy_get_oom_count());

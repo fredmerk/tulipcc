@@ -10,8 +10,14 @@
  * each allocated voice. Trusted wire templates only, at most 96 deltas. */
 enum { AMY_EDIT_VOICES = 6, AMY_EDIT_SLOTS = 2 };
 enum { AMY_WIRE_LPF = 1, AMY_WIRE_LPF24 = 4 };
+// Optional gain-only lane. Tone recall and tuning retain their two-slot ABI.
+#ifdef MODULA_LIVE_TRIAL
+enum { AMY_GAIN_SLOTS = AMY_EDIT_SLOTS + 1 };
+#else
+enum { AMY_GAIN_SLOTS = AMY_EDIT_SLOTS };
+#endif
 typedef struct {
-    uint8_t channel, voices, stride, offsets[AMY_EDIT_SLOTS];
+    uint8_t channel, voices, stride, offsets[AMY_GAIN_SLOTS];
     uint8_t lowpass;
     uint16_t smooth_ms, filter_smooth_ms;
 } amy_voice_layout;

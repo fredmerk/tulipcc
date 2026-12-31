@@ -4,7 +4,7 @@ param(
     [switch]$Native = $true,
     [ValidateSet('Volatile','Writes')]
     [string]$Playable,
-    [ValidateSet('A','FAST24','NOISE')]
+    [ValidateSet('A','FAST24','NOISE','LIVE')]
     [string]$SoundTrial,
     [switch]$NativeAudio,
     [switch]$NativeValidation,

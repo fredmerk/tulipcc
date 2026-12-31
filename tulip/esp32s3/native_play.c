@@ -308,6 +308,9 @@ bool play_create_ui(void) {
 
 #ifdef NOJU_SOUND_TRIAL
 #include "../../tools/noju_sound_001/gesture.h"
+#ifdef MODULA_LIVE_TRIAL
+static unsigned pending_noise;
+#endif
 bool play_trial_active(void) { return trial_phase != WAIT_KEY && trial_phase != FINISHED; }
 unsigned play_trial_steps(void) { return trial_step; }
 #endif
@@ -323,6 +326,14 @@ static void message(void *ctx, modula_midi_source src, const uint8_t *data, size
 #ifdef NOJU_SOUND_TRIAL
     // Count USB traffic separately. Never mix the trigger or aftertouch into the test chord.
     if (accept && src == MODULA_MIDI_USB && channel == 1) {
+#ifdef MODULA_LIVE_TRIAL
+        if (trial_phase == FINISHED && native_ui_fault() == ESP_OK) {
+            if (data[0] == 0xb0 && data[1] == 2)
+                pending_noise = 1 + (data[2] * 5u + 63) / 127;
+            else route_voice_message(data, length, channel, owner_program);
+            return;
+        }
+#endif
         if (trial_phase == WAIT_KEY && length == 3 && data[0] == 0x90 && data[2])
             trial_phase = PREPARE;
         return;
@@ -467,6 +478,9 @@ bool play_service(void) {
     owner_service();
 #ifdef NOJU_SOUND_TRIAL
     if (play_trial_active()) trial_service(owner_ms());
+#ifdef MODULA_LIVE_TRIAL
+    if (pending_noise && modula_noju_noise_percent(pending_noise - 1)) pending_noise = 0;
+#endif
 #endif
     mailbox_enter();
     status.settings_failed = preferences.failed;

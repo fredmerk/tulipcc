@@ -7,6 +7,9 @@
 /* Same musical subset on both transports. Caller validates framing. */
 static inline unsigned play_voice_length(const uint8_t *data) {
     unsigned kind = data[0] >> 4;
+#ifdef MODULA_LIVE_TRIAL
+    if (kind == 11 && data[1] == 2) return 3;
+#endif
     if (kind == 12) return 2;
     if (kind == 8 || kind == 9) return 3;
     if (kind == 11 && (data[1] == 0 || data[1] == 32 || data[1] == 64 || data[1] == 123)) return 3;

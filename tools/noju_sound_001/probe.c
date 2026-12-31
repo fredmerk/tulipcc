@@ -11,9 +11,46 @@ typedef struct {
     unsigned n, longest, late;
     uint64_t sum;
 } timing;
-static timing whole, render[2];
-static unsigned gate, start, cpu[2], window, internal, external, notes;
-static bool recording, complete;
+typedef struct {
+    timing whole, render[2];
+    unsigned cpu[2], window, internal, external, notes;
+    bool complete;
+#ifdef MODULA_LIVE_TRIAL
+    unsigned noise[2], filters[2], work[2], signal[2], tail, peak;
+#endif
+} capture;
+static capture runs[2];
+static unsigned gate, start, current;
+static capture *recording;
+#ifdef MODULA_LIVE_TRIAL
+void sound_probe_next(void) { current = 1; }
+void sound_probe_tail(bool enable) {
+    __atomic_store_n(&gate, enable ? 3 + current : 0, __ATOMIC_RELEASE);
+}
+SAMPLE __real_render_noise(SAMPLE *, uint16_t);
+SAMPLE __wrap_render_noise(SAMPLE *buf, uint16_t osc) {
+    if (recording) ++recording->noise[xPortGetCoreID()];
+    return __real_render_noise(buf, osc);
+}
+SAMPLE __real_filter_process(SAMPLE *, uint16_t, SAMPLE);
+SAMPLE __wrap_filter_process(SAMPLE *buf, uint16_t osc, SAMPLE max) {
+    // Mirror AMY a3bd14b6's zero-input/empty-delay early return.
+    bool active = max != 0;
+    if (recording && synth[osc]->wave == NOISE && !active) {
+        for (unsigned i = 0; i < 2 * FILT_NUM_DELAYS; ++i)
+            active |= synth[osc]->filter_delay[i] != 0;
+    }
+    SAMPLE result = __real_filter_process(buf, osc, max);
+    if (recording && synth[osc]->wave == NOISE) {
+        unsigned core = xPortGetCoreID();
+        ++recording->filters[core];
+        recording->work[core] += active;
+        if (result != 0) ++recording->signal[core];
+    }
+    return result;
+}
+static capture *tail;
+#endif
 
 static void add(timing *t, unsigned us) {
     ++t->n;
@@ -32,27 +69,32 @@ static unsigned runtime(const char *name) {
 }
 
 void sound_probe_midi(const uint8_t *msg) {
-    if (complete) return;
+    capture *c = &runs[current];
+    if (c->complete) return;
     if (msg[0] == 0x90 && msg[2]) {
-        if (++notes != 6) return;
-        internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        external = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        cpu[0] = runtime(AMY_RENDER_TASK_NAME);
-        cpu[1] = runtime(AMY_FILL_BUFFER_TASK_NAME);
-        window = esp_timer_get_time();
-        __atomic_store_n(&gate, 1, __ATOMIC_RELEASE);
-    } else if (notes >= 6 && (msg[0] == 0x80 || msg[0] == 0x90)) {
+        if (++c->notes != 6) return;
+        c->internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        c->external = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        c->cpu[0] = runtime(AMY_RENDER_TASK_NAME);
+        c->cpu[1] = runtime(AMY_FILL_BUFFER_TASK_NAME);
+        c->window = esp_timer_get_time();
+        __atomic_store_n(&gate, current + 1, __ATOMIC_RELEASE);
+    } else if (c->notes >= 6 && (msg[0] == 0x80 || msg[0] == 0x90)) {
         __atomic_store_n(&gate, 0, __ATOMIC_RELEASE);
-        window = (unsigned)esp_timer_get_time() - window;
-        cpu[0] = runtime(AMY_RENDER_TASK_NAME) - cpu[0];
-        cpu[1] = runtime(AMY_FILL_BUFFER_TASK_NAME) - cpu[1];
-        complete = true;
+        c->window = (unsigned)esp_timer_get_time() - c->window;
+        c->cpu[0] = runtime(AMY_RENDER_TASK_NAME) - c->cpu[0];
+        c->cpu[1] = runtime(AMY_FILL_BUFFER_TASK_NAME) - c->cpu[1];
+        c->complete = true;
     }
 }
 
 void __real_amy_execute_deltas(void);
 void __wrap_amy_execute_deltas(void) {
-    recording = __atomic_load_n(&gate, __ATOMIC_ACQUIRE);
+    unsigned phase = __atomic_load_n(&gate, __ATOMIC_ACQUIRE);
+    recording = phase && phase <= 2 ? &runs[phase - 1] : NULL;
+#ifdef MODULA_LIVE_TRIAL
+    tail = phase >= 3 ? &runs[phase - 3] : NULL;
+#endif
     if (recording) start = esp_timer_get_time();
     __real_amy_execute_deltas();
 }
@@ -62,13 +104,22 @@ void __wrap_amy_render(uint16_t a, uint16_t b, uint8_t core) {
     unsigned before = esp_timer_get_time();
     __real_amy_render(a, b, core);
     // The fill task signals this block and waits for both halves before mixing.
-    if (recording) add(&render[xPortGetCoreID()], (unsigned)esp_timer_get_time() - before);
+    if (recording) add(&recording->render[xPortGetCoreID()], (unsigned)esp_timer_get_time() - before);
 }
 
 int16_t *__real_amy_fill_buffer(void);
 int16_t *__wrap_amy_fill_buffer(void) {
     int16_t *out = __real_amy_fill_buffer();
-    if (recording) add(&whole, (unsigned)esp_timer_get_time() - start);
+    if (recording) add(&recording->whole, (unsigned)esp_timer_get_time() - start);
+#ifdef MODULA_LIVE_TRIAL
+    if (tail && out) {
+        ++tail->tail;
+        for (unsigned i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i) {
+            unsigned v = out[i] < 0 ? -out[i] : out[i];
+            if (v > tail->peak) tail->peak = v;
+        }
+    }
+#endif
     return out;
 }
 
@@ -82,10 +133,24 @@ static void report(const char *name, timing t) {
            (unsigned)t.sum, t.longest, t.late);
 }
 
-void sound_probe_report(void) {
+static void summary(const char *name, capture *c) {
     printf("Sound %s complete=%d notes=%u window_us=%u cpu0=%u cpu1=%u internal=%u psram=%u period_us=%u\n",
-           NOJU_SOUND_TRIAL, complete, notes, window, cpu[0], cpu[1], internal, external, (unsigned)AMY_BLOCK_US);
-    report("block", whole);
-    report("core0", render[0]);
-    report("core1", render[1]);
+           name, c->complete, c->notes, c->window, c->cpu[0], c->cpu[1], c->internal, c->external, (unsigned)AMY_BLOCK_US);
+    report("block", c->whole);
+    report("core0", c->render[0]);
+    report("core1", c->render[1]);
+}
+
+void sound_probe_report(void) {
+#ifdef MODULA_LIVE_TRIAL
+    for (unsigned i = 0; i < 2; ++i) {
+        capture *c = &runs[i];
+        summary(i ? "ZERO" : "LIVE", c);
+        printf("Sound check noise=%u filter=%u work=%u signal=%u tail=%u peak=%u\n",
+               c->noise[0]+c->noise[1], c->filters[0]+c->filters[1],
+               c->work[0]+c->work[1], c->signal[0]+c->signal[1], c->tail, c->peak);
+    }
+#else
+    summary(NOJU_SOUND_TRIAL, runs);
+#endif
 }

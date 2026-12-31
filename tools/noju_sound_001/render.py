@@ -18,12 +18,14 @@ RAW = OUT / "raw"
 CASES = [("sweep", "lpf24"), ("sweep", "resonance"), ("sweep", "fast"),
          ("bass", "saw"), ("bass", "balance"), ("attack", "noise"),
          ("pad", "noise"), ("pad", "chorus"), ("final", "fast24")]
-PROFILES = {"A": [], "lpf24": ["24"], "fast": ["FAST"],
+PROFILES = {"live": ["FAST", "24", "NOISE=0"], "A": [], "lpf24": ["24"], "fast": ["FAST"],
             "noise": ["NOISE=3"], "fast24": ["24", "FAST"]}
 
 
 def build(profile):
     flags = ["-DNOJU_SOUND_" + flag for flag in PROFILES[profile]]
+    if profile == "live":
+        flags.append("-DMODULA_LIVE_TRIAL")
     args = (m.OBJ / "link-args.txt").read_text().replace("-mwindows", "")
     sources = {"windows/main": HERE / "listen.c"}
     if flags:
@@ -31,8 +33,8 @@ def build(profile):
             sources[name] = m.ROOT / "tulip" / (name + ".c")
     for name, source in sources.items():
         driver = name == "windows/main"
-        obj = OUT / ("listen.o" if driver else profile + "-" + source.stem + ".o")
-        if not driver or profile == "A":
+        obj = OUT / ("listen.o" if driver and profile != "live" else profile + "-" + source.stem + ".o")
+        if not driver or profile in ("A", "live"):
             subprocess.run([m.GCC, "-std=gnu99", "-O2", *m.CONFIG, *flags, "-I" + str(m.CORE),
                             "-I../shared", "-I.", "-c", source, "-o", obj],
                            cwd=m.WINDOWS, env=m.ENV, check=True)

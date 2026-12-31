@@ -82,3 +82,24 @@ require separate approval.
    Heap deltas compare free internal and external 8-bit memory at the trigger.
    They exclude static storage and later peaks. Compare linker sizes separately.
    MIDI drop/error counters cover the session. Print only after audio shutdown.
+
+## Paired LIVE trial
+
+Use the same Volatile command with -SoundTrial LIVE. The shared voice editor
+adds one gain-only slot for this build. NOJU selects offset 1, 0-5 percent
+and the original noise contour. Recall clears the transient gain. No bank
+or schema change. Run the in-memory Windows check from tools/noju_sound_001
+with the existing Release objects:
+
+```powershell
+python -B -c "import render as r; r.subprocess.run([r.build('live'),'final','live','unused'],env=r.m.ENV,cwd=r.OUT,check=True)"
+```
+
+Tap and release one USB key. Listen for Copper C4 at 0, 3 and 0 percent
+(1.2 s each). Both six-note windows follow automatically at 3 then 0 percent.
+Wait at least 32 seconds from trigger before Hold STOP. After the trial only,
+USB channel 1 CC2 maps 0-127 to 0-5 percent for live playing. Keep it untouched
+for the timed session. Run report.py with the single UART log. Each check
+counts generator calls, filter entries, calls past the AMY silence guard,
+nonzero filtered blocks and the final PCM peak over 250 ms starting 1.2 s
+after release. Extra instrumentation is included in elapsed timings.

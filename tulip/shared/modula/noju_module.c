@@ -12,7 +12,12 @@
 _Static_assert(NOJU_SMOOTH_MS > 0 && NOJU_SMOOTH_MS <= UINT16_MAX, "Invalid ramp duration");
 static const amy_voice_layout layout = {
     .channel = 1, .voices = NOJU_VOICE_COUNT, .stride = 6,
-    .offsets = {0, 5}, .smooth_ms = NOJU_SMOOTH_MS,
+#ifdef MODULA_LIVE_TRIAL
+    .offsets = {0, 5, 1},
+#else
+    .offsets = {0, 5},
+#endif
+    .smooth_ms = NOJU_SMOOTH_MS,
 #ifdef NOJU_SOUND_FAST
     .filter_smooth_ms = 20,
 #else
@@ -364,7 +369,7 @@ static bool format_patch(const noju_sound *src, amy_voice_patch *patch) {
     }
     // Lab overlay only. Noise has its own velocity-sensitive, gated contour.
 #ifdef NOJU_SOUND_NOISE
-    _Static_assert(NOJU_SOUND_NOISE >= 1 && NOJU_SOUND_NOISE <= 5, "Noise level in percent");
+    _Static_assert(NOJU_SOUND_NOISE >= 0 && NOJU_SOUND_NOISE <= 5, "Noise level in percent");
     int n = snprintf(wire, capacity,
         "v1w%ua0.%02u,0,1,1G%uF3200R0.70A3,1,150,0.25,200,0Z"
         "v2a0,0,0,0Zv3a0,0,0,0Zv4a0,0,0,0Z",
@@ -374,6 +379,15 @@ static bool format_patch(const noju_sound *src, amy_voice_patch *patch) {
 #endif
     return n >= 0 && (size_t)n < capacity;
 }
+
+#ifdef MODULA_LIVE_TRIAL
+bool modula_noju_noise_percent(unsigned percent) {
+    if (percent > 5) return false;
+    amy_voice_edit edit = {.field = AMY_GAIN, .slot = 2, .expected_wave = AMY_WIRE_NOISE,
+                           .value = percent / 100.f};
+    return amy_voice_apply(&edit) == AMY_EDIT_OK;
+}
+#endif
 
 static preset_result apply_sound(const uint8_t *data) {
     noju_sound next;

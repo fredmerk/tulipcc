@@ -75,6 +75,9 @@ noju_edit_mode modula_noju_mode(noju_parameter_id id, unsigned wave, unsigned cu
  * detune are offsets from factory tuning. Applicable edits work during
  * playback. Recall preserves held voices. Contention can return BUSY. */
 bool modula_noju_get_parameter(noju_parameter_id id, unsigned *value);
+#ifdef MODULA_LIVE_TRIAL
+bool modula_noju_noise_percent(unsigned percent);
+#endif
 bool modula_noju_is_edited(void);
 noju_parameter_result modula_noju_set_parameter(noju_parameter_id id, int64_t value);
 

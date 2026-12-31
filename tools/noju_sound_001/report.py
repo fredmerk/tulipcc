@@ -44,7 +44,30 @@ def trial(log, name):
     return info, block, midi
 
 
+def paired(log):
+    common, rest = log.split("Sound LIVE ")
+    first, second = rest.split("Sound ZERO ")
+    # Shutdown may follow the two windows.
+    second, suffix = second.split("Sound check ", 1)
+    check, end = suffix.split("\n", 1)
+    for name, part in (("LIVE", first), ("ZERO", second + "Sound check " + check)):
+        capture = common + "Sound " + name + " " + part + "\n" + end
+        info, block, midi = trial(capture, name)
+        stats = fields(capture, "Sound check")
+        if stats["tail"] < 30 or stats["peak"] > 1:
+            raise ValueError("Check release tail")
+        if name == "LIVE" and not (stats["noise"] and stats["signal"]):
+            raise ValueError("No filtered noise")
+        if name == "ZERO" and (stats["noise"] or stats["signal"]):
+            raise ValueError("Noise remains")
+        yield name, info, block, midi, stats
+
+
 def main(paths):
+    if len(paths) == 1:
+        for row in paired(Path(paths[0]).read_text(encoding="utf-8", errors="replace")):
+            print(*row)
+        return
     if len(paths) != 3:
         raise SystemExit("report.py A.log FAST24.log NOISE.log")
     print("Profile | Blocks | CPU0/1 % | Render0 µs avg/max | Render1 µs avg/max | "

@@ -1,7 +1,7 @@
 """Synthetic parser tests only. No measurements from a device."""
 import unittest
 
-from report import trial
+from report import paired, trial
 
 
 LOG = """Play exit reason=hold-stop ui=0 panel=0 touch=0 audio=0 recovery=0 hold=1
@@ -19,6 +19,16 @@ class Capture(unittest.TestCase):
     def test_parse(self):
         info, block, midi = trial(LOG, "A")
         self.assertEqual((info["cpu1"], block["late"], midi["messages"]), (2, 1, 12))
+
+    def test_pair(self):
+        before, rest = LOG.split("Sound A ")
+        data, after = rest.split("Play end")
+        log = (before + "Sound LIVE " + data + "Sound check noise=5 signal=5 tail=43 peak=0\n"
+               + "Sound ZERO " + data + "Sound check noise=0 signal=0 tail=42 peak=0\nPlay end" + after)
+        self.assertEqual([row[0] for row in paired(log)], ["LIVE", "ZERO"])
+        for bad in ("noise=0", "tail=42", "peak=0"):
+            with self.assertRaises(ValueError):
+                list(paired(log.replace(bad, bad.split("=")[0] + "=2")))
 
     def test_reject(self):
         for bad in (LOG + "\n" + LOG, LOG.replace("complete=1", "complete=0"),
