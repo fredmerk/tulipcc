@@ -12,7 +12,7 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 
 ### LICENSE-LVGL-001
 
-[#47](https://github.com/fredmerk/tulipcc/issues/47) isolates offline font
+[#47](https://github.com/fredmerk/tulipcc/issues/47) ([results](docs/LICENSE_LVGL_001.md)) isolates offline font
 generation, replaces the undocumented newline and retires two unused
 conversions. Keep the minimal Unscii fallback. Review the new tables,
 render and rights before integration. All distributions remain on hold.
