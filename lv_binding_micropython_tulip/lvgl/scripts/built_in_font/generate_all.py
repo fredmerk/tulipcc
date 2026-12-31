@@ -10,6 +10,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 DEST = HERE.parent.parent / "src/font"
 INPUTS = {
+    "unscii-8.ttf": "97a4eea8cfede2b57b3ce0f3fa111335edde58bc8b07b8670737351468a2c587",
     "mont.ttf": "33a453554324e9e5a8379283af655641f3e7f9eec5d2bf61954bb611a425cda7",
     "solid-900.ttf": "0ec51a8ea5dea019f06ec193771fcf5f0245d9ba3c6b64c838b4d5bb147cc4f7",
     "brands-400.ttf": "a3b93ee87b914e78f0c5b153a61367ff23e5d7ad78ef762ce11da6eb9dc9beb6",
@@ -32,6 +33,19 @@ def generate(inputs, work):
     if (pkg["name"], pkg["version"]) != ("lv_font_conv", "1.5.3"):
         raise ValueError("Use npm ci with the supplied lock")
     subprocess.run(["node", HERE / "return.cjs", converter], cwd=work, check=True)
+    for size in (8, 16):
+        name = f"lv_font_unscii_{size}.c"
+        subprocess.run(["node", converter / "lv_font_conv.js", "--no-compress", "--no-prefilter",
+                        "--bpp", "1", "--size", str(size), "--font", "unscii-8.ttf",
+                        "-r", "0x20-0x7F", "--format", "lvgl", "-o", name,
+                        "--force-fast-kern-format"], cwd=work, check=True)
+        path = work / name
+        text = path.read_text(encoding="utf8").replace('"lvgl/lvgl.h"', '"../../lvgl.h"')
+        if text.count("/* U+") != 96:
+            raise ValueError(f"Incomplete character set in {name}")
+        path.write_bytes(("/* Public-domain Unscii-8 by Viznut, scaled by lv_font_conv. */\n"
+                          + text.rstrip() + "\n").encode())
+
     for size, compressed in [(n, False) for n in range(8, 49, 2)] + [(28, True)]:
         name = f"lv_font_montserrat_{size}{'_compressed' if compressed else ''}.c"
         mode = ["--bpp", "4"] if compressed else ["--no-compress", "--no-prefilter", "--bpp", "1"]

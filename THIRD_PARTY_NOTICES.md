@@ -38,7 +38,9 @@ All original file notices remain in force.
 - Windows text cells use Viznut's [Unscii](https://viznut.fi/unscii/)
   (8, 8-thin and 16, public domain), with Modula adaptations and
   original additions under the project license. Retain this credit.
-  The separate LVGL Unscii source and generated fonts remain in-tree.
+  Separately, the optional LVGL 8 and 16 px conversions both use
+  Viznut's public-domain unscii-8.ttf. Neither uses unscii-16-full.
+  Generator inputs are external. No change to Windows text cells.
   Historical Windows arrays were credited to raster-fonts and Px437
   Portfolio where identified. See #44 and the original source history.
 - Windows includes SDL2 2.30.9 (Zlib), Miniaudio 0.11.21 from AMY
