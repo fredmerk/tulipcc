@@ -439,7 +439,6 @@
 
 /*Demonstrate special features*/
 #define LV_FONT_MONTSERRAT_28_COMPRESSED 0  /*bpp = 3*/
-#define LV_FONT_DEJAVU_16_PERSIAN_HEBREW 0  /*Hebrew, Arabic, Persian letters and all their forms*/
 
 /*Pixel perfect monospace fonts*/
 #define LV_FONT_UNSCII_8  1

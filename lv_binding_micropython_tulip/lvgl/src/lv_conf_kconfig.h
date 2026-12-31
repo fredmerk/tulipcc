@@ -192,8 +192,6 @@ extern "C" {
 #  define CONFIG_LV_FONT_DEFAULT &lv_font_montserrat_12_subpx
 #elif defined(CONFIG_LV_FONT_DEFAULT_MONTSERRAT_28_COMPRESSED)
 #  define CONFIG_LV_FONT_DEFAULT &lv_font_montserrat_28_compressed
-#elif defined(CONFIG_LV_FONT_DEFAULT_DEJAVU_16_PERSIAN_HEBREW)
-#  define CONFIG_LV_FONT_DEFAULT &lv_font_dejavu_16_persian_hebrew
 #elif defined(CONFIG_LV_FONT_DEFAULT_UNSCII_8)
 #  define CONFIG_LV_FONT_DEFAULT &lv_font_unscii_8
 #elif defined(CONFIG_LV_FONT_DEFAULT_UNSCII_16)

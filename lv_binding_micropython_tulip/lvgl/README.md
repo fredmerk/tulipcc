@@ -354,7 +354,7 @@ slider.set_style_shadow_spread(2, lv.PART.KNOB)
 </details>
 <br>
 
-### English and Hebrew texts (mixed LTR-RTL)
+### English text
 
 <details>
   <summary>C code</summary>
@@ -365,13 +365,6 @@ lv_label_set_text(ltr_label, "In modern terminology, a microcontroller is simila
 lv_obj_set_style_text_font(ltr_label, &lv_font_montserrat_16, 0);
 lv_obj_set_width(ltr_label, 310);
 lv_obj_align(ltr_label, LV_ALIGN_TOP_LEFT, 5, 5);
-
-lv_obj_t * rtl_label = lv_label_create(lv_screen_active());
-lv_label_set_text(rtl_label,"מעבד, או בשמו המלא יחידת עיבוד מרכזית (באנגלית: CPU - Central Processing Unit).");
-lv_obj_set_style_base_dir(rtl_label, LV_BASE_DIR_RTL, 0);
-lv_obj_set_style_text_font(rtl_label, &lv_font_dejavu_16_persian_hebrew, 0);
-lv_obj_set_width(rtl_label, 310);
-lv_obj_align(rtl_label, LV_ALIGN_LEFT_MID, 5, 0);
 
 </details>
 
@@ -385,13 +378,6 @@ ltr_label.set_style_text_font(lv.font_montserrat_16, 0);
 
 ltr_label.set_width(310)
 ltr_label.align(lv.ALIGN.TOP_LEFT, 5, 5)
-
-rtl_label = lv.label(lv.screen_active())
-rtl_label.set_text("מעבד, או בשמו המלא יחידת עיבוד מרכזית (באנגלית: CPU - Central Processing Unit).")
-rtl_label.set_style_base_dir(lv.BASE_DIR.RTL, 0)
-rtl_label.set_style_text_font(lv.font_dejavu_16_persian_hebrew, 0)
-rtl_label.set_width(310)
-rtl_label.align(lv.ALIGN.LEFT_MID, 5, 0)
 
 ```
 </details>

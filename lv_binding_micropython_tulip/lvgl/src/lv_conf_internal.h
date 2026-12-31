@@ -1291,13 +1291,6 @@
         #define LV_FONT_MONTSERRAT_28_COMPRESSED 0  /*bpp = 3*/
     #endif
 #endif
-#ifndef LV_FONT_DEJAVU_16_PERSIAN_HEBREW
-    #ifdef CONFIG_LV_FONT_DEJAVU_16_PERSIAN_HEBREW
-        #define LV_FONT_DEJAVU_16_PERSIAN_HEBREW CONFIG_LV_FONT_DEJAVU_16_PERSIAN_HEBREW
-    #else
-        #define LV_FONT_DEJAVU_16_PERSIAN_HEBREW 0  /*Hebrew, Arabic, Persian letters and all their forms*/
-    #endif
-#endif
 
 /*Pixel perfect monospace fonts*/
 #ifndef LV_FONT_UNSCII_8
