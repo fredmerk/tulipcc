@@ -49,6 +49,8 @@ with tempfile.TemporaryDirectory() as d:
                  if line.startswith("case=")]
         assert stats
         last = stats[-1]
+        if not baseline:
+            assert last["queue"] == "0" and last["free"] == last["pool"]
         if case in ("normal", "slow", "quiet"):
             assert int(last["ticks"]) == 256 and int(last["peak"]) < 4096
             assert int(last["blocks"]) == (32 if case == "slow" else 256)

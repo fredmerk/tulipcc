@@ -91,8 +91,10 @@ DWORD __wrap_win_midi_wait_control(HANDLE stop, volatile LONG *requested, HANDLE
     ++ticks;
     unsigned before = amy_global.delta_qsize;
     unsigned count = mode("quiet") || mode("idle-loss") ? 0 : mode("trickle") ? 2 : 32;
+    // End mid-chord with sustain down for late return and user close.
+    if (mode("late") || (mode("close") && ticks == 4)) count = 6;
     for (unsigned n = 0; n < count; ++n) {
-        unsigned i = ((ticks - 1) * count + n) % 16;
+        unsigned i = offered % 16;
         uint8_t msg[] = {0x90, (uint8_t)(60 + i % 7), 100};
         if (i == 0 || i == 15) {
             msg[0]=0xb0; msg[1]=64; msg[2]=i ? 0 : 127;

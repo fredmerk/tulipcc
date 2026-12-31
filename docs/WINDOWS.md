@@ -4,6 +4,15 @@
 application using AMY, LVGL and SDL2. The executable retains its historical
 `tulip.exe` name. Host Python generates the build identity and AMY assets.
 
+## If playback stops
+
+If rendering stops for 500 ms or the engine backlog reaches 4,096 pending
+deltas at a control boundary, Modula stops the session and requests an
+error dialog. Check the selected output, close competing applications and
+restart Modula. Unsaved edits can be lost. No automatic reopen is attempted.
+A silently rerouted device may still render blocks and escape detection.
+See [Windows audio loss tests](WINDOWS_AUDIO_001_RESULTS.md).
+
 ## Prerequisites
 
 Use a short checkout path without spaces (for example `C:\work\modula`). The
