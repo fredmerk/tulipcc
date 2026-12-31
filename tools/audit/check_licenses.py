@@ -12,10 +12,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASE = "f4a56ba455c795659d1e9ce2330cedde699f2f9c"
 ASSETS = re.compile(r"\.(wav|mp3|sf2|ogg|flac|aif|aiff|ttf|otf|woff2?|png|jpg|jpeg|gif|svg|bmp|mid|midi|mp4|webp|ico|obj|bin)$", re.I)
 
-def git(*args):
-    return subprocess.check_output(["git", *args], cwd=ROOT)
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate review field")
+    return result
 
-def rows(path):
+
+def rows(path, git):
     result = {}
     for row in csv.DictReader(git("show", ":" + path).decode("utf-8").splitlines()):
         if not row["path"] or row["path"] in result:
@@ -25,13 +29,25 @@ def rows(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--release", action="store_true")
+    mode.add_argument("--scope", choices=("Windows", "R11", "source", "recursive"),
+                      help="single candidate at the current checkout root, never global release")
     parser.add_argument("--artifacts", type=pathlib.Path)
-    parser.add_argument("--reviews", type=pathlib.Path, help="independently reviewed decisions for these exact archives")
+    parser.add_argument("--reviews", type=pathlib.Path, help="explicit human decisions for the exact candidate")
     args = parser.parse_args()
+    if not (args.scope or args.release) and (args.reviews or args.artifacts):
+        parser.error("choose --scope or --release for candidate checks")
+    root = pathlib.Path.cwd() if args.scope else ROOT
+
+    def git(*cmd):
+        return subprocess.check_output(["git", *cmd], cwd=root)
+
+    if args.scope and git("rev-parse", "--show-prefix").strip():
+        parser.error("run from the candidate checkout root")
     errors = []
-    assets = rows("docs/audit/ASSET_INVENTORY.csv")
-    deps = rows("docs/audit/DEPENDENCY_INVENTORY.csv")
+    assets = rows("docs/audit/ASSET_INVENTORY.csv", git)
+    deps = rows("docs/audit/DEPENDENCY_INVENTORY.csv", git)
     legacy = {}
     for entry in git("ls-tree", "-r", "-z", BASE).decode("utf-8").split("\0"):
         if entry:
@@ -74,19 +90,25 @@ def main():
             errors.append("Stale dependency entry: " + path)
         if row["status"] == "VERIFIED" and not all(row[k].strip() and row[k] != "UNKNOWN" for k in ("license_indication","upstream","evidence","linkage")):
             errors.append("Missing dependency review evidence: " + path)
-    if args.release:
-        from release_content import audit
+    if args.release or args.scope:
+        import tarfile
+        import zipfile
+        from release_content import audit, scoped_audit
         try:
-            reviews = json.loads(args.reviews.read_bytes()) if args.reviews else {}
+            reviews = json.loads(args.reviews.read_bytes(), object_pairs_hook=unique_fields) if args.reviews else {}
             if not isinstance(reviews, dict):
                 raise ValueError("Invalid review file")
-            errors.extend(audit(args.artifacts, reviews, assets, deps, git))
-        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
-            errors.append(f"Release inputs: {exc}")
+            if args.scope:
+                errors.extend(scoped_audit(args.scope, args.artifacts, reviews, assets, deps, git, root))
+            else:
+                errors.extend(audit(args.artifacts, reviews, assets, deps, git))
+        except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, tarfile.TarError, subprocess.CalledProcessError) as exc:
+            errors.append(f"{args.scope or 'Release'} inputs: {exc}")
     print("Assets:", len(assets), "Dependencies:", len(deps), "Direct gitlinks:", len(links))
     for error in errors:
         print("ERROR:", error)
-    print("FAIL" if errors else "Release evidence consistent" if args.release
+    print("FAIL" if errors else f"{args.scope} evidence consistent for this scope only. No distribution permission" if args.scope
+          else "Release evidence consistent" if args.release
           else "Inventory consistency OK; not legal clearance")
     return int(bool(errors))
 

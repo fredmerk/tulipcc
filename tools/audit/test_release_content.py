@@ -123,6 +123,125 @@ class ReleaseTests(unittest.TestCase):
             pass
         self.assertIn("incomplete source", self.errors())
 
+    # Scoped tests reuse only the in-memory synthetic review above.
+    def scoped(self, scope="Windows"):
+        self.deps["amy"].update(status="PENDING per-file and distribution review",
+                                license_indication="MIT", upstream="fixture", evidence="fixture")
+        self.assets = {}
+        self.target = scope
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.case = None if scope == "recursive" else Path(tmp.name)
+        d = self.reviews["source" if scope == "recursive" else scope].copy()
+        if self.case:
+            for name in d["sha256"]:
+                (self.case / name).write_bytes((self.folder / name).read_bytes())
+        else:
+            d["sha256"] = {"tracked-trees": rc.digest(self.git("ls-tree") * 2)}
+        d.update(scope=scope, revision=self.rev, amy=self.pin)
+        d["evidence"] = d["evidence"].copy()
+        for key in ("decision", "inputs", "rights", "delegation", "absence"):
+            if key != "absence" or self.case:
+                d["evidence"][key] = next(iter(d["evidence"].values()))
+        self.record = {scope: d}
+        return d
+
+    def candidate(self):
+        return rc.scoped_audit(self.target, self.case, self.record, self.assets,
+                               self.deps, self.candidate_git, rc.ROOT)
+
+    def candidate_git(self, *args):
+        if args[0] == "-C" and "status" in args:
+            return b""
+        if args == ("rev-parse", "HEAD:amy"):
+            return self.pin.encode()
+        if args[0] == "-C" and "ls-tree" in args:
+            return self.git("ls-tree")
+        return self.git(*args)
+
+    def test_scope_is_not_global(self):
+        self.scoped()
+        self.assertEqual(self.candidate(), [])
+        self.assertEqual(self.errors().count("unresolved dependency amy"), 3)
+        self.record = {}
+        self.assertIn("decision", self.candidate()[0])
+
+    def test_scoped_record_rejected_by_global_review(self):
+        d = self.scoped()
+        with self.assertRaisesRegex(ValueError, "scoped decision"):
+            rc.review("Windows", d["sha256"], d)
+
+    def test_scope_identity(self):
+        d = self.scoped()
+        for key, wrong in (("scope", "R11"), ("revision", self.pin), ("amy", self.rev),
+                           ("approved", False), ("sha256", {}), ("reviewer", "")):
+            with self.subTest(field=key), patch.dict(d, {key: wrong}):
+                self.assertTrue(self.candidate())
+        self.record = {"R11": d}
+        self.assertTrue(self.candidate())
+        self.deps["amy"]["revision"] = self.rev
+        with self.assertRaisesRegex(ValueError, "AMY pin"):
+            self.candidate()
+
+    def test_scope_unknown_dependency_or_extra_pin(self):
+        self.scoped()
+        with patch.dict(self.deps, {"other": self.deps["amy"]}):
+            with self.assertRaisesRegex(ValueError, "unsupported"):
+                self.candidate()
+        self.deps["amy"]["status"] = "UNKNOWN"
+        with self.assertRaisesRegex(ValueError, "unknown AMY status"):
+            self.candidate()
+
+    def test_scope_missing_provenance(self):
+        self.scoped()
+        self.deps["amy"]["license_indication"] = "UNKNOWN"
+        with self.assertRaisesRegex(ValueError, "missing AMY provenance"):
+            self.candidate()
+
+    def test_scope_evidence(self):
+        d = self.scoped()
+        for key in list(d["evidence"]):
+            with self.subTest(topic=key), patch.dict(d["evidence"]):
+                del d["evidence"][key]
+                self.assertTrue(self.candidate())
+        d["evidence"]["absence"] = "unknown"
+        self.assertTrue(self.candidate())
+
+    def test_scoped_content_still_blocked(self):
+        d = self.scoped()
+        name = "Windows.zip"
+        for change in (dict(extra=self.patterns["test-bank"][0]), dict(corrupt=True),
+                       dict(drift="LICENSE"), dict(missing="notices/SDL2.txt")):
+            self.make("Windows", **change)
+            data = (self.folder / name).read_bytes()
+            (self.case / name).write_bytes(data)
+            d["sha256"][name] = rc.digest(data)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.candidate()
+
+    def test_r11_requires_own_evidence(self):
+        d = self.scoped("R11")
+        self.assertEqual(self.candidate(), [])
+        d["evidence"] = self.reviews["Windows"]["evidence"]
+        self.assertTrue(self.candidate())
+
+    def test_scoped_source_needs_both_exports_and_resolved_assets(self):
+        self.scoped("source")
+        self.assertEqual(self.candidate(), [])
+        self.assets["LICENSE"] = {"status": "PENDING"}
+        self.assertIn("assets", self.candidate()[0])
+        (self.case / "unexpected").write_bytes(b"test")
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            self.candidate()
+
+    def test_recursive_needs_full_dependency(self):
+        d = self.scoped("recursive")
+        self.assertIn("unresolved dependency", self.candidate()[0])
+        self.deps["amy"]["status"] = "VERIFIED"
+        self.assertEqual(self.candidate(), [])
+        d["sha256"] = {}
+        self.assertTrue(self.candidate())
+
 
 if __name__ == "__main__":
     unittest.main()
