@@ -2,7 +2,7 @@
 
 `ROADMAP.md` is the active plan. Modula Windows builds a standalone C
 application using AMY, LVGL and SDL2. The executable retains its historical
-`tulip.exe` name. Host Python generates the build identity and AMY assets.
+`tulip.exe` name. Host Python generates the build identity and stages the pinned AMY core.
 
 ## If playback stops
 
@@ -24,7 +24,6 @@ containing spaces have not been validated. Use PowerShell 5.1, Git for Windows
 | --- | --- |
 | Portable w64devkit | 2.4.0, GCC 15.2.0, Make 4.4.1; `.idf/host/w64devkit/bin` |
 | CPython | 3.11.9; `python.exe` on process PATH or `-Python` |
-| NumPy for AMY sample generation | 2.4.6 in that Python environment |
 | SDL2 MinGW development package | 2.30.9, x86_64-w64-mingw32; `windows/_sdl/SDL2-2.30.9/x86_64-w64-mingw32` |
 
 Tool download provenance and the w64devkit archive hash are recorded in
@@ -44,7 +43,7 @@ git submodule status --recursive -- amy
 The build verifies AMY and its recursive pins. AMY is the sole project
 submodule. Preserve local submodule changes. The wrapper does not fetch or
 change pins. CPython 3.11.9 and NumPy 2.4.6 were validated from a fresh
-checkout. NumPy is needed when the generated AMY drum source is absent.
+checkout. The native build no longer generates or links the AMY drum banks.
 
 ## Build and run
 

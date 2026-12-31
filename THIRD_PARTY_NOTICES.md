@@ -2,34 +2,37 @@
 
 The original LICENSE and component notices remain authoritative. This is not a complete redistribution notice. See [the license audit](docs/audit/LICENSE_AUDIT.md), [dependency inventory](docs/audit/DEPENDENCY_INVENTORY.csv) and [asset audit](docs/audit/ASSET_AUDIT.md). AMY and MicroPython use MIT with component-specific exceptions to review. LVGL bindings use MIT, with fonts reviewed separately. SDL2 uses Zlib. ESP-IDF uses Apache-2.0 and component-specific terms. Exact texts and binary obligations must be completed before distribution.
 
-## Modula native preview at 50a11c7d
+## Modula native distribution review
 
-Private review inventory. The following texts accompany the previews.
-No third-party permission is inferred from successful compilation.
+Private inventory. The preview archives carry the following texts.
+All original file notices remain in force.
 
 - Tulip Creative Computer, copyright 2017-2022 Brian Whitman, MIT.
-  Keep the root LICENSE and original file credits. Modula contributors
-  identify the original NOJU patch definitions in noju_module.c as MIT.
+  Retain root LICENSE. Modula contributors identify the original NOJU
+  definitions in noju_module.c as MIT.
 - AMY a3bd14b6c6594ac01ee075e30e07c511bb89c471, copyright 2022 Brian
-  Whitman and Daniel PW Ellis, MIT root text. Preserve component notices.
-  The build-local header omits inherited Juno commands 0-127. Both binaries
-  still include the 19-sample Gamma808 data and DX7 command strings.
-  Windows additionally embeds the Gamma9001 drums blob. Rights for those
-  sounds and remaining AMY data require evidence before redistribution.
-- LVGL and binding tree, MIT texts included. Generated Montserrat 12, 18,
-  24 and 36 px tables include Font Awesome glyphs. Resolve exact font
-  sources, versions, notices and conversion terms. Windows retains bitmap
-  tables from bigfont.c and smallfont.c. Review their provenance separately.
+  Whitman and Daniel PW Ellis, MIT root license. Build-local changes omit
+  Juno and DX7 commands, PCM drum kits and Gamma808/Gamma9001 data.
+  These exclusions apply to native binaries only. Retain component credits.
+  Piano partials, patch 256, AMYboard patch 257 and generated synthesis
+  tables require separate provenance review. The pin retains original
+  sources including excluded banks.
+- LVGL 9.1.1 and binding tree, MIT texts included. LVGL's generated
+  12/18/24/36 px tables name Montserrat Medium and Font Awesome. The
+  local Montserrat Medium 7.200 reports copyright 2011 The Montserrat
+  Project Authors (https://github.com/JulietaUla/Montserrat) and
+  [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/).
+  The combined WOFF identifies Font Awesome 5 Free Solid 5.9.0,
+  copyright Font Awesome. See the [5.9.0 license](https://github.com/FortAwesome/Font-Awesome/blob/5.9.0/LICENSE.txt).
+  Confirm exact inputs, merged faces and conversion terms and supply the
+  full applicable texts before redistribution. Windows bitmap tables in
+  bigfont.c and smallfont.c still need independent attribution and rights.
 - Windows includes SDL2 2.30.9 (Zlib), Miniaudio from AMY (David Reid,
-  bundled dual-option notice) and MinGW-w64 runtime notices. Complete
-  runtime, bundled codec and third-party component review.
-- R11 includes LittleFS, ESP-IDF 5.4.1, FreeRTOS and Mbed TLS components.
-  Preserve their texts and per-file attribution. Reconcile remaining SDK,
-  ROM interfaces, newlib and Xtensa runtime objects, exceptions and any
-  corresponding source obligations with the exact link map before release.
-
-The archived inventories below describe historical content. They do not
-grant permission to distribute historical files or the current source tree.
+  upstream license alternatives) and MinGW-w64 runtime notices. Complete
+  runtime and bundled component review against the linked objects.
+- R11 includes LittleFS, ESP-IDF 5.4.1, FreeRTOS and Mbed TLS texts.
+  Check remaining ESP components, newlib and Xtensa runtime exceptions
+  and corresponding source obligations against the final map.
 
 Historical runtime compiler components were removed in M1-001. The
 [TinyCC COPYING text](LICENSES/TinyCC-COPYING.txt) is preserved from

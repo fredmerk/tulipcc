@@ -1,7 +1,6 @@
 # Modula 1.0.0 | draft release notes
 
-Private preparation only. Both packages identify as **0.0.0-dev,
-50a11c7d64d6**. No stable version or public download has been issued.
+Private preparation only. Both packages identify as **0.0.0-dev** with the exact build revision in manifest.json. No stable version or public download has been issued.
 
 - Play NOJU with the accepted FAST24 (09 B) sound, live Noise from 0 to
   5%, sustain, live controls, preset search, Program Change and PANIC.
@@ -13,8 +12,8 @@ Private preparation only. Both packages identify as **0.0.0-dev,
   stalled playback and requests a visible error before exit. Free the
   output and restart manually. Avoid sharing the interface with Live.
   The original physical trigger remains unknown.
-- The R11 application has the same functional bytes as RC2 outside
-  identity and integrity fields. The R11 preview requires a prepared
+- The previews exclude unused inherited Juno and DX7 factory commands,
+  drum kits and Gamma ROM samples. NOJU retains its original sounds. The R11 preview requires a prepared
   device. Installation and recovery remain under review.
 
 Scope is limited to the configurations in the [musician guide](INSTALL.md).

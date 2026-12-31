@@ -2,6 +2,7 @@
 """Inventory consistency check, not legal clearance."""
 import argparse
 import csv
+import json
 import pathlib
 import re
 import subprocess
@@ -25,6 +26,8 @@ def rows(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", action="store_true")
+    parser.add_argument("--artifacts", type=pathlib.Path)
+    parser.add_argument("--reviews", type=pathlib.Path, help="independently reviewed decisions for these exact archives")
     args = parser.parse_args()
     errors = []
     assets = rows("docs/audit/ASSET_INVENTORY.csv")
@@ -66,21 +69,25 @@ def main():
             errors.append("Invalid asset status: " + path)
         if status == "VERIFIED" and not all(row[k].strip() for k in ("license","source","evidence")):
             errors.append("Missing asset review evidence: " + path)
-        if args.release and status != "VERIFIED":
-            errors.append("Unresolved asset: " + path)
     for path, row in deps.items():
         if not any(path == link or path.startswith(link + "/") for link in links):
             errors.append("Stale dependency entry: " + path)
         if row["status"] == "VERIFIED" and not all(row[k].strip() and row[k] != "UNKNOWN" for k in ("license_indication","upstream","evidence","linkage")):
             errors.append("Missing dependency review evidence: " + path)
-        if args.release and row["status"] != "VERIFIED":
-            errors.append("Unresolved dependency: " + path)
     if args.release:
-        errors.append("Release clearance disabled pending complete source, binary and notice review")
+        from release_content import audit
+        try:
+            reviews = json.loads(args.reviews.read_bytes()) if args.reviews else {}
+            if not isinstance(reviews, dict):
+                raise ValueError("Invalid review file")
+            errors.extend(audit(args.artifacts, reviews, assets, deps, git))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+            errors.append(f"Release inputs: {exc}")
     print("Assets:", len(assets), "Dependencies:", len(deps), "Direct gitlinks:", len(links))
     for error in errors:
         print("ERROR:", error)
-    print("FAIL" if errors else "Inventory consistency OK; not legal clearance")
+    print("FAIL" if errors else "Release evidence consistent" if args.release
+          else "Inventory consistency OK; not legal clearance")
     return int(bool(errors))
 
 if __name__ == "__main__":

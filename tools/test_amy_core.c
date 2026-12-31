@@ -210,6 +210,35 @@ static void assert_midi_loss_release(void) {
     instrument_set_flags(1, flags);
 }
 
+static void test_user_pcm(void) {
+    begin(0, 0);
+    assert(amy_core_init(offline_config()) == AMY_OK);
+    int16_t *sample = pcm_load(3, 2048, 22050, 1, 60, 0, 0);
+    uint32_t length = 0;
+    assert(sample && pcm_get_sample_ram_for_preset(3, &length) == sample && length == 2048);
+    for (int i = 0; i < 2048; ++i) sample[i] = (i & 32) ? 8000 : -8000;
+    amy_event event = amy_default_event();
+    event.osc = 0;
+    event.wave = PCM;
+    event.preset = 3;
+    event.midi_note = 60;
+    event.velocity = 1;
+    amy_add_event(&event);
+    bool audible = false;
+    for (int block = 0; block < 8; ++block) {
+        const int16_t *out = amy_simple_fill_buffer();
+        assert(out);
+        for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i) audible |= out[i] != 0;
+    }
+    assert(audible);
+    pcm_unload_preset(3);
+    assert(!pcm_get_sample_ram_for_preset(3, &length) && !length);
+    assert(amy_simple_fill_buffer()); // late render after removal
+    assert(amy_core_deinit() == AMY_OK);
+    assert_released();
+    puts("PASS: user PCM at former ROM ID, release and late render");
+}
+
 static void test_noju_module(bool partial) {
     amy_config_t config = offline_config();
     if (partial) config.max_oscs = 30;
@@ -278,12 +307,6 @@ static void test_noju_module(bool partial) {
             amy_add_event(&event);
             assert(amy_global.delta_queue == queue && AMY_IS_UNSET(event.time));
         }
-        // A user sample can still occupy a formerly bundled identifier.
-        int16_t *sample = pcm_load(3, 256, 22050, 1, 60, 0, 0);
-        uint32_t length = 0;
-        assert(sample && pcm_get_sample_ram_for_preset(3, &length) == sample && length == 256);
-        pcm_unload_preset(3);
-        assert(!pcm_get_sample_ram_for_preset(3, &length) && !length);
         uint16_t current[MAX_VOICES_PER_INSTRUMENT];
         assert(instrument_get_num_voices(1, current) == NOJU_VOICE_COUNT);
         assert(!memcmp(voices, current, NOJU_VOICE_COUNT * sizeof(voices[0])));
@@ -2372,6 +2395,7 @@ int main(void) {
     config.max_buses = 2;
     config.platform.multicore = 1;
     test_failures(config);
+    test_user_pcm();
     test_noju_module(false);
     test_noju_module(true);
     test_noju_presets();
