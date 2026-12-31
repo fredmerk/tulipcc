@@ -10,12 +10,19 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 
 **1.0.0 feature freeze, 29 December 2026.** [Decision](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191622460) for both targets. The [001–128 UI change](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191731893) and [#35][audit-music] are accepted changes. Continue fixes, stabilization, qualification, installation, recovery, tests, documentation and packaging. Scope additions require owner approval.
 
-### LICENSE-LVGL-001
+### LICENSE-RUNTIME-001
+
+[#48](https://github.com/fredmerk/tulipcc/issues/48) follows accepted
+#47. Review [linked runtime evidence](docs/audit/LICENSE_RUNTIME_001.csv),
+including startup, mixed import archives and newlib file notices.
+Keep sources and both native distributions on hold.
+
+### LICENSE-LVGL-001 (accepted)
 
 [#47](https://github.com/fredmerk/tulipcc/issues/47) ([results](docs/LICENSE_LVGL_001.md)) isolates offline font
 generation, replaces the undocumented newline and retires two unused
-conversions. Keep the minimal Unscii fallback. Review the new tables,
-render and rights before integration. All distributions remain on hold.
+conversions. Keep the minimal Unscii fallback. Fred accepted the tables,
+render and documented provenance. All distributions remain on hold.
 
 ### RELEASE-LICENSE-003 (accepted documentary baseline)
 

@@ -49,7 +49,13 @@ All original file notices remain in force.
   Retain notices/MinGW-w64.txt for the static 13.0.0 runtime, including
   the mingw-w64 project conditions, Lucent Technologies (David M. Gay)
   conversion routines and winpthreads. Preserve the non-endorsement
-  and modification clauses. The Windows OS libraries are imports.
+  and modification clauses. Windows system DLLs are imported. The
+  libmsvcrt import archive also contributes MinGW implementations.
+  Keep the MinGW-w64 project ZPL 2.1 including the 2009 and 2010 math
+  notices, the Keith Marshall formatting credit, Lucent gdtoa notices,
+  and winpthreads terms (mingw-w64 project 2011-2016, Intel Corporation
+  2015 and Lockless Inc. 2010). Include the file-specific supplement
+  LICENSES/MinGW-linked.txt in notices/MinGW-w64.txt.
 - R11 includes LittleFS, ESP-IDF 5.4.1, FreeRTOS and Mbed TLS texts.
   Use the Apache-2.0 option for dual-licensed Mbed TLS files. Preserve
   the FreeRTOS MIT text, applicable component notices and the composite
@@ -64,13 +70,22 @@ All original file notices remain in force.
   adaptation and Espressif (two clauses). FreeRTOS.txt credits Amazon,
   Cadence and Espressif. newlib 4.3.0 includes the nano C and math
   archives. Retain their individual terms, including applicable
-  attribution, disclaimer and advertising restrictions.
+  attribution, disclaimer and advertising restrictions. Include the
+  supplement LICENSES/Newlib-linked.txt in notices/newlib.txt.
+  This product includes software developed by the University of
+  California, Berkeley. Preserve the FreeBSD, Red Hat, Arm, AT&T and
+  Lucent / David M. Gay, Sun Microsystems / SunPro and Martin Birgmeier
+  notices. Include LICENSES/IDF-Xtensa-headers.txt in
+  notices/IDF.txt for the Tensilica and Cadence header credits.
 - Both previews include notices/GPL-3.0.txt and notices/GCC-exception.txt
   (GCC Runtime Library Exception 3.1). Verify coverage per linked object
   and eligible compilation before relying on the exception. Check any
   remaining source, attribution and relinking duties independently.
   The accepted HAL evidence does not cover the distinct Xtensa
   libgcc _sqrtf.o (ieee754-sf.S) or the libstdc++ runtime.
+  The identified implementation files carry their own GCC exception
+  notices. The grant depends on eligible compilation of all target code
+  and on independent modules. Keep that assessment tied to each build.
 - Historical source checkout. AMYboard VCV Rack 2.0.0 identifies
   Shore Pine Sound Systems and MIT in plugin.json. Confirm panel
   artwork rights independently. Preserve the Amyboard faceplate

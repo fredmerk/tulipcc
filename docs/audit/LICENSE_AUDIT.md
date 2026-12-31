@@ -1,5 +1,10 @@
 # License audit
 
+The [#48 runtime inventory](LICENSE_RUNTIME_001.csv) supplements #46
+for the #47 binaries. It records source matches and candidate terms,
+not a status change. Keep the MinGW and newlib file-specific supplements
+with their respective package notices. Both targets await review.
+
 See the [#46 report](../RELEASE_LICENSE_003.md) and [runtime evidence](RELEASE_LICENSE_003_RUNTIME.csv).
 
 The [#46 ledger](RELEASE_LICENSE_003.csv) retains the initial proposals
