@@ -1,5 +1,8 @@
 # License audit
 
+See the [current evidence and decisions](../RELEASE_LICENSE_001.md)
+and the [243-path disposition ledger](RELEASE_LICENSE_001.csv).
+
 The historical inventory and notice records for the MicroPython retirement
 are indexed in [Stage E4](../MICROPYTHON_RETIREMENT_E4_RESULTS.md).
 

@@ -10,6 +10,14 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 
 **1.0.0 feature freeze, 29 December 2026.** [Decision](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191622460) for both targets. The [001–128 UI change](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191731893) and [#35][audit-music] are accepted changes. Continue fixes, stabilization, qualification, installation, recovery, tests, documentation and packaging. Scope additions require owner approval.
 
+### RELEASE-LICENSE-001
+
+[License evidence and owner decisions](docs/RELEASE_LICENSE_001.md)
+for [#44](https://github.com/fredmerk/tulipcc/issues/44) update the
+#43 inventory. 165 historical paths retired, 78 pending assets remain.
+Hold source and both native distributions for AMY, font, target-specific
+runtime and exact archive review. Keep installation and #13 separate.
+
 ### RELEASE-CONTENT-001
 
 [Native exclusion and distribution evidence](docs/RELEASE_CONTENT_001.md)
