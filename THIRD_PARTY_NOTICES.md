@@ -2,6 +2,35 @@
 
 The original LICENSE and component notices remain authoritative. This is not a complete redistribution notice. See [the license audit](docs/audit/LICENSE_AUDIT.md), [dependency inventory](docs/audit/DEPENDENCY_INVENTORY.csv) and [asset audit](docs/audit/ASSET_AUDIT.md). AMY and MicroPython use MIT with component-specific exceptions to review. LVGL bindings use MIT, with fonts reviewed separately. SDL2 uses Zlib. ESP-IDF uses Apache-2.0 and component-specific terms. Exact texts and binary obligations must be completed before distribution.
 
+## Modula native preview at 50a11c7d
+
+Private review inventory. The following texts accompany the previews.
+No third-party permission is inferred from successful compilation.
+
+- Tulip Creative Computer, copyright 2017-2022 Brian Whitman, MIT.
+  Keep the root LICENSE and original file credits. Modula contributors
+  identify the original NOJU patch definitions in noju_module.c as MIT.
+- AMY a3bd14b6c6594ac01ee075e30e07c511bb89c471, copyright 2022 Brian
+  Whitman and Daniel PW Ellis, MIT root text. Preserve component notices.
+  The build-local header omits inherited Juno commands 0-127. Both binaries
+  still include the 19-sample Gamma808 data and DX7 command strings.
+  Windows additionally embeds the Gamma9001 drums blob. Rights for those
+  sounds and remaining AMY data require evidence before redistribution.
+- LVGL and binding tree, MIT texts included. Generated Montserrat 12, 18,
+  24 and 36 px tables include Font Awesome glyphs. Resolve exact font
+  sources, versions, notices and conversion terms. Windows retains bitmap
+  tables from bigfont.c and smallfont.c. Review their provenance separately.
+- Windows includes SDL2 2.30.9 (Zlib), Miniaudio from AMY (David Reid,
+  bundled dual-option notice) and MinGW-w64 runtime notices. Complete
+  runtime, bundled codec and third-party component review.
+- R11 includes LittleFS, ESP-IDF 5.4.1, FreeRTOS and Mbed TLS components.
+  Preserve their texts and per-file attribution. Reconcile remaining SDK,
+  ROM interfaces, newlib and Xtensa runtime objects, exceptions and any
+  corresponding source obligations with the exact link map before release.
+
+The archived inventories below describe historical content. They do not
+grant permission to distribute historical files or the current source tree.
+
 Historical runtime compiler components were removed in M1-001. The
 [TinyCC COPYING text](LICENSES/TinyCC-COPYING.txt) is preserved from
 `97a6d8c75f40fd7eaf7646c131e65023fb3f01ec` together with the

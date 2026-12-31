@@ -91,9 +91,8 @@ python -B tools/test_noju_controls.py release
 - Local logs reside under .idf/windows-audio-001 (before.log, final-windows_audio_loss
   debug.log and release counterpart, build and regression logs).
 
-The injected failure is contained. Keep physical acceptance open for review.
+The injected failure is contained. [Fred accepted the residual risk](https://github.com/fredmerk/tulipcc/issues/40#issuecomment-8259958116) and lifted the blocker. Reopen on recurrence.
 A driver that keeps rendering to an inaudible destination cannot be detected
 this way. The bench does not exercise real driver concurrency or verify a
-visible dialog on the Discrete 4 setup. A short supervised device-loss and
-restart check can cover those risks. Reuse RC2 Full and both accepted play
+visible dialog on the Discrete 4 setup. No additional physical trial was requested. Reuse RC2 Full and both accepted play
 sessions only within their original scope. No new Full or R11 activity.

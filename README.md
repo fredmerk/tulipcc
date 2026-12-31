@@ -8,6 +8,8 @@ Plug in a MIDI keyboard and meet **NOJU**, the first instrument in the collectio
 
 ![NOJU on a Tulip R11 with a MIDI keyboard in the foreground](docs/design/modula-noju.webp)
 
+[Installation, backup and recovery](docs/INSTALL.md) | [Draft release notes](docs/RELEASE_NOTES_1_0_0.md) | [Distribution review](docs/RELEASE_FINAL_001.md)
+
 [Build and play on Windows](docs/WINDOWS.md#build-and-run) · [R11 hardware status](#playing-on-the-r11) · [Build an instrument](docs/INSTRUMENTS.md) · [Roadmap](ROADMAP.md)
 
 ## One computer, many instruments
