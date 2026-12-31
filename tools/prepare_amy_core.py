@@ -1,11 +1,11 @@
 """Prepare the pinned AMY sources for the Modula checked-core builds."""
 
+import argparse
 import hashlib
 import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 
 PIN = "a3bd14b6c6594ac01ee075e30e07c511bb89c471"
@@ -182,7 +182,18 @@ def add_native_render_boundary(stage):
         path.write_bytes(source.replace(anchor, insertion + anchor, 1))
 
 
-def prepare(output):
+def use_amy_noise_seed(stage):
+    # Native R11 has no libc rand48 consumer. Only AMY's own seed drives audio.
+    engine = stage / "amy.c"
+    data = engine.read_bytes()
+    unused = (b"    // Put the noise generator into a known state.\n"
+              b"    srand48(517730);\n")
+    if data.count(unused) != 1 or data.count(b"    my_srand48(517730);\n") != 1:
+        raise RuntimeError("Unexpected pinned AMY noise reset")
+    engine.write_bytes(data.replace(unused, b""))
+
+
+def prepare(output, *, r11=False):
     if git("rev-parse", "HEAD").decode().strip() != PIN:
         raise RuntimeError(f"Checked AMY core requires {PIN}")
 
@@ -216,6 +227,8 @@ def prepare(output):
         support_noju_recall(stage)
         expose_queue_try_lock(stage)
         add_native_render_boundary(stage)
+        if r11:
+            use_amy_noise_seed(stage)
         for source in stage.iterdir():
             target = output / source.name
             data = source.read_bytes()
@@ -224,4 +237,8 @@ def prepare(output):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--r11", action="store_true", help="keep only the AMY noise seed")
+    args = parser.parse_args()
+    prepare(args.output.resolve(), r11=args.r11)
