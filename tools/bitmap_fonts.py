@@ -70,7 +70,10 @@ COMPACT = {
 def narrow(font):
     for code in range(32, 256):
         # The legacy cell uses Latin-1. Preserve a visible marker for C1.
-        char = "?" if 127 <= code < 160 else chr(code)
+        if code == 127:  # house, retained separately from the C1 placeholders
+            yield [0, 0, 0x20, 0x50, 0x88, 0x88, 0xf8, 0]
+            continue
+        char = "?" if 128 <= code < 160 else chr(code)
         if char in COMPACT:
             yield [v << 3 for v in bytes.fromhex(COMPACT[char])] + [0]
             continue

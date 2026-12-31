@@ -30,6 +30,9 @@ def compare(path):
             assert any(before[start:start+h]) == any(after[start:start+h]), (w, start // h + first)
         assert all(0 <= x < (1 << shift) and x % (1 << (shift-w)) == 0 for x in after)
         assert len({tuple(after[(i-first)*h:(i-first+1)*h]) for i in range(32, 127)}) == 95
+        if w == 6:
+            assert after[95*8:96*8] != after[96*8:97*8]
+            assert all(after[i:i+8] == after[96*8:97*8] for i in range(96*8, 128*8, 8))
         print(w, h, len(after), "rows, same nonempty slots")
         for table in [before, after]:
             for i, code in enumerate(sample):
