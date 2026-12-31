@@ -29,6 +29,7 @@
 #include "display.h"
 #include "amy.h"
 #include "win_console.h"
+#include "win_audio_progress.h"
 #include "win_midi.h"
 #include "amy_voice_control.h"
 #include "win_noju.h"
@@ -77,9 +78,24 @@ extern void unix_display_init(void);
 extern void destroy_window(void);
 extern int8_t unix_display_flag;
 
-static void service_native_controls(void) {
+// The control owner is the only Windows performance producer. Check before
+// each bounded batch: a fast source can exhaust the pool well before 500 ms.
+static bool service_native_controls(void) {
+    enum { QUEUE_LIMIT = 4096 }; // 1/8 of the pinned pool, above normal bursts.
+    amy_grab_lock();
+    unsigned queued = amy_global.delta_qsize;
+    amy_release_lock();
+    if (queued >= QUEUE_LIMIT || !win_audio_progress(false)) {
+        InterlockedExchange64(&win_audio_deadline, -1);
+        fprintf(stderr, "Audio output stalled or overloaded (%u pending deltas). Stopping.\n", queued);
+        win_midi_request_panic();
+        InterlockedExchange(&audio_failed, 1);
+        InterlockedExchange(&shutdown_requested, 1);
+        return false;
+    }
     win_midi_service_channel();
     if (!amy_voice_panic_pending()) win_noju_service();
+    return true;
 }
 extern SDL_Window *window; // global in unix_display.c; NULL when headless
 
@@ -91,7 +107,7 @@ static DWORD wait_audio_stop(DWORD timeout_ms) {
     DWORD wait;
     for (;;) {
         if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) return WAIT_OBJECT_0;
-        service_native_controls();
+        if (!service_native_controls()) return WAIT_FAILED;
         ULONGLONG elapsed = GetTickCount64() - start;
         if (elapsed >= timeout_ms) return WAIT_TIMEOUT;
         wait = WaitForMultipleObjects(2, events, FALSE, timeout_ms - (DWORD)elapsed);
@@ -207,7 +223,7 @@ static unsigned __stdcall run_native_audio(void *unused) {
         if (win_midi_has_rx_wake()) {
             for (;;) {
                 if (InterlockedCompareExchange(&audio_stop_requested, 0, 0)) break;
-                service_native_controls();
+                if (!service_native_controls()) break;
                 DWORD wait = win_midi_wait_control(audio_stop_event, &audio_stop_requested,
                                                    audio_control_event, win_noju_retry_pending());
                 if (wait == WAIT_OBJECT_0) break;
@@ -591,5 +607,11 @@ display_exit:
     destroy_window();
     display_teardown();
     SetConsoleCtrlHandler(stop_native_on_console_event, FALSE);
+    if (InterlockedCompareExchange64(&win_audio_deadline, 0, 0) < 0) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Modula - Audio stopped",
+            "Audio output stopped responding or was overloaded.\n"
+            "Check the audio device and close competing applications before restarting Modula.", NULL);
+        win_exit_code = 1;
+    }
     return win_exit_code;
 }

@@ -26,7 +26,7 @@ def run():
     subprocess.run([
         str(GCC.resolve()), "-std=gnu99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
         "-DUNIX", "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT", "-DMODULA_NATIVE_LVGL", "-DGAMMA9001",
-        "-I" + str(OBJ), "-I" + str(OBJ / "amy_core"), str(ROOT / "tools/test_windows_miniaudio_lifecycle.c"),
+        "-I" + str(ROOT / "tulip/windows"), "-I" + str(OBJ), "-I" + str(OBJ / "amy_core"), str(ROOT / "tools/test_windows_miniaudio_lifecycle.c"),
         "-Wl,--wrap=free", "-Wl,--wrap=__imp_CreateThread", "-o", str(exe),
     ], env=env, check=True)
     subprocess.run([str(exe)], env=env, check=True, timeout=10)

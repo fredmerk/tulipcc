@@ -12,19 +12,35 @@
 @@ -130 +135 @@
 -        if (ma_context_init(NULL, 0, NULL, &enum_context) != MA_SUCCESS) return MA_FALSE;
 +        if (win_audio_context(&enum_context) != MA_SUCCESS) return MA_FALSE;
-@@ -224 +229 @@
+@@ -172,0 +178,2 @@
++#include "win_audio_progress.h"
++volatile LONG64 win_audio_deadline;
+@@ -173,0 +181,4 @@
++    if (!win_audio_progress(false)) {
++        memset(pOutput, 0, (size_t)frame_count * AMY_NCHANS * sizeof(int16_t));
++        return;
++    }
+@@ -177 +188 @@
+-    for(uint16_t frame=0;frame<frame_count;frame++) {
++    for(ma_uint32 frame=0;frame<frame_count;frame++) {
+@@ -190,0 +202,4 @@
++            if (!win_audio_progress(true)) {
++                memset(pOutput, 0, (size_t)frame_count * AMY_NCHANS * sizeof(int16_t));
++                return;
++            }
+@@ -224 +239 @@
 -amy_err_t miniaudio_init() {
 +amy_err_t miniaudio_init(void) {
-@@ -225,0 +231,4 @@
+@@ -225,0 +241,4 @@
 +    if (!leftover_buf) {
 +        fprintf(stderr, "Failed to allocate the audio buffer.\n");
 +        return MA_OUT_OF_MEMORY;
 +    }
-@@ -234,2 +243 @@
+@@ -234,2 +253 @@
 -    ma_backend win_backends[] = { ma_backend_dsound, ma_backend_wasapi, ma_backend_winmm };
 -    if (ma_context_init(win_backends, 3, NULL, &context) != MA_SUCCESS) {
 +    ma_result result = win_audio_context(&context);
-@@ -237,20 +245,18 @@
+@@ -237,20 +255,18 @@
 -    if (ma_context_init(NULL, 0, NULL, &context) != MA_SUCCESS) {
 -#endif
 -        printf("Failed to setup context for device list.\n");
@@ -63,7 +79,7 @@
 +            amy_global.config.playback_device_id, amy_global.config.capture_device_id);
 +        result = MA_INVALID_ARGS;
 +        goto uninit_context;
-@@ -299,3 +305,4 @@
+@@ -299,3 +315,4 @@
 -    if (ma_device_init(&context, &deviceConfig, &device) != MA_SUCCESS) {
 -        printf("Failed to open playback device.\n");
 -        exit(1);
@@ -71,16 +87,16 @@
 +    if (result != MA_SUCCESS) {
 +        fprintf(stderr, "Failed to open %s device (%d).\n", AMY_HAS_AUDIO_IN ? "duplex" : "playback", result);
 +        goto uninit_context;
-@@ -325,2 +332,3 @@
+@@ -325,2 +342,3 @@
 -    if (ma_device_start(&device) != MA_SUCCESS) {
 -        printf("Failed to start playback device.\n");
 +    result = ma_device_start(&device);
 +    if (result != MA_SUCCESS) {
 +        fprintf(stderr, "Failed to start playback device (%d).\n", result);
-@@ -328 +336 @@
+@@ -328 +346 @@
 -        exit(1);
 +        goto uninit_context;
-@@ -330,0 +339,7 @@
+@@ -330,0 +349,7 @@
 +
 +uninit_context:
 +    ma_context_uninit(&context);
@@ -88,9 +104,9 @@
 +    free(leftover_buf);
 +    leftover_buf = NULL;
 +    return result;
-@@ -336,0 +352 @@
+@@ -336,0 +362 @@
 +    leftover_buf = NULL;
-@@ -341,24 +357,9 @@
+@@ -341,24 +367,11 @@
 -static HANDLE amy_live_thread_handle = NULL;
 -
 -static DWORD WINAPI miniaudio_run(LPVOID lpParam) {
@@ -116,7 +132,9 @@
 -    }
 -    miniaudio_deinit();
 +void miniaudio_start(void) {
++    InterlockedExchange64(&win_audio_deadline, 0);
 +    if (miniaudio_init() != AMY_OK) return;
++    win_audio_arm();
 +    amy_global.running = 1;
 +}
 +
