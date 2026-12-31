@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 // Volatile trials only. Run on the existing control owner, never on an audio task.
 #pragma once
+#include <stdio.h>
 void sound_probe_midi(const uint8_t *msg);
 static enum { WAIT_KEY, PREPARE, SETTLE, SWEEP, PREVIEW, RELEASE_WAIT, CHECK_TAIL, FINISHED } trial_phase;
 static uint32_t trial_time;
@@ -27,6 +28,14 @@ static bool trial_cutoff(unsigned hz) {
 void sound_probe_next(void);
 void sound_probe_tail(bool enable);
 static unsigned pass, preview;
+static unsigned retries[2], latest_ms[2], accepted[2];
+static bool retry_cutoff;
+unsigned play_trial_wait_ms(void) { return retry_cutoff ? 1 : 5; }
+void play_trial_report(void) {
+    for (unsigned i = 0; i < 2; ++i)
+        printf("Sound sweep pass=%u accepted=%u retries=%u latest_ms=%u\n",
+               i, accepted[i], retries[i], latest_ms[i]);
+}
 static void preview_note(bool on) {
     uint8_t msg[] = {on ? 0x90 : 0x80, 60, on ? 97 : 0};
     route_voice_message(msg, sizeof(msg), 1, owner_program);
@@ -80,6 +89,9 @@ static void trial_service(uint32_t now) {
         trial_phase = SWEEP;
     } else if (trial_phase == SWEEP) {
         unsigned elapsed = now - trial_time;
+#ifdef MODULA_LIVE_TRIAL
+        retry_cutoff = false;
+#endif
         if (elapsed >= 10000) {
             trial_chord(false);
 #ifdef MODULA_LIVE_TRIAL
@@ -90,7 +102,21 @@ static void trial_service(uint32_t now) {
 #endif
         } else if (trial_step < 200 && elapsed >= 50 * trial_step) {
             unsigned p = trial_step % 100;
-            if (trial_cutoff(180 + 4920 * (p <= 50 ? p : 100 - p) / 50)) ++trial_step;
+            unsigned hz = 180 + 4920 * (p <= 50 ? p : 100 - p) / 50;
+            if (trial_cutoff(hz)) {
+#ifdef MODULA_LIVE_TRIAL
+                unsigned lag = elapsed - 50 * trial_step;
+                if (lag > latest_ms[pass]) latest_ms[pass] = lag;
+                ++accepted[pass];
+#endif
+                ++trial_step;
+            }
+#ifdef MODULA_LIVE_TRIAL
+            else {
+                ++retries[pass];
+                retry_cutoff = true;
+            }
+#endif
         }
     }
 }

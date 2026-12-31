@@ -103,3 +103,6 @@ for the timed session. Run report.py with the single UART log. Each check
 counts generator calls, filter entries, calls past the AMY silence guard,
 nonzero filtered blocks and the final PCM peak over 250 ms starting 1.2 s
 after release. Extra instrumentation is included in elapsed timings.
+The owner normally wakes every 5 ms. Retry a refused cutoff after one tick
+to avoid repeatedly meeting the render lock. Require 200 accepted targets
+per window and a maximum dispatch lag below the 50 ms target interval.

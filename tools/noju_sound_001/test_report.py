@@ -26,6 +26,12 @@ class Capture(unittest.TestCase):
         log = (before + "Sound LIVE " + data + "Sound check noise=5 signal=5 tail=43 peak=0\n"
                + "Sound ZERO " + data + "Sound check noise=0 signal=0 tail=42 peak=0\nPlay end" + after)
         self.assertEqual([row[0] for row in paired(log)], ["LIVE", "ZERO"])
+        measured = ("Sound sweep pass=0 accepted=200 retries=8 latest_ms=5\n"
+                    "Sound sweep pass=1 accepted=200 retries=9 latest_ms=6\n" + log)
+        self.assertEqual(len(list(paired(measured))), 2)
+        for bad in (measured.replace("ms=6", "ms=50"), measured.replace("accepted=200", "accepted=138")):
+            with self.assertRaises(ValueError):
+                list(paired(bad))
         for bad in ("noise=0", "tail=42", "peak=0"):
             with self.assertRaises(ValueError):
                 list(paired(log.replace(bad, bad.split("=")[0] + "=2")))

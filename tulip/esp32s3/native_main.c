@@ -134,7 +134,12 @@ static void own_audio(void) {
         uint32_t events;
         TickType_t timeout = portMAX_DELAY;
 #ifdef NOJU_SOUND_TRIAL
+#ifdef MODULA_LIVE_TRIAL
+        // A five-tick retry can repeatedly land inside the render lock.
+        if (play_trial_active()) timeout = pdMS_TO_TICKS(play_trial_wait_ms());
+#else
         if (play_trial_active()) timeout = pdMS_TO_TICKS(5);
+#endif
 #endif
         xTaskNotifyWait(0, UINT32_MAX, &events, timeout);
     }
@@ -156,6 +161,9 @@ static void own_audio(void) {
     extern void sound_probe_report(void);
     if (audio) {
         printf("Sound gesture steps=%u\n", play_trial_steps());
+#ifdef MODULA_LIVE_TRIAL
+        play_trial_report();
+#endif
         sound_probe_report();
     }
 #endif

@@ -46,6 +46,14 @@ def trial(log, name):
 
 def paired(log):
     common, rest = log.split("Sound LIVE ")
+    sweeps = [line for line in common.splitlines() if line.startswith("Sound sweep ")]
+    if sweeps:
+        if len(sweeps) != 2:
+            raise ValueError("Expected two sweep records")
+        for i, line in enumerate(sweeps):
+            sweep = fields(line, "Sound sweep")
+            if sweep["pass"] != i or sweep["accepted"] != 200 or not 0 <= sweep["latest_ms"] < 50:
+                raise ValueError("Missed sweep deadline")
     first, second = rest.split("Sound ZERO ")
     # Shutdown may follow the two windows.
     second, suffix = second.split("Sound check ", 1)

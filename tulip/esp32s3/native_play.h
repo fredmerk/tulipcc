@@ -31,6 +31,10 @@ bool play_service(void);
 #ifdef NOJU_SOUND_TRIAL
 bool play_trial_active(void);
 unsigned play_trial_steps(void);
+#ifdef MODULA_LIVE_TRIAL
+unsigned play_trial_wait_ms(void);
+void play_trial_report(void);
+#endif
 #endif
 bool play_stopping(void);
 void play_stop_failed(void);
