@@ -212,7 +212,7 @@ async function shareCode() {
     // Do a little button animation
     document.getElementById(`shareButton`).innerHTML = "Copied!"; 
     await sleep_ms(1000);
-    document.getElementById(`shareButton`).innerHTML = "<i class='fas fa-share-square'></i>"; 
+    document.getElementById(`shareButton`).innerHTML = "Share";
  }
 
 
@@ -385,11 +385,11 @@ async function fill_tree() {
     }
     impl('/tulip4', root);
     treeView = new TreeView(root, "#treecontainer");
-    treeView.changeOption("leaf_icon", '<i class="fas fa-file"></i>');
-    treeView.changeOption("parent_icon", '<i class="fas fa-folder"></i>');
+    treeView.changeOption("leaf_icon", '[file]');
+    treeView.changeOption("parent_icon", '[dir]');
     treeView.changeOption("show_root", false);
-    TreeConfig.open_icon = '<i class="fas fa-angle-down"></i>';
-    TreeConfig.close_icon = '<i class="fas fa-angle-right"></i>';
+    TreeConfig.open_icon = '&#9662;';
+    TreeConfig.close_icon = '&#9656;';
     treeView.collapseAllNodes();
     treeView.reload();
 }

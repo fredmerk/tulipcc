@@ -44,7 +44,7 @@ and every PR gets an `amyboard-pr-<N>.vercel.app` preview. Just open a PR.
   manifest. They are gitignored — to change them, change amy and run
   `make c-api` there.
 - `stage/` is the built output — served locally and deployed to Vercel. Never edit files in `stage/` directly.
-- All marketing site images live in `assets/img/` at the repo root. `dev.py` copies them into `stage/img/`.
+- Historical #45 cleanup retains the DX7 diagram and boot instructions in assets/img. Marketing photos link to the archive. See docs/RELEASE_LICENSE_002.md.
 - The WASM/JS timestamp is fixed for the entire dev session — WASM filenames stay stable even as you edit HTML/JS.
 
 ## What Not to Touch

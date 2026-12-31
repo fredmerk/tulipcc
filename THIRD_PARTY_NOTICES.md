@@ -28,9 +28,18 @@ All original file notices remain in force.
   [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/).
   The combined WOFF identifies Font Awesome 5 Free Solid 5.9.0,
   copyright Font Awesome. See the [5.9.0 license](https://github.com/FortAwesome/Font-Awesome/blob/5.9.0/LICENSE.txt).
-  Confirm exact inputs, merged faces and conversion terms and supply the
-  full applicable texts before redistribution. Windows bitmap tables in
-  bigfont.c and smallfont.c still need independent attribution and rights.
+  These are LVGL bitmap conversions, including the local 1 bpp
+  variants, not upstream font releases. Retain the full
+  [Montserrat copyright and OFL 1.1](LICENSES/Montserrat-OFL.txt)
+  and [Font Awesome Free 5.9.0 terms](LICENSES/FontAwesome-5.9.0.txt)
+  by Fonticons, Inc. OFL 1.1 applies to the font data and its derivatives.
+  The origin of LVGL's extra newline glyph is under review.
+- Windows text cells use Viznut's [Unscii](https://viznut.fi/unscii/)
+  (8, 8-thin and 16, public domain), with Modula adaptations and
+  original additions under the project license. Retain this credit.
+  The separate LVGL Unscii source and generated fonts remain in-tree.
+  Historical Windows arrays were credited to raster-fonts and Px437
+  Portfolio where identified. See #44 and the original source history.
 - Windows includes SDL2 2.30.9 (Zlib), Miniaudio 0.11.21 from AMY
   (David Reid, retain both alternatives in notices/miniaudio.txt,
   use MIT-0) and MinGW-w64 runtime notices including winpthreads.
@@ -38,13 +47,18 @@ All original file notices remain in force.
   Use the Apache-2.0 option for dual-licensed Mbed TLS files. Preserve
   the FreeRTOS MIT text, applicable component notices and the composite
   newlib attribution and conditions (notices/newlib.txt).
+  The ESP32-S3 [Xtensa HAL notices](LICENSES/Xtensa-HAL.txt)
+  cover the MIT terms of Cadence, Tommie Gannert and Tensilica.
+  Source b014610edd0096a0fbba4adbbbe124aa0d4a9158 is identified in
+  [Espressif's import](https://github.com/espressif/esp-idf/commit/3ce1fa70aa952afd78c0b7790fc50a2f9b55e5aa).
+  Preserve the separate Xtensa port notice appended to notices/IDF.txt.
 - Both previews include notices/GPL-3.0.txt and notices/GCC-exception.txt
   (GCC Runtime Library Exception 3.1). Verify coverage per linked object
   and eligible compilation before relying on the exception. Check any
   remaining source, attribution and relinking duties independently.
-- Source checkout only: Font Awesome Free 6.7.2 by Fonticons, Inc.
+- Retired site dependencies (#45): Font Awesome Free 6.7.2 by @fontawesome, copyright 2024 Fonticons, Inc.
   ([font OFL 1.1, code MIT, applicable icons CC BY 4.0](https://github.com/FortAwesome/Font-Awesome/blob/6.7.2/LICENSE.txt)).
-  Keep embedded notices. Review Inter v12 separately. The #44 retirement
+  Inter v12 and its local loading rules are also retired. The #44 retirement
   ledger records the original paths and blobs at b4b08b04. Historical
   files retain their original terms.
 

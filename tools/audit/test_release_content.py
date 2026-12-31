@@ -48,7 +48,7 @@ class ReleaseTests(unittest.TestCase):
             return b""
         return (self.pin if args[0] == "-C" else self.rev).encode()
 
-    def make(self, scope, extra=b"", missing=None, corrupt=False):
+    def make(self, scope, extra=b"", missing=None, corrupt=False, drift=None):
         files = {name: b"test" for name in rc.FILES[scope]}
         for name in rc.COMMON - {"README.txt"}:
             files[name] = (rc.ROOT / name).read_bytes()
@@ -60,9 +60,12 @@ class ReleaseTests(unittest.TestCase):
             files["build_identity.json"] = json.dumps(dict(configuration="Release", dirty=False,
                 product="Modula", revision=self.rev, target="windows-x86_64", version="0.0.0-dev")).encode()
         else:
+            files["LICENSES/Xtensa-HAL.txt"] = (rc.ROOT / "LICENSES/Xtensa-HAL.txt").read_bytes()
             files["notices/LittleFS.txt"] = (rc.ROOT / "tulip/esp32s3/third_party/littlefs/LICENSE").read_bytes()
             data = bytes(12) + b"\x09\0WRITES\n" + stamp
             files["modula.bin"] = data + bytes.fromhex(rc.digest(data))
+        if drift:
+            files[drift] += b"altered"
         records = {n: dict(bytes=len(d), sha256=rc.digest(d)) for n, d in files.items()}
         if corrupt:
             records["README.txt"]["sha256"] = "0" * 64
@@ -86,6 +89,14 @@ class ReleaseTests(unittest.TestCase):
     def test_notice(self):
         self.make("Windows", missing="notices/SDL2.txt")
         self.assertIn("missing or unexpected", self.errors())
+
+    def test_font_notice(self):
+        self.make("Windows", drift="LICENSES/Montserrat-OFL.txt")
+        self.assertIn("notice drift", self.errors())
+
+    def test_hal_notice(self):
+        self.make("R11", drift="LICENSES/Xtensa-HAL.txt")
+        self.assertIn("notice drift", self.errors())
 
     def test_digest(self):
         self.make("Windows", corrupt=True)

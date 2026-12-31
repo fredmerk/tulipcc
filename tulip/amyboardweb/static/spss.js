@@ -2543,7 +2543,7 @@ async function shareCode() {
     // Do a little button animation
     document.getElementById(`shareButton`).innerHTML = "Copied!"; 
     await sleep_ms(1000);
-    document.getElementById(`shareButton`).innerHTML = "<i class='fas fa-share-square'></i>"; 
+    document.getElementById(`shareButton`).innerHTML = "Share";
  }
 
 
@@ -2764,7 +2764,7 @@ function render_environment_file_list() {
         var encoded = encodeURIComponent(filename);
         html += '<button type="button" class="env-file-item' +
             (active ? " selected" : "") + '" onclick="select_environment_file(decodeURIComponent(\'' + encoded + '\'), true)">' +
-            '<i class="fas fa-file"></i> ' + escape_html(filename) + "</button>";
+            '[file] ' + escape_html(filename) + "</button>";
     }
     html += "</div>";
     container.innerHTML = html;

@@ -10,14 +10,16 @@ import wave
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMON = {"LICENSE", "THIRD_PARTY_NOTICES.md", "docs/INSTALL.md",
+COMMON = {"LICENSES/Montserrat-OFL.txt", "LICENSES/FontAwesome-5.9.0.txt",
+          "LICENSE", "THIRD_PARTY_NOTICES.md", "docs/INSTALL.md",
           "docs/RELEASE_NOTES_1_0_0.md", "README.txt", "amy/LICENSE",
           "lv_binding_micropython_tulip/LICENSE", "lv_binding_micropython_tulip/lvgl/LICENCE.txt"}
 RUNTIME = {"notices/GPL-3.0.txt", "notices/GCC-exception.txt"}
 FILES = {
     "Windows": COMMON | RUNTIME | {"tulip.exe", "SDL2.dll", "build_identity.json",
                          "notices/SDL2.txt", "notices/MinGW-w64.txt", "notices/miniaudio.txt"},
-    "R11": COMMON | RUNTIME | {"notices/newlib.txt"} | {"modula.bin", "notices/LittleFS.txt", "notices/IDF.txt",
+    "R11": COMMON | RUNTIME | {"notices/newlib.txt", "LICENSES/Xtensa-HAL.txt",
+                     "modula.bin", "notices/LittleFS.txt", "notices/IDF.txt",
                      "notices/FreeRTOS.txt", "notices/MbedTLS.txt"},
 }
 SUBJECTS = {
@@ -83,7 +85,7 @@ def check_zip(path, scope, patterns, revision, amy, assets):
             content = package.read(name)
             require(content and record == {"bytes": len(content), "sha256": digest(content)},
                     "missing or changed " + name)
-            if name in COMMON - {"README.txt"} or name == "notices/LittleFS.txt":
+            if name in COMMON - {"README.txt"} or name in {"notices/LittleFS.txt", "LICENSES/Xtensa-HAL.txt"}:
                 src = "tulip/esp32s3/third_party/littlefs/LICENSE" if name.startswith("notices/") else name
                 require(content == (ROOT / src).read_bytes(), "notice drift " + name)
             found = matches(content, patterns)

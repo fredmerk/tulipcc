@@ -16,6 +16,9 @@ python -B tools/audit/check_licenses.py --release --artifacts $dir --reviews $de
 
 Both native archives must include notices/GPL-3.0.txt and
 notices/GCC-exception.txt. R11 must also include notices/newlib.txt.
+Include LICENSES/Montserrat-OFL.txt and LICENSES/FontAwesome-5.9.0.txt
+on both targets and LICENSES/Xtensa-HAL.txt on R11. The gate matches
+these against the checkout, including when manifests are recomputed.
 Compare the extracted texts with the toolchain copies during review.
 
 Use a dedicated directory with only source.zip, source.tar.gz, Windows.zip

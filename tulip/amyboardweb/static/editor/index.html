@@ -4,7 +4,6 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,shrink-to-fit=no">
     <meta name="description" content="AMYboard Online Editor — create, tweak, and share synth patches and Python code for AMYboard right in your browser.">
-    <link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
     <meta property="og:title" content="AMYboard Online Editor">
     <meta property="og:image" content="https://amyboard.com/img/amyboard_editor_preview.png">
     <meta property="og:description" content="Create, tweak, and share synth patches and Python code for AMYboard right in your browser. Send to your board in seconds.">
@@ -17,16 +16,12 @@
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://amyboard.com/editor/" />
     <meta property="og:site_name" content="AMYboard" />
-    <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32x32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="img/favicon-16x16.png">
-    <link rel="icon" type="image/png" sizes="96x96" href="img/favicon.png">
     <meta name="author" content="shore pine sound systems">
     <meta name="HandheldFriendly" content="true">
     <title>AMYboard Online Editor</title>
     <base href="/">
     <link rel="stylesheet" href="css/theme.css">
     <link href="css/prism.css" rel="stylesheet" />
-    <link rel="stylesheet" href="/css/all.css" id="treejs_styles">
     <link rel="stylesheet" href="amyrepl.css">
     <link rel="stylesheet" href="xterm.css" />
     <script src="xterm.js"></script>
@@ -87,38 +82,9 @@
     <script type="text/javascript" src="spss.js"></script>
 
     <style>
-      /* inter-300 - latin */
-      @font-face {
-        font-family: 'Inter';
-        font-style: normal;
-        font-weight: 300;
-        font-display: swap;
-        src: local(''),
-          url('./fonts/inter-v12-latin-300.woff2') format('woff2'), /* Chrome 26+, Opera 23+, Firefox 39+ */
-          url('./fonts/inter-v12-latin-300.woff') format('woff'); /* Chrome 6+, Firefox 3.6+, IE 9+, Safari 5.1+ */
-      }
 
-      @font-face {
-        font-family: 'Inter';
-        font-style: normal;
-        font-weight: 500;
-        font-display: swap;
-        src: local(''),
-          url('./fonts/inter-v12-latin-500.woff2') format('woff2'), /* Chrome 26+, Opera 23+, Firefox 39+ */
-          url('./fonts/inter-v12-latin-500.woff') format('woff'); /* Chrome 6+, Firefox 3.6+, IE 9+, Safari 5.1+ */
-      }
 
-      @font-face {
-        font-family: 'Inter';
-        font-style: normal;
-        font-weight: 700;
-        font-display: swap;
-        src: local(''),
-          url('./fonts/inter-v12-latin-700.woff2') format('woff2'), /* Chrome 26+, Opera 23+, Firefox 39+ */
-          url('./fonts/inter-v12-latin-700.woff') format('woff'); /* Chrome 6+, Firefox 3.6+, IE 9+, Safari 5.1+ */
-      }
-
-      .knob-grid .ui-knob-container {
+.knob-grid .ui-knob-container {
         width: 68px;
         height: 68px;
         margin: 0 auto;
@@ -981,7 +947,7 @@
     <nav id="navScroll" class="navbar navbar-expand-lg navbar-dark fixed-top scrolled" tabindex="0">
       <div class="container">
         <a class="navbar-brand pe-4 fs-4" href="/editor/">
-          <img src="img/amyboard.svg" width="32" height="32" alt="AMYboard logo" />
+          AMYboard
           <span class="ms-1 fw-bolder">AMYboard online</span>
         </a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent" aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
@@ -991,30 +957,29 @@
           <ul class="navbar-nav me-auto mb-2 mb-lg-0">
             <li class="nav-item">
               <a class="nav-link" href="/#get">
-                <img src="img/amyboard-favicon-jbw.svg" width="24" height="24" style="filter:invert(1)" />
                 Get one
               </a>
             </li>
             <li class="nav-item">
               <a class="nav-link" href="https://github.com/shorepine/tulipcc/blob/main/docs/amyboard/README.md">
-                <img src="img/github-mark.svg" width="24" height="24" style="filter:invert(1)" /> Github &amp; Docs
+                 Github &amp; Docs
               </a>
             </li>
             <li class="nav-item">
               <a class="nav-link" href="https://discord.com/invite/TzBFkUb8pG">
-                <img src="img/discord-mark-black.svg" width="24" height="24" style="filter:invert(1)" /> Discord
+                 Discord
               </a>
             </li>
             <li class="nav-item">
               <a class="nav-link" href="https://tulip.computer/">
-                <img src="img/favicon.png" width="24" height="24" /> Tulip
+                 Tulip
               </a>
             </li>
           </ul>
           <ul class="navbar-nav ms-auto mb-2 mb-lg-0">
             <li class="nav-item">
               <a class="nav-link btn btn-warning btn-xl shadow me-3 rounded-0 mt-2" href="/">
-                <img src="img/amyboard-favicon-jbw.svg" width="24" height="24" /> AMYboard home
+                 AMYboard home
               </a>
             </li>
           </ul>
@@ -1817,7 +1782,7 @@
                         data-placement="top"
                         class="btn btn-sm btn-link text-secondary p-0 ms-2"
                         onclick="refresh_amyboard_world_files()"
-                      ><i class="fas fa-sync"></i></button>
+                      >Refresh</button>
                     </div>
                     <div class="row g-2 mb-2">
                       <div class="col-12 col-md-7">
@@ -2013,15 +1978,15 @@
       <div class="container">
         <ul class="footer-links">
           <li>
-            <img src="img/github-mark.svg" width="20" height="20" />
+            GitHub
             <a href="https://github.com/shorepine/tulipcc/blob/main/docs/amyboard/README.md">Github &amp; Docs</a>
           </li>
           <li>
-            <img src="img/discord-mark-black.svg" width="20" height="20" />
+            Discord
             <a href="https://discord.com/invite/TzBFkUb8pG">Discord</a>
           </li>
           <li>
-            <img src="img/instagram-seeklogo.svg" width="20" height="20" />
+            Instagram
             <a href="https://instagram.com/shorepinesound">Instagram</a>
           </li>
           <li>
@@ -2032,7 +1997,7 @@
           </li>
         </ul>
         <p style="margin-top:2rem; font-size:0.85rem;">
-          <img src="img/shorepine.svg" width="18" height="18" style="filter:invert(1); opacity:0.5; vertical-align:middle;" />
+          Shore Pine
           shore pine sound systems
         </p>
       </div>
