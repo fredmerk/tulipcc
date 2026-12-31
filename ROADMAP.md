@@ -13,7 +13,8 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 ### RELEASE-LICENSE-002
 
 [#45](https://github.com/fredmerk/tulipcc/issues/45) extends accepted
-#44. Review the historical site cleanup, Windows text substitutions,
+#44. See the [comparison and rights review](docs/RELEASE_LICENSE_002.md).
+24 source assets remain pending after 54 retirements. Review the historical site cleanup, Windows text substitutions,
 LVGL and Xtensa license evidence and the exact private archives. Keep
 source and both binary releases on hold until outstanding rights and
 human archive review are complete. Preserve AMY, NOJU and the freeze.

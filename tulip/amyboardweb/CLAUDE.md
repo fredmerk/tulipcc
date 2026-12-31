@@ -7,7 +7,7 @@ Historical AMYboard Web development notes for the
 
 `dev.py` is all you need to develop AMYboard Web on its own — to run it alongside Tulip Web in one command, use `python3 tulip/webdev.py` instead (see the top-level `AGENTS.md`). `dev.py` does everything:
 
-1. On startup: compiles AMY (`make web` in `amy/`) and AMYboard MicroPython (`make` in `tulip/amyboardweb/`), then builds `stage/` — copies `static/` and `assets/img/fonts/css/js`, substitutes timestamped WASM/JS filenames into `editor/index.html`.
+1. Historical startup compiled AMY and AMYboard MicroPython, copied static files and shared assets into `stage/` and substituted timestamped WASM/JS filenames in `editor/index.html`.
 2. While running: polls `static/` and `assets/` every second and incrementally syncs any changed files to `stage/`. Re-applies timestamp substitutions automatically if `editor/index.html` changes.
 3. Serves `stage/` on port 8000 with correct CORS headers for WASM.
 
@@ -44,7 +44,7 @@ and every PR gets an `amyboard-pr-<N>.vercel.app` preview. Just open a PR.
   manifest. They are gitignored — to change them, change amy and run
   `make c-api` there.
 - `stage/` is the built output — served locally and deployed to Vercel. Never edit files in `stage/` directly.
-- Historical #45 cleanup retains the DX7 diagram and boot instructions in assets/img. Marketing photos link to the archive. See docs/RELEASE_LICENSE_002.md.
+- Historical #45 cleanup retains the DX7 diagram and boot instructions in assets/img. Marketing photos link to the archive. The local webfont directory has been retired. See ../../docs/RELEASE_LICENSE_002.md.
 - The WASM/JS timestamp is fixed for the entire dev session — WASM filenames stay stable even as you edit HTML/JS.
 
 ## What Not to Touch
