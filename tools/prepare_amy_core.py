@@ -40,7 +40,7 @@ def exclude_factory_content(stage):
     commands = ["\tNULL,"] * 391
     commands[256:258] = keep
     counts = ["0"] * 256 + counts[256:258] + ["0"] * 133
-    header.write_bytes(("\n".join(lines[:6] + commands + [lines[-4], ",".join(counts) + ",",
+    header.write_bytes(("\n".join(lines[:6] + commands + ["};", lines[-4], ",".join(counts) + ",",
                                                            "};", "#endif"]) + "\n").encode())
     # Overwrite stale generated headers in incremental build trees as well.
     for name in ("pcm_gamma808.h", "pcm_samples_gamma808.h", "pcm_gamma9001.h"):
