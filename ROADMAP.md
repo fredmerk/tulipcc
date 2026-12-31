@@ -12,6 +12,8 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 
 ### RELEASE-LICENSE-003
 
+[Results and distribution decisions](docs/RELEASE_LICENSE_003.md)
+
 [#46](https://github.com/fredmerk/tulipcc/issues/46) follows accepted
 #45. Preserve the validated Windows bitmaps, the HAL MIT attribution,
 the documented Iowa piano lineage and mathematical generator evidence

@@ -1,5 +1,7 @@
 # License audit
 
+See the [#46 report](../RELEASE_LICENSE_003.md) and [runtime evidence](RELEASE_LICENSE_003_RUNTIME.csv).
+
 The [#46 ledger](RELEASE_LICENSE_003.csv) retains the initial proposals
 and records actual scope separately. Only the actual column describes
 the working tree. The controlling inventory remains ASSET_INVENTORY.csv.
