@@ -22,4 +22,4 @@ Use NOJU as a reference. Each instrument defines its own musical design and layo
 
 ## Delivery
 
-Use [the release contract](ROADMAP.md#release-contract-and-remaining-work) for scope and dependencies. Issues describe execution. Work on one coherent task per temporary branch from accepted main. Validate autonomously with the applicable [profiles](docs/WINDOWS.md#validation-profiles). Reuse cited results for identical inputs and scope. Explain failures, skips and unmeasured hardware paths. Stop for explicit integration approval. Flashing, runtime activation and distribution each need separate authorization.
+Use [the release contract](ROADMAP.md#release-contract-and-remaining-work) for scope and dependencies. Issues describe execution. Work on one coherent task per temporary branch from accepted main. Apply the [validation selection rule](docs/WINDOWS.md#validation-profiles) before execution. Obtain Fred's approval before extending instrument work into the platform or running Full. Explain failures, skips and unmeasured hardware paths. Stop for explicit integration approval. Flashing, runtime activation and distribution each need separate authorization.

@@ -21,9 +21,34 @@ previews](docs/INSTALL.md#check-a-portable-kit-without-a-board) run offline.
 [Read-only inspection](docs/R11_RECOVERY_001.md#execution-and-recovery) matched the development unit.
 The [supervised update](docs/R11_RECOVERY_001.md#supervised-ota1-result)
 on that unit confirmed OTA1 `887e35d73f74` and preserved VALID OTA0.
-The unit-specific backup waiver gives no general data retention evidence.
+Fred [accepted the nominal path](https://github.com/fredmerk/tulipcc/issues/13#issuecomment-8280120636)
+at main 1f20112c after play, stop, restart and recall of slot 127 with TRS
+on channel 1. The unit-specific backup waiver gives no general data retention evidence.
 Generic hardware installation, backed-up updates and recovery after
 interruption or failed first boot still require qualification.
+
+### 1.0.0 decision after OTA1
+
+- Credit the known board's standalone install, return to Tulip and nominal
+  update, NOJU play and the [RC2 results](docs/RELEASE_RC2_001_RESULTS.md)
+  (Full 24/24 and timed sessions on both targets). Keep #40 accepted within
+  its limits. Apply the [selection rule](docs/WINDOWS.md#validation-profiles)
+  to the remaining evidence. No routine repeat of endurance or broad QA.
+- Ask Fred to confirm supported Windows endpoints, R11 USB/TRS devices
+  and representative upgrade and recovery configurations first. Retain
+  existing requirements until any narrowing receives explicit review.
+- Close functional B3C including the isolated short note review, then B4
+  transport under load and B5 combined startup, faults and safe shutdown.
+  Keep production audio gated. Reconcile preset failure, pending UI, bank
+  isolation and combined-load evidence against the checklist on both targets.
+  Qualify remaining supported Windows device transitions.
+- Keep #13 open for generic installation, backed-up migration and physical
+  recovery. Group outstanding hardware checks on a recoverable candidate
+  where compatible. Keep interruption and failed first boot distinct.
+- Verify reproducible final artifacts, compatibility and remaining evidence
+  before human sign-off. Distribution stays suspended. Ask Fred which source
+  and binary formats to ship before resolving package-specific gaps under
+  #54 below. No format is dropped by this review.
 
 ### LICENSE-SIMPLIFY-001
 
@@ -137,12 +162,12 @@ Early functional B4/B5 exercises are approved within this scope during qualifica
 | R11 [#29][audit-stop] and [RC2 physical evidence](https://github.com/fredmerk/tulipcc/issues/38#issuecomment-8257194537) | Complete on the known R11. Writes passed the strict continuous trace check and operator observation with TRS active and USB-KEY empty. |
 | R11 B4 [#36][audit-pref] and [host QA](docs/QA_001B2_RESULTS.md) | For remaining supported USB/TRS I/O under load confirm readiness, completion, loss/overload handling, overlap and sustain release, stop/restart and bounded contention without stale events. Exclude unqualified devices only by review. |
 | R11 B5 [#34][audit-cold] and [runtime faults](docs/R11_RUNTIME_001_RESULTS.md) | On normal supervised path combine startup, UI fault, storage delay/failure and stop. Require first fault visible, producers quiescent, safe release or retention, no stuck notes or deadline misses, stack and heap margins maintained. Keep production audio gated. |
-| R11 [#13][audit-install] `37ce9d2f`, [offline packages](docs/R11_NATIVE_002_RESULTS.md), [#34][audit-restore] | Credit return to Tulip and standalone installation from blank on one board. Keep #13 open. Verify a backed-up upgrade with representative old records, preferences and v3 rollback. Read back compatible data without loss. No user backup exemption. |
+| R11 [#13][audit-install] `37ce9d2f`, [offline packages](docs/R11_NATIVE_002_RESULTS.md), [#34][audit-restore] | Credit return to Tulip, standalone installation from blank and nominal OTA1 on one board. Keep #13 open. Verify a backed-up upgrade with v1/v2 records, preferences and physical rollback with v3 data. Read back compatible data without loss. No user backup exemption. |
 | R11 recovery [#34][audit-cold] and [RC1 simulations][audit-rc] | Offline interruptions do not prove field recovery. On authorized recoverable hardware exercise interrupted installation and failed first boot separately. Require documented ROM recovery to a bootable known image, restored user data and working touch. Preserve independent GT911 recovery for Tulip. ESP flash alone cannot restore it. |
 | Windows x86-64 [RC2](docs/RELEASE_RC2_001_RESULTS.md#devices-and-scope), [Miniaudio](docs/TECHNICAL_DEBT.md#windows-miniaudio-lifecycle) | Alternate output, explicit and default capture and rejection of an unavailable input checked on RC2. #40 accepted controlled exit on injected stalls and overload. Real output removal, slow teardown, callback quiescence and unchecked join remain limits for wider device support. |
 | Windows [KeyStep](docs/RELEASE_RC2_001_RESULTS.md#timed-windows-session), [WinMM](docs/TECHNICAL_DEBT.md#windows-winmm-lifecycle) | Credit channel change, held-note removal, reconnect, reselection and startup preference. One physical input available. Qualify two-input switching and failed replacement under pedal, output and duplex or explicitly narrow the device matrix by review. Require no stale notes and confirmed release or safe retention. |
 | Both, [RC2 sessions](docs/RELEASE_RC2_001_RESULTS.md), [Windows crackles](docs/TECHNICAL_DEBT.md#windows-noju-audio-crackles) | Reuse both timed sessions. The [last remembered selection](docs/RELEASE_RC2_001_RESULTS.md#which-sound-returns) is independent of the saved contents. Windows verified both. R11 confirmed manual recall and MIDI preferences. Preserve combined-load and stability gates, investigate audio anomalies and qualify fixes on affected paths. |
-| Both, [QA profiles](docs/QA_001B2_RESULTS.md), [stability](docs/STABILITY_001_RESULTS.md), [Xtensa](docs/TECHNICAL_DEBT.md#xtensa-compiler-crashes-unresolved) | Stable repeated R11 hashes do not explain compiler crashes. Preserve diagnostics on recurrence and block inconsistent outputs. Reproduce clean pinned native builds independently of embedded MicroPython, record toolchains, commands, version, SHA, dirty state, targets, manifests and hashes. Use targeted checks for changed risks and one Full on the frozen candidate. Require all applicable checks to pass and review exclusions. |
+| Both, [QA profiles](docs/QA_001B2_RESULTS.md), [stability](docs/STABILITY_001_RESULTS.md), [Xtensa](docs/TECHNICAL_DEBT.md#xtensa-compiler-crashes-unresolved) | Stable repeated R11 hashes do not explain compiler crashes. Preserve diagnostics on recurrence and block inconsistent outputs. Reproduce clean pinned native builds independently of embedded MicroPython, record toolchains, commands, version, SHA, dirty state, targets, manifests and hashes. Apply the [validation selection rule](docs/WINDOWS.md#validation-profiles) to the frozen candidate. Require all applicable checks to pass and review exclusions. |
 | Both, [inventory](docs/audit/LICENSE_AUDIT.md), [policy](docs/audit/LICENSE_POLICY.md), [notices](THIRD_PARTY_NOTICES.md) | Before distribution reconcile actual source, ZIP, firmware, dependencies and assets against pins, provenance, licenses and required notices/source. Resolve PNG and preset provenance or exclude unresolved content. Inventory success alone grants no rights. Require human sign-off on artifacts, compatibility, recovery and critical defects. |
 
 After 1.0.0 defer broader device coverage outside the approved matrix and optional tooling alongside the separately scheduled modularity review. No unresolved safety, audio, data or rights issue on a supported configuration moves to backlog by default.
@@ -187,7 +212,7 @@ Acceptance checklist:
 - [ ] **Presets — reusable service:** the shared host owns navigation/selection coordination, persistence, record identity and structural validation; the instrument owns its musical payload, schema and validation. Demonstrate via an existing host fixture or minimal test descriptor with a different ID/schema that the same service works without NOJU-specific logic or duplicated persistence. Reject incompatible records and isolate banks. Document the instrument-facing contract. No second musical instrument or new framework is required for this proof.
 - [ ] **Audio/MIDI priority:** matched combined-load measurements cover held chords, sustain, fresh notes and releases, Program Change, touch and slow/failed storage. Meet existing target-specific deadlines and documented operating envelope; no attributable audible gap, stuck note, unexpected retrigger, unacknowledged loss or render-path blocking I/O. Record worst observed time against the block period, queue peaks/loss, memory and before/after evidence. PANIC remains immediately available.
 - [x] **Timed musical sessions:** [RC2 evidence](docs/RELEASE_RC2_001_RESULTS.md) covers at least 60 minutes per target with live changes, controls, MIDI, Save and restart. Require no crashes, stuck notes, unintended sound changes or unusable UI on supported configurations. The separate Windows abort was addressed and accepted in #40. Retain formal physical qualification.
-- [ ] **Release gate:** all applicable existing Quick/Integration/Full checks and formal M4 prerequisites are satisfied, including B3C → B4 → B5, #13 standalone installation/recovery, supported Windows endpoints, both clean builds, compatibility, provenance/licensing and explicit owner sign-off. No unresolved release-blocking defects. Reuse applicable evidence; do not rerun unchanged campaigns without justification.
+- [ ] **Release gate:** the [selected evidence](docs/WINDOWS.md#validation-profiles) and formal M4 prerequisites are satisfied, including B3C → B4 → B5, #13 standalone installation/recovery, supported Windows endpoints, both clean builds, compatibility, provenance/licensing and explicit owner sign-off. No unresolved release-blocking defects. Reuse applicable evidence; do not rerun unchanged campaigns without justification.
 
 **Exit:** owner accepts the documented candidate on both targets and separately authorizes VERSION/tag/distribution as appropriate. Preserve the accepted 1.0.0 reference. Clear blockers only; defer non-blocking enhancements and speculative optimizations.
 
@@ -263,7 +288,7 @@ Keep formal acceptance in order. B3C requires functional board checks and softwa
 | Qualified | Required measurements and physical or operational evidence meet the agreed limits on the named artifact and supported configuration. |
 | Deferred | Work awaits separate scheduling or approval. A deferred release prerequisite still blocks release. | P3 external measurements have been removed from the prerequisites.
 
-Use one objective per temporary branch from accepted main. Validate autonomously, publish evidence and stop for explicit integration approval. Reuse identical applicable evidence with revision, dirty state, target, configuration, workload and result links. Rerun affected checks when inputs, risk or required evidence change. Record skips with reasons and remaining checks. Use [Quick, Integration and Full](docs/WINDOWS.md#validation-profiles) for development, autonomous pre-merge and comprehensive or explicitly requested validation respectively. Extend scenarios through QA-001C/D using existing tooling. The long-term 80% line objective is non-blocking. Report numerator and denominator with scope changes.
+Use one objective per temporary branch from accepted main. Follow the [validation selection rule](docs/WINDOWS.md#validation-profiles), publish evidence and stop for explicit integration approval. Record skips with reasons and remaining checks. Extend scenarios through QA-001C/D using existing tooling. The long-term 80% line objective is non-blocking. Report numerator and denominator with scope changes.
 
 [ROBUSTNESS-001](docs/ROBUSTNESS_001_RESULTS.md#final-verification-and-acceptance) was accepted and integrated at 37ad1914. Final Full on d1c0af83 failed only the known PNG inventory check, 21 passed, one failed, zero skipped. No licensing waiver.
 

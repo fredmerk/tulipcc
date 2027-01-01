@@ -192,43 +192,81 @@ R11 registers a byte reader with `modula_header_set_heap_reader` after header cr
 
 ## Validation profiles
 
-From the repository root, run one profile with Windows PowerShell 5.1 and the
-existing local toolchains.
+This is the selection rule for both targets. From the repository root use
+Windows PowerShell 5.1 to inspect scope before choosing any checks.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Quick
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Integration
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -Profile Full
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/Invoke-ModulaValidation.ps1 -DryRun -Reference main
 ```
 
-Use Quick during development, Integration for autonomous pre-merge checks and Full for broad qualification or a requested final run. Reuse applicable evidence for unchanged inputs. Documentation-only changes normally need reference and diff checks. Extending test scenarios does not reopen the accepted coverage tooling.
+Use the last relevant accepted and validated ancestor. The default main
+works for a task based on that revision. Supply the earlier SHA when
+reviewing an accumulated candidate or when main has advanced. Git cannot
+establish acceptance. The script reports reference, scope, reason and
+recommendation. DryRun or omitting Profile stops before builds and logs.
+It examines every intervening commit, the index, tracked working changes
+and non-ignored untracked files. Deletions and both sides of renames count,
+even when later edits cancel earlier ones.
 
-All three profiles build and run the standalone C preset contract.
-Quick runs the Debug build, WinMM selection and evidence checks, Miniaudio
-stubs and offline AMY. Integration adds Release, linked Debug and Release
-controls, shutdown, result-contract tests, Windows coverage, ESP32-S3 host
-checks and the license inventory. Coverage supplies the Windows smoke, default WinMM, module and
-AMY checks in Integration and Full. Full adds the synthetic MIDI benchmark,
-legacy DMA host configuration, the NOJU gain gate and two offline R11 builds.
-The gain gate requires all 2,670 cases and zero soft, hard and rail samples.
-See [profile membership and observed times](QA_001B2_RESULTS.md).
+- **Documentation** alone needs Git, consistency and reference checks only.
+  Ignore nonfunctional documentation in mixed changes. An empty comparison
+  needs no run. Check that the baseline covers the work under review.
+- **Instrument** requires one identified module to own every functional
+  path. The explicit NOJU list in [the script](../tools/Invoke-ModulaValidation.ps1)
+  covers dedicated code, UI, parameters, presets, resources and harnesses
+  even inside shared directories. Review ownership before extending it.
+  Reuse existing services. Preserve Modula and AMY. Justify any required
+  shared change and obtain Fred's agreement before implementing it.
+- **Platform** includes shared audio, AMY, MIDI, services, APIs, architecture,
+  memory, drivers, dependencies, builds, installation and partitions.
+  Identify affected components and interfaces before selecting checks.
+- **Indeterminate** covers an unreliable comparison or unknown ownership.
+  Supply `-ImpactConcern` with the reason for uncertain impact, an architectural
+  anomaly or a cross-cutting regression even on apparently narrow changes.
+  Fix missing or divergent references before running a profile. For platform
+  or uncertain impact, propose Full with a concrete reason and wait for
+  Fred's explicit approval before running it.
 
-Integration and Full use the default desktop output for the
-automated playback smoke cases. Where that output is unavailable,
-append `-SkipAudioReason 'No usable audio endpoint in this session'`.
-The result records the two omitted cases as an explicit skip. An otherwise
-successful run with skipped playback reports INCOMPLETE and exits zero.
-A required failure, including the open license inventory finding, exits nonzero.
-Use normal Python mode so test assertions run.
+| Stage | Instrument | Platform |
+| --- | --- | --- |
+| Quick during development | Windows Debug build, linked NOJU controls and offline PCM checks | Build and test affected components |
+| Integration before merge | Offline R11 Writes build, then verify module behavior and resource margins separately | Check affected components together and exercise changed interfaces |
+| Release on the candidate | Short musical check if needed | Approved Full and relevant hardware checks grouped on the final candidate |
 
-For the separate [R11 offline package check](R11_NATIVE_002_RESULTS.md#reproduce-on-windows), use the reviewed build inputs and IDF Python. It runs the host storage fixture without desktop playback or board access.
+Choose only the missing evidence. Cite prior results with version, revision,
+dirty state, target, configuration, dependencies and workload. Reuse results
+where inputs and scope match. Repeat only checks invalidated by a change
+or incident. Documentation and a fast-forward alone invalidate no functional
+evidence. Never run the stages in sequence by default. Release is a decision
+stage, distinct from the Windows build configuration. Integration, flash,
+runtime activation and distribution each require separate authorization.
 
-Each invocation prints its own log and JSON summary location under
-`.idf/validation/`. Logs can contain local paths. Profiles run sequentially
-and use a checkout-local lock. Run standalone build, coverage and validation
-commands separately from the profiles because they share generated outputs.
-Physical MIDI and audio behavior, listening and on-board R11 qualification
-use their existing operator procedures.
+For execution replace `-DryRun` with `-Profile Quick`, Integration or Full
+using the same reference. Full also requires `-FullApproved` and `-FullReason`
+with the approved justification. Instrument scope excludes Full. Use existing
+individual commands when a platform bundle would exceed the affected scope.
+The script selects the instrument subset automatically. Its R11 build alone
+cannot establish behavior or resource margins.
+
+Platform bundles keep the standalone preset contract, Debug build and
+Miniaudio stubs. Quick covers WinMM selection, evidence and offline AMY.
+Integration includes Release, linked controls, shutdown, result contracts,
+Windows coverage with smoke, WinMM, module and AMY checks, ESP32-S3 host
+checks and inventory consistency. Full adds the synthetic MIDI benchmark,
+legacy DMA configuration, NOJU gain (2,670 cases with zero soft, hard and
+rail samples) and two offline R11 builds. See [historical timings](QA_001B2_RESULTS.md).
+
+Platform Integration and Full use default playback. If unavailable, append
+`-SkipAudioReason 'No usable audio endpoint in this session'`. Two omitted
+cases yield INCOMPLETE with exit zero if otherwise successful. Required
+failures exit nonzero. Keep Python assertions enabled. The separate
+[R11 offline package check](R11_NATIVE_002_RESULTS.md#reproduce-on-windows)
+uses reviewed build inputs and IDF Python without playback or board access.
+
+Executed profiles use a checkout lock and print the log and JSON location
+under `.idf/validation/`. Logs can contain local paths. Run standalone builds,
+coverage and profiles separately because they share outputs. Use existing
+operator procedures for physical MIDI, audio, listening and R11 checks.
 
 ## Windows measured-scope coverage pilot
 
