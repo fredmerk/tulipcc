@@ -89,29 +89,46 @@ static void learn_test(void) {
     assert(command(MX_RECORD,1,0));
     learn_cc(24,1,true);
     assert(command(MX_DISARM,0,0) && !armed && writes==count);
-    fail=true;
-    assert(command(MX_RECORD,25,0));
-    learn_cc(27,1,true);
-    assert(!command(MX_RECORD,25,0) && ui.params[24].cc==2 && writes==count+1);
-    fail=false;
     assert(command(MX_RECORD,25,0));
     learn_cc(28,1,true);
     learn_cc(29,1,true);
     learn_cc(64,1,true);
     mx_tick();
     assert(mx_snapshot(&ui) && ui.candidate==29 && ui.heard_channel==1);
-    assert(command(MX_RECORD,25,0) && !armed && ui.params[24].cc==29 && writes==count+2);
+    assert(command(MX_RECORD,25,0) && !armed && ui.params[24].cc==2 && ui.params[24].draft_cc==29);
+    assert(command(MX_RECORD,2,0));
+    learn_cc(29,1,true);
+    assert(!command(MX_RECORD,2,0) && ui.conflict==25 && ui.changes==1);
+    assert(command(MX_RECORD,2,0));
+    learn_cc(22,1,true);
+    assert(command(MX_RECORD,2,0) && ui.changes==2 && writes==count);
+    assert(command(MX_DISARM,0,0) && !ui.changes && ui.params[24].draft_cc==2);
+    assert(command(MX_LEARN_SAVE,0,0) && writes==count);
+    assert(command(MX_RECORD,25,0));
+    learn_cc(29,1,true);
+    assert(command(MX_RECORD,25,0) && command(MX_RECORD,2,0));
+    learn_cc(22,1,true);
+    assert(!command(MX_LEARN_SAVE,0,0) && armed);
+    assert(command(MX_RECORD,2,0) && writes==count);
+    fail=true;
+    assert(!command(MX_LEARN_SAVE,0,0) && ui.params[24].cc==2 && ui.changes==2 && writes==count+1);
+    fail=false;
+    assert(command(MX_LEARN_SAVE,0,0) && !ui.changes && ui.params[24].cc==29 &&
+           ui.params[1].cc==22 && writes==count+2);
+    assert(command(MX_LEARN_SAVE,0,0) && writes==count+2);
+    assert(command(MX_FORGET,2,0) && ui.changes==1 && ui.params[1].draft_cc==-1);
     assert(!audio && command(MX_RECORD,1,0));
     learn_cc(7,1,true);
     assert(command(MX_LEAVE,0,0) && !armed && ui.bank==1 && writes==count+2);
     assert(ui.params[24].value==3 && ui.params[24].cc==29 && ui.params[0].cc==-1);
+    assert(ui.params[1].cc==22);
     assert(command(MX_PICK,32,0) && ui.params[0].cc==-1);
     assert(command(MX_MAINTAIN,2000,0) && command(MX_RECORD,1,0));
     learn_cc(29,1,true);
-    assert(command(MX_RECORD,1,0) && command(MX_LEAVE,0,0));
+    assert(command(MX_RECORD,1,0) && command(MX_LEARN_SAVE,0,0) && command(MX_LEAVE,0,0));
     assert(ui.params[0].cc==29 && ui.params[0].value==500);
     assert(command(MX_MAINTAIN,2000,0) && command(MX_FORGET,1,0));
-    assert(command(MX_LEAVE,0,0) && ui.params[0].cc==-1);
+    assert(command(MX_LEARN_SAVE,0,0) && command(MX_LEAVE,0,0) && ui.params[0].cc==-1);
     assert(command(MX_PICK,1,0) && ui.params[24].cc==29);
     puts("PASS silent MIDI Learn, reserved CC, conflicts, failed write, cancel, mapping-only and isolation");
 }
@@ -125,7 +142,7 @@ static void learn_route_test(void) {
     assert(command(MX_MAINTAIN,2000,0) && !strcmp(ui.device,"USB") && ui.channel==2);
     assert(command(MX_RECORD,1,0));
     learn_cc(20,2,true);
-    assert(command(MX_RECORD,1,0) && ui.learn_result==2 && writes==count+1);
+    assert(command(MX_RECORD,1,0) && command(MX_LEARN_SAVE,0,0) && ui.learn_result==2 && writes==count+1);
     assert(command(MX_DISARM,0,0) && command(MX_LEAVE,0,0));
     assert(ui.dirty && ui.channel==2 && !strcmp(ui.device,"USB") && live_route.id[0]=='B');
     assert(ui.saved_channel==1 && !strcmp(ui.saved_device,"TRS") && ui.params[0].cc==20);
@@ -135,7 +152,7 @@ static void learn_route_test(void) {
     assert(mx_snapshot(&ui) && ui.params[0].value==ui.params[0].high);
     assert(command(MX_MAINTAIN,2000,0) && command(MX_RECORD,1,0));
     learn_cc(20,2,true);
-    assert(command(MX_RECORD,1,0) && ui.learn_result==1 && writes==count+1);
+    assert(command(MX_RECORD,1,0) && command(MX_LEARN_SAVE,0,0) && ui.learn_result==1 && writes==count+1);
     assert(command(MX_LEAVE,0,0) && live_route.id[0]=='B');
     assert(command(MX_PICK,32,0) && live_route.id[0]!='B');
     assert(command(MX_PICK,1,0) && live_route.id[0]=='A' && ui.channel==1 && !ui.dirty);
@@ -194,6 +211,9 @@ static void graphical(void) {
     lv_display_set_flush_cb(d,flush);
     lv_obj_t *input,*channel;
     assert(mx_screen(&input,&channel,fence));
+    lv_refr_now(d);
+    for (size_t k=1;k<sizeof(pixels);k++) assert(pixels[k]==pixels[0]);
+    assert(!mx_screen_ready());
     pump();
     lv_obj_t *root=lv_screen_active();
     lv_refr_now(d);
@@ -206,9 +226,39 @@ static void graphical(void) {
     lv_dropdown_open(channel);
     lv_dropdown_close(channel);
     fire(root,"MIDI",LV_EVENT_CLICKED);
+    unsigned prior_writes=writes;
+    fire(lv_layer_top(),"Pan A",LV_EVENT_CLICKED);
+    fire(lv_layer_top(),"+",LV_EVENT_CLICKED);
+    fire(lv_layer_top(),"APPLY",LV_EVENT_CLICKED);
+    pump();
+    assert(mx_snapshot(&ui) && ui.params[0].cc==20 && ui.params[0].draft_cc==21);
+    lv_refr_now(d);
+    if (getenv("MX_MIDI")) {
+        FILE *frame=fopen(getenv("MX_MIDI"),"wb");
+        assert(frame && fwrite(pixels,1,sizeof(pixels),frame)==sizeof(pixels) && !fclose(frame));
+    }
     for (int i=0;i<4;i++) fire(lv_layer_top(),"Next",LV_EVENT_CLICKED);
-    assert(by_label(lv_layer_top(),"Noise") && by_label(lv_layer_top(),"3    /    29"));
+    assert(by_label(lv_layer_top(),"Noise") && by_label(lv_layer_top(),"CC 29"));
     fire(lv_layer_top(),"CANCEL",LV_EVENT_CLICKED);
+    pump();
+    assert(mx_snapshot(&ui) && !ui.changes && ui.params[0].cc==20 && writes==prior_writes);
+    fire(root,"MIDI",LV_EVENT_CLICKED);
+    fire(lv_layer_top(),"Pan A",LV_EVENT_CLICKED);
+    fire(lv_layer_top(),"+",LV_EVENT_CLICKED);
+    fire(lv_layer_top(),"APPLY",LV_EVENT_CLICKED);
+    pump();
+    fail=true;
+    fire(lv_layer_top(),"SAVE",LV_EVENT_CLICKED);
+    pump();
+    assert(mx_snapshot(&ui) && ui.result<0 && ui.params[0].cc==20 && ui.changes==1);
+    fail=false;
+    fire(lv_layer_top(),"SAVE",LV_EVENT_CLICKED);
+    pump();
+    assert(by_label(lv_layer_top(),"MIDI session saved."));
+    fire(lv_layer_top(),"CANCEL",LV_EVENT_CLICKED);
+    pump();
+    assert(mx_snapshot(&ui) && !ui.changes && ui.params[0].cc==21 && writes==prior_writes+2);
+    puts("PASS uniform startup, MIDI draft, cancel, failed save and confirmed session");
     assert(by_label(root,"Noise") && by_label(root,"MASTER"));
     lv_obj_t *face=by_label(root,"MASTER");
     assert(lv_obj_get_width(face)==1024 && lv_obj_get_height(face)==600);
@@ -273,6 +323,10 @@ static void graphical(void) {
     fire(lv_layer_top(),"CONTINUE",LV_EVENT_CLICKED);
     pump();
     assert(!audio && mx_snapshot(&ui) && ui.mode==MX_MAINTENANCE);
+    assert(command(MX_LEAVE,0,0) && command(MX_PICK,1,0));
+    pump();
+    assert(command(MX_MAINTAIN,2000,0));
+    pump();
     lv_refr_now(d);
     if (getenv("MX_STOPPED")) {
         FILE *frame=fopen(getenv("MX_STOPPED"),"wb");
@@ -283,6 +337,13 @@ static void graphical(void) {
     pump();
     learn_cc(30,1,true);
     pump();
+    fire(lv_layer_top(),"RECORDING",LV_EVENT_CLICKED);
+    pump();
+    assert(mx_snapshot(&ui) && ui.changes==1 && ui.params[0].cc==21);
+    assert(command(MX_RECORD,2,0));
+    pump();
+    learn_cc(31,1,true);
+    pump();
     assert(by_label(lv_layer_top(),"RECORDING"));
     lv_refr_now(d);
     if (getenv("MX_LEARN")) {
@@ -291,12 +352,16 @@ static void graphical(void) {
     }
     fire(lv_layer_top(),"RECORDING",LV_EVENT_CLICKED);
     pump();
-    assert(by_label(lv_layer_top(),"CC 30"));
+    assert(by_label(lv_layer_top(),"CC 30") && by_label(lv_layer_top(),"CC 31"));
+    fire(lv_layer_top(),"SAVE",LV_EVENT_CLICKED);
+    pump();
+    assert(mx_snapshot(&ui) && ui.learn_result==2 && !ui.changes);
+    assert(ui.params[0].cc==30 && ui.params[1].cc==31);
     fire(lv_layer_top(),"CANCEL",LV_EVENT_CLICKED);
     pump();
     fire(root,"EXIT MAINTENANCE",LV_EVENT_CLICKED);
     pump();
-    assert(audio && mx_snapshot(&ui) && ui.bank==32);
+    assert(audio && mx_snapshot(&ui) && ui.bank==1 && ui.params[0].cc==30);
     mx_screen_finish();
     lv_deinit();
     puts("PASS LVGL picker, long press, cancellation and maintenance exit");
@@ -304,73 +369,82 @@ static void graphical(void) {
 
 int wmain(int argc,wchar_t **argv) {
     wchar_t root[MAX_PATH];
-    assert(argc==7 && GetCurrentDirectoryW(MAX_PATH,root)<MAX_PATH);
+    assert((argc==7 || argc==3) && GetCurrentDirectoryW(MAX_PATH,root)<MAX_PATH);
     mx_directory(root);
     real_disk=native_preset_store(root);
     preset_store wrapper={real_disk->read,replace};
     const preset_store *disk=&wrapper;
     mx_device d={start,stop,fence,route,CreateEventW(NULL,FALSE,FALSE,NULL),close_ui,capture};
     assert(mx_boot(disk,&d) && mx_snapshot(&ui) && ui.mode==MX_MAINTENANCE);
-    for (int i=4;i<6;i++) {
-        assert(CopyFileW(argv[i],L"incoming.mxp",FALSE));
-        assert(!command(MX_STAGE,0,0) && !ui.staged.identity && !audio);
-        assert(!command(MX_INSTALL,1,0));
-    }
-    unsigned banks[]={0,1,32,2};
-    for(int i=1;i<=3;i++) {
-        assert(CopyFileW(argv[i],L"incoming.mxp",FALSE));
+    if (argc==3) {
+        for(int i=1;i<=2;i++) {
+            assert(CopyFileW(argv[i],L"incoming.mxp",FALSE));
+            assert(command(MX_STAGE,0,0) && command(MX_INSTALL,i==1?1:32,0));
+        }
+        assert(command(MX_LEAVE,0,0) && ui.bank==1);
+        assert(command(MX_PARAMETER,25,3) && command(MX_MIDI_SAVE,0,0));
+    } else {
+        for (int i=4;i<6;i++) {
+            assert(CopyFileW(argv[i],L"incoming.mxp",FALSE));
+            assert(!command(MX_STAGE,0,0) && !ui.staged.identity && !audio);
+            assert(!command(MX_INSTALL,1,0));
+        }
+        unsigned banks[]={0,1,32,2};
+        for(int i=1;i<=3;i++) {
+            assert(CopyFileW(argv[i],L"incoming.mxp",FALSE));
+            assert(command(MX_STAGE,0,0));
+            assert(command(MX_INSTALL,banks[i],0));
+        }
         assert(command(MX_STAGE,0,0));
-        assert(command(MX_INSTALL,banks[i],0));
+        assert(!command(MX_INSTALL,3,0) && !ui.items[2].identity);
+        assert(command(MX_CANCEL,0,0));
+        assert(!audio && command(MX_LEAVE,0,0) && ui.bank==1);
+        assert(command(MX_MAINTAIN,2000,0));
+        assert(CopyFileW(argv[1],L"incoming.mxp",FALSE));
+        assert(command(MX_STAGE,0,0) && command(MX_INSTALL,1,0) && command(MX_LEAVE,0,0));
+        render();
+        uint8_t noise[]={0xb0,2,76};
+        assert(mx_input(noise,3,1));
+        mx_tick();
+        assert(mx_snapshot(&ui) && ui.params[24].value==3);
+        assert(command(MX_MIDI_SAVE,0,0));
+        assert(command(MX_PARAMETER,25,1));
+        assert(command(MX_SAVE,68,0));
+        uint8_t msb[]={0xb0,0,0},lsb[]={0xb0,32,31},pc[]={0xc0,0};
+        assert(mx_input(msb,3,1) && mx_input(lsb,3,1) && mx_input(pc,2,1));
+        mx_tick();
+        assert(mx_snapshot(&ui) && ui.bank==32 && ui.count==1);
+        render();
+        assert(command(MX_PARAMETER,1,175) && command(MX_SAVE,68,0));
+        assert(command(MX_PICK,2,0) && ui.count==2);
+        assert(command(MX_PARAMETER,2,7));
+        render();
+        assert(!command(MX_PICK,3,0) && ui.bank==2);
+        assert(command(MX_PICK,1,0) && ui.params[24].value==3);
+        assert(command(MX_PROGRAM,68,0) && ui.params[24].value==1);
+        assert(!command(MX_MAINTAIN,1999,0) && audio);
+        assert(command(MX_MAINTAIN,2000,0) && !audio);
+        assert(!command(MX_PARAMETER,25,2));
+        assert(command(MX_EXPORT,1,68));
+        assert(CopyFileW(L"outgoing.mxb",L"incoming.mxb",FALSE));
+        assert(!command(MX_IMPORT,32,128));
+        assert(command(MX_IMPORT,1,128));
+        FILE *bad=fopen("incoming.mxb","r+b");
+        assert(bad && !fseek(bad,20,SEEK_SET));
+        int byte=fgetc(bad);
+        assert(byte!=EOF && !fseek(bad,20,SEEK_SET) && fputc(byte^1,bad)!=EOF && !fclose(bad));
+        assert(!command(MX_IMPORT,1,128));
+        assert(command(MX_EXPORT,32,128));
+        assert(command(MX_REMOVE,2,0));
+        assert(CopyFileW(argv[6],L"incoming.mxp",FALSE));
+        assert(command(MX_STAGE,0,0) && ui.staged.version==4 && command(MX_INSTALL,2,0));
+        assert(command(MX_LEAVE,0,0) && command(MX_PICK,2,0) && ui.count==1);
+        assert(!command(MX_PROGRAM,68,0));
+        render();
+        assert(command(MX_PICK,1,0) && command(MX_MAINTAIN,2000,0));
+        assert(command(MX_REMOVE,2,0));
+        assert(command(MX_LEAVE,0,0) && ui.bank==1);
     }
-    assert(command(MX_STAGE,0,0));
-    assert(!command(MX_INSTALL,3,0) && !ui.items[2].identity);
-    assert(command(MX_CANCEL,0,0));
-    assert(!audio && command(MX_LEAVE,0,0) && ui.bank==1);
-    assert(command(MX_MAINTAIN,2000,0));
-    assert(CopyFileW(argv[1],L"incoming.mxp",FALSE));
-    assert(command(MX_STAGE,0,0) && command(MX_INSTALL,1,0) && command(MX_LEAVE,0,0));
-    render();
-    uint8_t noise[]={0xb0,2,76};
-    assert(mx_input(noise,3,1));
-    mx_tick();
-    assert(mx_snapshot(&ui) && ui.params[24].value==3);
-    assert(command(MX_MIDI_SAVE,0,0));
-    assert(command(MX_PARAMETER,25,1));
-    assert(command(MX_SAVE,68,0));
-    uint8_t msb[]={0xb0,0,0},lsb[]={0xb0,32,31},pc[]={0xc0,0};
-    assert(mx_input(msb,3,1) && mx_input(lsb,3,1) && mx_input(pc,2,1));
-    mx_tick();
-    assert(mx_snapshot(&ui) && ui.bank==32 && ui.count==1);
-    render();
-    assert(command(MX_PARAMETER,1,175) && command(MX_SAVE,68,0));
-    assert(command(MX_PICK,2,0) && ui.count==2);
-    assert(command(MX_PARAMETER,2,7));
-    render();
-    assert(!command(MX_PICK,3,0) && ui.bank==2);
-    assert(command(MX_PICK,1,0) && ui.params[24].value==3);
-    assert(command(MX_PROGRAM,68,0) && ui.params[24].value==1);
-    assert(!command(MX_MAINTAIN,1999,0) && audio);
-    assert(command(MX_MAINTAIN,2000,0) && !audio);
-    assert(!command(MX_PARAMETER,25,2));
-    assert(command(MX_EXPORT,1,68));
-    assert(CopyFileW(L"outgoing.mxb",L"incoming.mxb",FALSE));
-    assert(!command(MX_IMPORT,32,128));
-    assert(command(MX_IMPORT,1,128));
-    FILE *bad=fopen("incoming.mxb","r+b");
-    assert(bad && !fseek(bad,20,SEEK_SET));
-    int byte=fgetc(bad);
-    assert(byte!=EOF && !fseek(bad,20,SEEK_SET) && fputc(byte^1,bad)!=EOF && !fclose(bad));
-    assert(!command(MX_IMPORT,1,128));
-    assert(command(MX_EXPORT,32,128));
-    assert(command(MX_REMOVE,2,0));
-    assert(CopyFileW(argv[6],L"incoming.mxp",FALSE));
-    assert(command(MX_STAGE,0,0) && ui.staged.version==4 && command(MX_INSTALL,2,0));
-    assert(command(MX_LEAVE,0,0) && command(MX_PICK,2,0) && ui.count==1);
-    assert(!command(MX_PROGRAM,68,0));
-    render();
-    assert(command(MX_PICK,1,0) && command(MX_MAINTAIN,2000,0));
-    assert(command(MX_REMOVE,2,0));
-    assert(command(MX_LEAVE,0,0) && ui.bank==1);
     assert(command(MX_PARAMETER,25,1) && command(MX_MAINTAIN,2000,0));
     learn_test();
     learn_route_test();
@@ -381,6 +455,7 @@ int wmain(int argc,wchar_t **argv) {
     graphical();
     assert(mx_shutdown());
     CloseHandle(d.wake);
-    puts("PASS product install, restart, PCM, PC, selection, sessions, maintenance and removal");
+    if (argc==7) puts("PASS product install, restart, PCM, PC, selection, sessions, maintenance and removal");
+    else puts("PASS menu profile with existing NOJU and NO-TP packages");
     return 0;
 }

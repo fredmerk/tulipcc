@@ -20,7 +20,7 @@ static mx_mapping mapping, defaults, baseline, transaction;
 static modula_sound_v1 baseline_sound;
 static bool baseline_valid;
 static midi_settings route_sample;
-/* A successful Learn may use a different controller than Save MIDI.
+/* Voluntary maintenance may use a different controller than Save MIDI.
  * Keep that controller for one return to the same instrument only. */
 static midi_settings learn_route;
 static uint32_t learn_identity;
@@ -157,6 +157,28 @@ static bool release(void *ctx) {
     panel = NULL;
     return true;
 }
+/* Both dialogs use the same bounded draft. In PLAY the reference is
+ * the live mapping. In maintenance only the validated session counts. */
+static void draft_list(const mx_mapping *reference) {
+    view.changes=0;
+    for (unsigned i=0;i<view.count;i++) {
+        view.params[i].cc=-1;
+        view.params[i].draft_cc=-1;
+    }
+    for (unsigned c=1;c<120;c++) {
+        unsigned id=reference->controls[c];
+        if (id && id<=view.count) view.params[id-1].cc=c;
+        id=transaction.controls[c];
+        if (id && id<=view.count) view.params[id-1].draft_cc=c;
+    }
+    for (unsigned i=0;i<view.count;i++)
+        view.changes+=view.params[i].cc!=view.params[i].draft_cc;
+}
+static void reset_draft(const mx_mapping *reference) {
+    transaction=*reference;
+    view.learn_result=view.conflict=0;
+    draft_list(reference);
+}
 static bool refresh(void) {
     if (call(MODULA_MODULE_CAPTURE,0,0) || sound.program>=PRESET_COUNT ||
         sound.identity!=detail.identity || sound.schema!=detail.schema ||
@@ -166,10 +188,8 @@ static bool refresh(void) {
         int v = call(MODULA_MODULE_READ,i+1,0);
         if (v < view.params[i].low || v > view.params[i].high) return false;
         view.params[i].value = v;
-        view.params[i].cc = -1;
-        for (unsigned c=1; c<128; c++)
-            if (mapping.controls[c] == i+1) view.params[i].cc = c;
     }
+    draft_list(&mapping);
     return true;
 }
 static const char *route_name(const midi_settings *route) {
@@ -295,6 +315,7 @@ static mx_start start(void *ctx, unsigned bank, unsigned program) {
     describe_route();
     if (program != MX_LOCAL && !recall(NULL,program)) goto stop;
     if (!refresh() || sound.identity != item->identity || sound.schema!=item->schema) goto stop;
+    reset_draft(&mapping);
     view.dirty = audition || program != MX_LOCAL;
     uint8_t last[9] = {'M','X','L','1',bank};
     record_put32(last+5,item->identity);
@@ -374,16 +395,28 @@ static bool assign(mx_mapping *m,unsigned id,unsigned cc) {
     if (cc) m->controls[cc]=id;
     return true;
 }
-static void learn_list(void) {
-    for (unsigned i=0;i<view.count;i++) view.params[i].cc=-1;
-    for (unsigned c=1;c<120;c++) {
-        unsigned id=baseline.controls[c];
-        if (id && id<=view.count) view.params[id-1].cc=c;
+static bool can_learn(void) {
+    return view.learnable && baseline_valid && sw.bank &&
+        view.items[sw.bank-1].identity==baseline_sound.identity;
+}
+static bool save_learn(void) {
+    if (!can_learn() || view.recording) return false;
+    view.conflict=0;
+    view.learn_result=1;
+    if (!view.changes) return true;
+    /* The draft inherited its route and sound reference from baseline.
+     * Failed replacement leaves the previous record and the draft intact. */
+    if (!mx_save_session(disk,&transaction,&baseline_sound)) {
+        view.learn_result=3;
+        return false;
     }
+    baseline=transaction;
+    reset_draft(&baseline);
+    view.learn_result=2;
+    return true;
 }
 static bool learn(unsigned id,bool clear) {
-    if (!view.learnable || !baseline_valid || !id || id>view.count || !device->capture ||
-        !sw.bank || view.items[sw.bank-1].identity!=baseline_sound.identity) return false;
+    if (!can_learn() || !id || id>view.count || !device->capture) return false;
     view.conflict=0;
     view.learn_result=0;
     if (view.recording && (clear || id!=view.recording)) return false;
@@ -396,18 +429,8 @@ static bool learn(unsigned id,bool clear) {
     unsigned cc=view.candidate;
     if (!disarm()) return false;
     if (!clear && !cc) { view.learn_result=1; return true; }
-    transaction=baseline;
     if (!assign(&transaction,id,cc)) return false;
-    if (memcmp(transaction.controls,baseline.controls,sizeof(baseline.controls))) {
-        if (!mx_save_session(disk,&transaction,&baseline_sound)) return false;
-        baseline=transaction;
-        view.learn_result=2;
-        learn_list();
-    } else view.learn_result=1;
-    if (!clear) {
-        learn_identity=baseline_sound.identity;
-        learn_route=mapping.route;
-    }
+    draft_list(&baseline);
     return true;
 }
 bool mx_shutdown(void) {
@@ -486,10 +509,11 @@ static void set_master(unsigned volume) {
 }
 static bool execute(unsigned cmd,unsigned a,unsigned b) {
     if (sw.mode==MX_MAINTENANCE) {
+        if (cmd==MX_LEARN_SAVE) return save_learn();
         if (cmd==MX_RECORD || cmd==MX_FORGET) return learn(a,cmd==MX_FORGET);
         if (cmd==MX_DISARM || cmd==MX_LEAVE) {
-            view.learn_result=view.conflict=0;
             if (!disarm()) return false;
+            if (view.learnable) reset_draft(&baseline);
             if (cmd==MX_DISARM) return true;
         }
         if (view.recording) return false;
@@ -573,8 +597,9 @@ static bool execute(unsigned cmd,unsigned a,unsigned b) {
     case MX_MAINTAIN:
         if (!mx_gear_release(&sw,a,false) || !mx_confirm(&sw,true)) return false;
         view.learnable=baseline_valid;
-        view.conflict=0;
-        learn_list();
+        reset_draft(&baseline);
+        learn_identity=view.learnable ? baseline_sound.identity : 0;
+        learn_route=mapping.route;
         return true;
     case MX_PARAMETER: return edit(a,b);
     case MX_RESET: return recall(NULL,view.slot);
@@ -590,13 +615,19 @@ static bool execute(unsigned cmd,unsigned a,unsigned b) {
         }
         sw.writing=true;
         return true;
+    case MX_DISARM:
+        reset_draft(&mapping);
+        return true;
     case MX_ASSIGN:
-        if (!assign(&mapping,a,b)) return false;
-        view.dirty=true;
-        return refresh();
+        if (!assign(&transaction,a,b)) return false;
+        draft_list(&mapping);
+        return true;
     case MX_MIDI_SAVE:
-        device->route(&mapping.route,false);
-        if (call(MODULA_MODULE_CAPTURE,0,0) || !mx_save_session(disk,&mapping,&sound)) return false;
+        view.conflict=0;
+        device->route(&transaction.route,false);
+        if (call(MODULA_MODULE_CAPTURE,0,0) || !mx_save_session(disk,&transaction,&sound)) return false;
+        mapping=transaction;
+        draft_list(&mapping);
         remember_session();
         view.dirty=false;
         return true;
@@ -638,7 +669,9 @@ void mx_tick(void) {
             view.result=0;
             if (r.cmd==MX_PANEL) gesture=r.gesture;
             bool accepted=execute(r.cmd,r.a,r.b);
-            view.result=accepted && view.result>=0 ? 1 : -1;
+            view.accepted=accepted && view.result>=0;
+            view.completed++;
+            view.result=view.accepted ? 1 : -1;
             pending_update=true;
         }
     }

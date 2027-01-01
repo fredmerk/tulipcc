@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import struct
@@ -10,6 +11,15 @@ from build_instrument import ROOT, build
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)
     exe, env = compile_host(directory, True)
+    if len(sys.argv) == 4 and sys.argv[1] == "--menus":
+        packages = [Path(arg).resolve() for arg in sys.argv[2:]]
+        for package in packages:
+            if validate(package.read_bytes(), b"MXW1") != "mxp":
+                raise ValueError("expected Windows product package")
+        subprocess.run([exe, *packages], env=env, cwd=directory, check=True)
+        raise SystemExit(0)
+    if len(sys.argv) != 1:
+        raise SystemExit("optional arguments: --menus NOJU.mxp NO-TP.mxp")
     paths = []
     for src, identity, name in (("noju", "noju", "NOJU"), ("template", "template", "NO-TP"),
                                 ("transpose", "template-transpose", "NO-TX")):

@@ -338,6 +338,7 @@ bool play_create_ui(void) {
     lv_obj_set_style_text_font(stop_label,&lv_font_montserrat_12,0);
     lv_obj_set_pos(stop_label,795,574);
     lv_obj_set_parent(stop_label,lv_layer_top());
+    lv_obj_move_background(stop_label);
     lv_label_set_text_static(stop_label,"Hold STOP");
 #endif
     lv_obj_add_flag(stop_label, LV_OBJ_FLAG_CLICKABLE);

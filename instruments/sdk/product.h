@@ -14,14 +14,16 @@ typedef struct {
 
 enum { MX_PICK = 1, MX_MAINTAIN, MX_LEAVE, MX_STAGE, MX_INSTALL, MX_REMOVE,
        MX_PARAMETER, MX_PROGRAM, MX_SAVE, MX_MIDI_SAVE, MX_ASSIGN, MX_CANCEL,
-       MX_EXPORT, MX_IMPORT, MX_RESET, MX_PANEL, MX_MASTER, MX_RECORD, MX_FORGET, MX_DISARM };
+       MX_EXPORT, MX_IMPORT, MX_RESET, MX_PANEL, MX_MASTER, MX_RECORD, MX_FORGET, MX_DISARM,
+       MX_LEARN_SAVE };
 typedef struct {
-    uint32_t revision, epoch;
+    uint32_t revision, epoch, completed;
+    bool accepted;
     mx_mode mode;
     unsigned bank, slot, count;
     int result;
     mx_item items[32], staged;
-    struct { char label[24]; int low, high, value, cc, saved, saved_cc; } params[32];
+    struct { char label[24]; int low, high, value, cc, saved, saved_cc, draft_cc; } params[32];
     unsigned channel, saved_slot, saved_channel;
     char device[MODULA_MIDI_NAME_BYTES];
     char saved_device[MODULA_MIDI_NAME_BYTES];
@@ -30,7 +32,7 @@ typedef struct {
     mx_readout readout;
     unsigned master, recording, candidate, heard_channel, conflict;
     bool learnable;
-    unsigned learn_result;
+    unsigned learn_result, changes;
 } mx_view;
 
 typedef struct {

@@ -77,7 +77,7 @@ saves and a generic offline MIDI learner. See the [issue report](https://github.
 for the exact candidate and target-specific qualification results. The package trust boundary assumes a trusted
 build and protected storage. Wi-Fi remains deferred under #55.
 
-The single product programming installed Writes Modular f5a9c052b9c8
+The first product qualification installed Writes Modular f5a9c052b9c8
 on OTA1. The stable image on OTA0 and both VALID records were checked
 after Hold STOP. Both installed packages matched the trusted builds.
 Two round trips between NOJU and NO-TP returned the same internal and
@@ -92,7 +92,13 @@ route unless Save MIDI is used. The regression test uses two simulated
 input identities and different channels, applies a fresh CC after exit,
 and verifies the saved route on reselection and restart.
 
-The follow-up has not been flashed. Before integration verify that
-controller handoff on R11, check the saved session after restart, and
-complete the outstanding listening and physical input checks in the
-issue report. Keep the known-good OTA image.
+## Final menu changes
+
+The second RECORD press now ends capture only. Learn keeps a draft
+across pages until SAVE writes only assignments or CANCEL discards
+pending edits. The separate MIDI dialog in PLAY uses SAVE for the
+complete session. See the [musician workflow](../instruments/README.md).
+The R11 product framebuffer starts black. An opaque LVGL cover hides
+common controls until the first complete view and during teardown.
+No timed startup delay is used. The [issue report](https://github.com/fredmerk/tulipcc/issues/26)
+records the installed revision, observed behavior and remaining limits.

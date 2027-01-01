@@ -515,7 +515,11 @@ void display_tfb_update(int8_t tfb_row_hint) {
 
 }
 void display_reset_bg() {
+#ifdef MODULA_PRODUCT
+    bg_pal_color = 0; // Same RGB332 black as the startup cover.
+#else
     bg_pal_color = TULIP_TEAL;
+#endif
     for(int i=0;i<(H_RES+OFFSCREEN_X_PX)*(V_RES+OFFSCREEN_Y_PX);i++) { 
         bg[i] = bg_pal_color; 
     }

@@ -72,10 +72,13 @@ image available. No Wi-Fi or web service is needed or enabled.
    and sound 001..128. Standalone PC recalls within the active bank.
    A change fences input, drains pending Save, stops the voice and audio,
    unloads, then starts the destination. Unconfirmed release blocks reuse.
-3. Use the top input and channel selectors, page through the controls,
-   tap a parameter name to assign CC (0 clears), and open MIDI to compare
-   the current page with saved values. NOJU defaults Noise to CC2.
-   Save MIDI explicitly replaces the instrument session. Other edits
+3. Set input and channel in PLAY. In MIDI compare the active route, sound
+   and CCs with the saved session. Tap a parameter, adjust the CC (0
+   clears) and choose APPLY to stage an edit. SAVE in this dialog is
+   Save MIDI. It commits the full session, including input, channel,
+   assignments and sound. CANCEL discards pending edits across pages
+   and leaves confirmed saves intact. NOJU defaults Noise to CC2.
+   Edits outside the dialog remain live. Unsaved session changes
    are temporary. Sound Save writes only 065..128. Reset recalls the
    current slot. Program Change overrides the saved program for this
    activation. The session and the startup route preference are separate.
@@ -123,17 +126,27 @@ to change output level. On Windows the text fields accept keyboard input.
 To learn a MIDI control, select and play the instrument, set its input
 and channel, enter maintenance and keep that bank selected. Choose MIDI
 Learn and tap RECORD on one row. Move a control and check the last CC
-and channel. Tap RECORDING again to save only that assignment. Clear
-removes one assignment. A conflicting assignment must be cleared first.
-CC0/32, 64, 6/38, 96..101 and 120..127 are reserved. Capture ignores
-notes and programs. Cancellation, input loss and exit discard the
-candidate. The owner uses the last saved session or validated startup
-defaults as the base for the update. It never copies an unsaved sound
-into this transaction. After confirming a valid CC, EXIT MAINTENANCE
-keeps the input and channel used for Learn for the immediate return to
-that instrument. This lets you try the mapping on the same controller.
-Use MIDI > Save MIDI in PLAY to retain that route on reselection or
-restart. Otherwise the previously saved route or startup default returns.
+and channel. Tap RECORDING to stop capture and stage the last eligible
+CC. A silent capture leaves the draft unchanged. Clear stages removal.
+A conflicting assignment must be cleared first. Edit several rows or
+pages, then use SAVE to commit just those assignments in one write.
+CANCEL closes Learn and discards unsaved changes, including any capture.
+A failed save retains the draft for retry and leaves the saved record
+intact. An unchanged draft requires no write.
+
+CC0/32, 64, 6/38, 96..101 and 120..127 are reserved. Notes and programs
+cannot reach the instrument. Input loss discards the current capture.
+The owner uses the last saved session or validated startup defaults as
+the base. EXIT MAINTENANCE keeps the live input and channel for the
+immediate return to the same instrument. To retain that route on
+reselection or restart, use MIDI > SAVE in PLAY. Otherwise the last
+saved route or startup default returns.
+
+For a focused Windows run with existing trusted packages, use
+`python -B tools/test_modular_product.py --menus NOJU.mxp NO-TP.mxp`
+with the paths to the two Windows product files. Set MX_FRAME, MX_MIDI,
+MX_STOPPED and MX_LEARN to absolute output filenames for raw 1024 by
+600 RGB332 frames. This mode skips package builds and loader checks.
 
 ## Development SDK and regression tests
 

@@ -56,7 +56,11 @@ static lv_obj_t *sliders[6], *values[6], *captions[6];
 static unsigned first, slot, target=1, assigned, cc, held, midi_feedback;
 static uint32_t pressed;
 static void (*panic_action)(void);
-static bool waiting, editing, learning;
+static bool waiting, editing, learning, midi_open, editing_cc;
+static unsigned page;
+static lv_obj_t *learn_hint,*remove_button,*transfer[3],*stage_info,*midi_status;
+static lv_obj_t *midi_live[6], *midi_header;
+static lv_obj_t *learn_last;
 static lv_obj_t *learn_button, *target_label, *learn_status;
 static unsigned displayed_recording;
 enum { PICKER=100, GEAR, CONTINUE, CANCEL, PREV, NEXT, BACK, FORWARD, RECALL, SAVE,
@@ -82,11 +86,14 @@ static void dismiss(void) {
     modal=NULL;
     displayed_recording=0;
 }
-static lv_obj_t *dialog(const char *name) {
+static lv_obj_t *make_dialog(const char *name,bool cancel) {
     dismiss();
     modal=lv_obj_create(lv_layer_top());
     lv_obj_set_size(modal,1024,600);
-    lv_obj_set_style_bg_opa(modal,LV_OPA_70,0);
+    lv_obj_set_style_bg_opa(modal,LV_OPA_COVER,0);
+    lv_obj_set_style_bg_color(modal,lv_color_hex(BACKGROUND),0);
+    lv_obj_set_style_border_width(modal,0,0);
+    lv_obj_set_style_radius(modal,0,0);
     lv_obj_set_style_pad_all(modal,0,0);
     lv_obj_remove_flag(modal,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(modal,click,LV_EVENT_CLICKED,(void *)(uintptr_t)CANCEL);
@@ -98,8 +105,40 @@ static lv_obj_t *dialog(const char *name) {
     lv_obj_set_style_text_color(box,lv_color_hex(CREAM),0);
     lv_obj_set_style_pad_all(box,0,0);
     title(box,name,22,20);
-    button(box,748,10,140,"CANCEL",CANCEL);
+    if (cancel) button(box,748,10,140,"CANCEL",CANCEL);
     return box;
+}
+static lv_obj_t *dialog(const char *name) { return make_dialog(name,true); }
+static lv_obj_t *caption(lv_obj_t *box,const char *s,int x,int y,unsigned color) {
+    lv_obj_t *o=header_label(box,"",x,y,&lv_font_montserrat_12,color);
+    lv_label_set_text(o,s);
+    return o;
+}
+static lv_obj_t *action(lv_obj_t *box,int x,int y,int w,const char *s,unsigned cmd,bool primary) {
+    lv_obj_t *o=button(box,x,y,w,s,cmd);
+    lv_obj_set_height(o,40);
+    lv_obj_set_style_text_font(o,&lv_font_montserrat_12,0);
+    lv_obj_set_style_bg_color(o,lv_color_hex(primary ? AMBER : PANEL),0);
+    lv_obj_set_style_text_color(o,lv_color_hex(primary ? BACKGROUND : CREAM),0);
+    lv_obj_set_style_border_width(o,0,0);
+    lv_obj_set_style_bg_color(o,lv_color_hex(BORDER),LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(o,lv_color_hex(BACKGROUND),LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(o,lv_color_hex(BORDER),LV_STATE_DISABLED);
+    lv_obj_set_style_border_color(o,lv_color_hex(PANEL),LV_STATE_DISABLED);
+    lv_obj_set_style_border_width(o,1,LV_STATE_DISABLED);
+    return o;
+}
+static void enable(lv_obj_t *obj,bool on) {
+    if (on) lv_obj_remove_state(obj,LV_STATE_DISABLED);
+    else lv_obj_add_state(obj,LV_STATE_DISABLED);
+}
+static void rule(lv_obj_t *box,int x,int y,int width) {
+    lv_obj_t *o=lv_obj_create(box);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_pos(o,x,y);
+    lv_obj_set_size(o,width,1);
+    lv_obj_set_style_bg_opa(o,LV_OPA_COVER,0);
+    lv_obj_set_style_bg_color(o,lv_color_hex(PANEL),0);
 }
 static void thumbnail(lv_event_t *event) {
     const mx_item *item=lv_event_get_user_data(event);
@@ -141,70 +180,119 @@ static void picker(void) {
         if (!v.items[i].identity && v.mode==MX_PLAY) lv_obj_add_state(b,LV_STATE_DISABLED);
     }
 }
-static void midi_dialog(void) {
-    char text[150];
-    const mx_item *item=&v.items[v.bank-1];
-    snprintf(text,sizeof(text),"MIDI    %s v%u    /    Sound %03u    %s",item->name,item->version,
-             v.slot+1,v.dirty?"Edited":"");
-    lv_obj_t *box=dialog(text);
-    snprintf(text,sizeof(text),"Input    %.30s    /    Channel %u (0 = Omni)",v.device,v.channel);
-    title(box,text,22,55);
-    if (v.saved) {
-        snprintf(text,sizeof(text),"Saved    %.30s    /    Channel %u (0 = Omni)    /    Sound %03u",
-                 v.saved_device,v.saved_channel,v.saved_slot+1);
-        title(box,text,22,82);
-    } else title(box,"No saved MIDI session",22,82);
-    title(box,"Control",22,131);
-    title(box,"Live value / CC",305,131);
-    title(box,"Saved value / CC",606,131);
-    for (unsigned i=first;i<first+6 && i<v.count;i++) {
-        int y=172+(i-first)*40;
-        const __typeof__(v.params[0]) *p=&v.params[i];
-        button(box,22,y-7,232,p->label,MAP+i-first);
-        snprintf(text,sizeof(text),"%d    /    %d",p->value,p->cc);
-        title(box,text,305,y);
-        if (v.saved) {
-            snprintf(text,sizeof(text),"%d    /    %d",p->saved,p->saved_cc);
-            title(box,text,606,y);
-        }
+static void cc_text(char *s,int cc) {
+    if (cc<0) strcpy(s,"Unassigned");
+    else snprintf(s,16,"CC %d",cc);
+}
+static void route_text(char *s,const char *device,unsigned channel) {
+    if (channel) snprintf(s,64,"%.26s   /   Ch %u",device,channel);
+    else snprintf(s,64,"%.26s   /   Omni",device);
+}
+static lv_obj_t *midi_box(bool learn) {
+    char s[112];
+    snprintf(s,sizeof(s),"%s    /    %.15s",learn?"MIDI Learn":"MIDI session",v.items[v.bank-1].name);
+    lv_obj_t *box=make_dialog(s,false);
+    caption(box,learn?"MAINTENANCE    /    AUDIO OFF":"PLAY    /    FULL SESSION",656,24,MUTED_CREAM);
+    rule(box,24,100,864);
+    rule(box,24,412,864);
+    if (!v.recording) {
+        enable(action(box,24,452,86,"Prev",learn?LEARN_BACK:MIDI_BACK,false),page!=0);
+        snprintf(s,sizeof(s),"%u / %u",1+page/6,(v.count+5)/6);
+        caption(box,s,126,465,CREAM);
+        enable(action(box,176,452,86,"Next",learn?LEARN_NEXT:MIDI_NEXT,false),page+6<v.count);
     }
-    button(box,22,435,110,"Prev",MIDI_BACK);
-    button(box,148,435,110,"Next",MIDI_NEXT);
-    title(box,"CC -1 = unassigned",298,447);
-    button(box,693,435,180,"Save MIDI",MX_MIDI_SAVE);
+    action(box,642,452,112,"CANCEL",CANCEL,false);
+    enable(action(box,770,452,118,"SAVE",learn?MX_LEARN_SAVE:MX_MIDI_SAVE,true),
+           !learn || (!v.recording && v.changes));
+    caption(box,learn?"SAVE writes assignments only":"SAVE writes input, channel, CCs and sound",284,465,MUTED_CREAM);
+    return box;
+}
+static void midi_values(void) {
+    char route[64],s[112];
+    route_text(route,v.device,v.channel);
+    snprintf(s,sizeof(s),"Active    %s    /    Sound %03u%s",route,v.slot+1,v.dirty?"    /    Edited":"");
+    lv_label_set_text(midi_header,s);
+    for (unsigned i=page;i<page+6 && i<v.count;i++)
+        lv_label_set_text_fmt(midi_live[i-page],"%d",v.params[i].value);
+}
+static void midi_dialog(void) {
+    char s[140],route[64];
+    midi_open=true;
+    editing_cc=false;
+    lv_obj_t *box=midi_box(false);
+    midi_header=header_label(box,"",24,49,&lv_font_montserrat_18,CREAM);
+    route_text(route,v.saved_device,v.saved_channel);
+    snprintf(s,sizeof(s),"Saved    %s    /    Sound %03u",route,v.saved_slot+1);
+    caption(box,v.saved?s:"No saved MIDI session",24,77,MUTED_CREAM);
+    caption(box,"PARAMETER",24,113,MUTED_CREAM);
+    caption(box,"VALUE",275,113,MUTED_CREAM);
+    caption(box,"ACTIVE CC",398,113,MUTED_CREAM);
+    caption(box,"PENDING",550,113,AMBER);
+    caption(box,"SAVED VALUE / CC",706,113,MUTED_CREAM);
+    for (unsigned i=page;i<page+6 && i<v.count;i++) {
+        int y=139+45*(i-page);
+        const __typeof__(v.params[0]) *p=&v.params[i];
+        action(box,24,y,218,p->label,MAP+i-page,false);
+        midi_live[i-page]=header_label(box,"",275,y+9,&lv_font_montserrat_18,CREAM);
+        cc_text(s,p->cc);
+        title(box,s,398,y+9);
+        cc_text(s,p->draft_cc);
+        caption(box,p->draft_cc!=p->cc?s:"-",550,y+13,AMBER);
+        char label[16];
+        cc_text(label,p->saved_cc);
+        snprintf(s,sizeof(s),"%d   /   %s",p->saved,label);
+        caption(box,v.saved?s:"-",706,y+13,CREAM);
+    }
+    midi_values();
+    snprintf(s,sizeof(s),"%u pending    /    Tap a parameter to edit its CC",v.changes);
+    midi_status=caption(box,s,24,423,AMBER);
+}
+static void show_candidate(void) {
+    if (!v.candidate) return;
+    lv_label_set_text_fmt(learn_status,"Last CC %u    /    Ch %u    /    Tap RECORDING to finish, then SAVE",v.candidate,v.heard_channel);
+    lv_label_set_text_fmt(learn_last,"CC %u",v.candidate);
 }
 static void learn_dialog(void) {
-    char line[110];
-    snprintf(line,sizeof(line),"MIDI Learn    %s    /    %.22s    /    Ch %u (0 = Omni)",
-        v.items[v.bank-1].name,v.device,v.channel);
-    bool candidate_only=v.recording && displayed_recording==v.recording && modal;
-    lv_obj_t *box=candidate_only?NULL:dialog(line);
-    if (v.recording) {
-        if (v.candidate) snprintf(line,sizeof(line),"Last CC %u   /   channel %u. Tap RECORDING to save.",v.candidate,v.heard_channel);
-        else strcpy(line,"Move one control. Tap RECORDING again to finish.");
-    } else if (v.conflict && v.conflict<=v.count) {
-        snprintf(line,sizeof(line),"CC already assigned to %s. Clear it first.",v.params[v.conflict-1].label);
-    } else strcpy(line,v.result<0?"Capture or write failed. Mapping unchanged.":
-        v.learn_result==1?"Mapping unchanged. No write.":
-        v.learn_result==2?"Mapping saved. Use Save MIDI in PLAY to keep the input and channel.":"RECORD saves only this assignment. CANCEL leaves Learn.");
-    if (!candidate_only) learn_status=header_label(box,"",20,74,&lv_font_montserrat_18,AMBER);
-    lv_label_set_text(learn_status,line);
-    if (candidate_only) return;
+    char line[128];
+    if (v.recording && displayed_recording==v.recording && modal) {
+        show_candidate();
+        return;
+    }
+    lv_obj_t *box=midi_box(true);
     displayed_recording=v.recording;
-    for (unsigned i=first;i<first+6 && i<v.count;i++) {
-        int y=119+51*(i-first);
-        title(box,v.params[i].label,24,y+6);
-        if (v.params[i].cc<0) strcpy(line,"Unassigned");
-        else snprintf(line,sizeof(line),"CC %d",v.params[i].cc);
-        title(box,line,257,y+6);
-        if (!v.recording || v.recording==i+1)
-            button(box,459,y,204,v.recording?"RECORDING":"RECORD",ARM+i);
-        if (!v.recording && v.params[i].cc>=0) button(box,698,y,154,"Clear",CLEAR+i);
+    route_text(line,v.device,v.channel);
+    title(box,line,24,52);
+    snprintf(line,sizeof(line),"%u pending",v.changes);
+    caption(box,line,760,57,AMBER);
+    caption(box,"PARAMETER",24,113,MUTED_CREAM);
+    caption(box,"SAVED",260,113,MUTED_CREAM);
+    caption(box,"PENDING",444,113,AMBER);
+    caption(box,"CAPTURE",620,113,MUTED_CREAM);
+    if (v.recording) strcpy(line,"Move a controller, then tap RECORDING to finish");
+    else if (v.conflict && v.conflict<=v.count)
+        snprintf(line,sizeof(line),"CC in use by %s. Clear that assignment first.",v.params[v.conflict-1].label);
+    else strcpy(line,v.learn_result==3?"Save failed. Saved CCs unchanged. Retry or cancel.":
+        v.result<0?"Capture unavailable. Check the selected MIDI input in PLAY.":
+        v.learn_result==1?"No change. Nothing written.":
+        v.learn_result==2?"Assignments saved. Use MIDI in PLAY to save the input and channel.":
+        v.changes?"Changes pending. SAVE confirms all pages. CANCEL discards pending changes.":
+        "Tap RECORD, move a controller, then tap RECORDING to finish.");
+    learn_status=caption(box,line,24,423,AMBER);
+    for (unsigned i=page;i<page+6 && i<v.count;i++) {
+        int y=139+45*(i-page);
+        const __typeof__(v.params[0]) *p=&v.params[i];
+        title(box,p->label,24,y+9);
+        cc_text(line,p->cc);
+        title(box,line,260,y+9);
+        cc_text(line,p->draft_cc);
+        bool active=v.recording==i+1;
+        lv_obj_t *value=caption(box,active?"Listening...":p->cc!=p->draft_cc?line:"-",444,y+13,AMBER);
+        if (active) learn_last=value;
+        if (!v.recording || active)
+            action(box,620,y,144,active?"RECORDING":"RECORD",ARM+i,active);
+        if (!v.recording && p->draft_cc>=0) action(box,780,y,108,"Clear",CLEAR+i,false);
     }
-    if (!v.recording) {
-        button(box,22,440,110,"Prev",LEARN_BACK);
-        button(box,148,440,110,"Next",LEARN_NEXT);
-    }
+    if (v.recording) show_candidate();
 }
 static void update(void) {
     editing=true;
@@ -214,7 +302,7 @@ static void update(void) {
     show(master,music && !original);
     show(midi_button,original);
     show(feedback,!original);
-    show(mark,(!original && music) || v.mode==MX_MAINTENANCE);
+    show(mark,!original && music);
     show(input,music);
     show(channel,music);
     show(panic_button,music);
@@ -241,9 +329,17 @@ static void update(void) {
     } else if (v.mode==MX_MAINTENANCE) {
         lv_label_set_text_fmt(target_label,"Bank %02u   /   %s",target,v.items[target-1].identity ?
             v.items[target-1].name : "Empty");
-        show(learn_button,v.learnable && v.bank==target);
-        if (learning && v.learnable) learn_dialog();
-        lv_label_set_text(lv_obj_get_child(mark,0),"MAINTENANCE");
+        bool installed=v.items[target-1].identity!=0;
+        bool available=v.learnable && v.bank==target && installed;
+        enable(learn_button,available);
+        enable(remove_button,installed);
+        for (int i=0;i<3;i++) enable(transfer[i],installed && (i!=2 || slot>=64));
+        lv_label_set_text(learn_hint,available ? "Edit controller assignments" :
+            !installed ? "Install an instrument first" : "Play this bank before learning");
+        lv_label_set_text(stage_info,installed ? (slot>=64 ?
+            "Export uses the slot selected in PLAY" : "For sound export, select 065-128 in PLAY") :
+            "Install an instrument to transfer sounds");
+        if (learning && available) learn_dialog();
         if (v.staged.identity) {
             lv_obj_t *box=dialog("Trust native code only after checking the build digest");
             char hex[65];
@@ -269,6 +365,10 @@ static void update(void) {
 static void submit(unsigned cmd,unsigned a,unsigned b) {
     if (waiting) return;
     if (!mx_request(v.epoch,cmd,a,b)) {
+        if (midi_feedback) {
+            midi_dialog();
+            lv_label_set_text(midi_status,"Busy. Try again.");
+        }
         midi_feedback=0;
         lv_label_set_text(feedback,"Busy - retry");
         return;
@@ -291,14 +391,19 @@ static void gesture(lv_event_t *ev) {
 static void click(lv_event_t *ev) {
     unsigned cmd=(uintptr_t)lv_event_get_user_data(ev);
     if (cmd==PANIC && v.mode==MX_PLAY && !atomic_load(&detach)) { panic_action(); return; }
-    if (editing || waiting || atomic_load(&detach)) return;
+    if (editing || waiting || atomic_load(&detach) || lv_obj_has_state(lv_event_get_target(ev),LV_STATE_DISABLED)) return;
     if (cmd==MX_MASTER) {
         submit(MX_MASTER,lv_slider_get_value(master),0);
         return;
     }
     if (cmd==CANCEL) {
+        if (editing_cc) { midi_dialog(); return; }
+        if (midi_open || learning) {
+            submit(MX_DISARM,0,0);
+            if (!waiting) return;
+            midi_open=learning=false;
+        }
         dismiss();
-        if (learning) { learning=false; submit(MX_DISARM,0,0); }
         if (v.staged.identity) submit(MX_CANCEL,0,0);
         return;
     }
@@ -320,18 +425,25 @@ static void click(lv_event_t *ev) {
         return;
     }
     if (cmd>=MAP && cmd<MAP+6) {
-        assigned=first+cmd-MAP;
-        cc=v.params[assigned].cc<0?0:v.params[assigned].cc;
+        if (!midi_open) { page=first; midi_open=true; }
+        editing_cc=true;
+        assigned=page+cmd-MAP;
+        cc=v.params[assigned].draft_cc<0?0:v.params[assigned].draft_cc;
     } else if (cmd==LESS || cmd==MORE) {
         do cc=(cc+(cmd==LESS?119:1))%120; while (cc==32 || cc==64 || cc==6 || cc==38 || (cc>=96 && cc<=101));
     } else {
         switch (cmd) {
-        case LEARN: learning=true; first=0; learn_dialog(); return;
-        case LEARN_BACK: first=first>=6?first-6:0; learn_dialog(); return;
-        case LEARN_NEXT: if (first+6<v.count) first+=6; learn_dialog(); return;
-        case MIDI_BACK: first=first>=6?first-6:0; update(); midi_dialog(); return;
-        case MIDI_NEXT: if (first+6<v.count) first+=6; update(); midi_dialog(); return;
-        case MIDI: midi_dialog(); return;
+        case LEARN: learning=true; page=0; learn_dialog(); return;
+        case LEARN_BACK: case MIDI_BACK:
+            page=page>=6?page-6:0;
+            if (learning) learn_dialog(); else midi_dialog();
+            return;
+        case LEARN_NEXT: case MIDI_NEXT:
+            if (page+6<v.count) page+=6;
+            if (learning) learn_dialog(); else midi_dialog();
+            return;
+        case MIDI: page=0; midi_dialog(); return;
+        case MX_LEARN_SAVE: submit(cmd,0,0); return;
         case PICKER: picker(); return;
         case CONTINUE: dismiss(); submit(MX_MAINTAIN,held,0); return;
         case PANIC: panic_action(); return;
@@ -350,8 +462,8 @@ static void click(lv_event_t *ev) {
             return;
         case REMOVE: button(dialog("Remove selected instrument?"),40,240,260,"REMOVE",MX_REMOVE); return;
         case TRUST: dismiss(); submit(MX_INSTALL,target,0); return;
-        case CONFIRM: dismiss(); midi_feedback=MX_ASSIGN; submit(MX_ASSIGN,assigned+1,cc); return;
-        case MX_MIDI_SAVE: dismiss(); midi_feedback=cmd; submit(cmd,0,0); return;
+        case CONFIRM: midi_feedback=MX_ASSIGN; submit(MX_ASSIGN,assigned+1,cc); return;
+        case MX_MIDI_SAVE: midi_feedback=cmd; submit(cmd,0,0); return;
         case MX_SAVE: dismiss(); submit(cmd,slot,0); return;
         default: dismiss(); submit(cmd,target,0); return;
         }
@@ -430,15 +542,17 @@ static void sync_view(lv_timer_t *timer) {
         return;
     }
     if (atomic_load(&detach)==2) return;
-    unsigned epoch=v.epoch, prior=v.slot;
+    unsigned epoch=v.epoch, prior=v.slot, completed=v.completed;
     bool changed=mx_snapshot(&v);
     if (atomic_load(&detach)==2) return;
     if (atomic_load(&detach)==3) {
         if (!changed) return;
         atomic_store(&detach,0);
-        show(busy,false);
         gate_touch(false);
     }
+    /* MIDI traffic also publishes snapshots. Only a command completion
+     * acknowledges a pending dialog action. */
+    if (epoch!=v.epoch || completed!=v.completed) waiting=false;
     if (mounted && !waiting && !modal && epoch==v.epoch && !atomic_load(&detach)) {
         if (!unsent) unsent=mounted->take(&outgoing);
         if (unsent && mx_submit_gesture(v.epoch,&outgoing)) {
@@ -447,9 +561,8 @@ static void sync_view(lv_timer_t *timer) {
         }
     }
     if (!changed) return;
-    waiting=false;
     if (epoch!=v.epoch) {
-        learning=false;
+        learning=midi_open=editing_cc=false;
         midi_feedback=0;
         if (mounted && mounted!=v.panel) unmount_panel();
         if (!mounted && !mount_panel()) {
@@ -468,16 +581,15 @@ static void sync_view(lv_timer_t *timer) {
     if (v.mode==MX_MAINTENANCE && epoch!=v.epoch && v.bank) target=v.bank;
     show(maintenance,v.mode==MX_MAINTENANCE);
     update();
-    if (midi_feedback && v.mode==MX_PLAY && !waiting) {
-        if (v.result<0 && midi_feedback==MX_ASSIGN && v.conflict && v.conflict<=v.count) {
-            char warning[96];
-            snprintf(warning,sizeof(warning),"CC already assigned to %s",v.params[v.conflict-1].label);
-            dialog(warning);
-        } else if (v.result<0) dialog("MIDI operation failed");
-        else if (midi_feedback==MX_MIDI_SAVE) dialog("MIDI session saved");
-        else midi_dialog();
+    if (midi_feedback && !waiting && v.mode==MX_PLAY) {
+        midi_dialog();
+        if (!v.accepted && midi_feedback==MX_ASSIGN && v.conflict && v.conflict<=v.count)
+            lv_label_set_text_fmt(midi_status,"CC in use by %s. Clear it first.",v.params[v.conflict-1].label);
+        else if (!v.accepted) lv_label_set_text(midi_status,"MIDI operation failed. Saved session unchanged.");
+        else if (midi_feedback==MX_MIDI_SAVE) lv_label_set_text(midi_status,"MIDI session saved.");
         midi_feedback=0;
-    }
+    } else if (midi_open && !editing_cc) midi_values();
+    show(busy,false);
     atomic_store(&ready,v.mode==MX_PLAY);
 }
 
@@ -518,8 +630,10 @@ bool mx_screen(lv_obj_t **midi,lv_obj_t **selector,void (*panic)(void)) {
     busy=lv_obj_create(lv_layer_top());
     header_box_style(busy,BACKGROUND,BORDER);
     lv_obj_set_size(busy,1024,600);
-    title(busy,"Switching...",421,276);
-    show(busy,false);
+    /* Cover the common widgets until the first complete owner snapshot.
+     * The same opaque surface fences input and hides teardown on switches. */
+    lv_obj_set_style_radius(busy,0,0);
+    lv_obj_set_style_border_width(busy,0,0);
     surface=lv_obj_create(root);
     maintenance=lv_obj_create(root);
     lv_obj_t *pages[]={surface,maintenance};
@@ -548,19 +662,32 @@ bool mx_screen(lv_obj_t **midi,lv_obj_t **selector,void (*panic)(void)) {
     button(surface,140,408,110,"Next",FORWARD);
     title(surface,"Tap a parameter name to assign MIDI CC",293,418);
     button(surface,800,408,145,"MIDI",MIDI);
-    title(maintenance,header_identity(),40,12);
-    title(maintenance,"OFFLINE    /    Audio and musical MIDI stopped    /    Wi-Fi off",40,45);
-    title(maintenance,"Choose a bank, stage a trusted package, then verify its fingerprint.",40,102);
-    target_label=header_label(maintenance,"",40,135,&lv_font_montserrat_18,AMBER);
-    button(maintenance,40,170,210,"Select bank",PICKER);
-    button(maintenance,270,170,210,"Stage package",MX_STAGE);
-    button(maintenance,500,170,210,"Remove",REMOVE);
-    button(maintenance,40,250,210,"Export bank",MX_EXPORT);
-    button(maintenance,270,250,210,"Export sound",EXPORT_ONE);
-    button(maintenance,500,250,210,"Import",IMPORT_BANK);
-    title(maintenance,"Export sound uses the slot selected in PLAY. Only slots 065-128 are writable.",40,312);
-    button(maintenance,40,370,320,"EXIT MAINTENANCE",MX_LEAVE);
-    learn_button=button(maintenance,400,370,270,"MIDI Learn",LEARN);
-    feedback=header_label(root,"Starting...",24,564,&lv_font_montserrat_18,AMBER);
+    lv_obj_set_pos(maintenance,62,35);
+    lv_obj_set_size(maintenance,900,506);
+    title(maintenance,"MAINTENANCE",32,25);
+    caption(maintenance,"Audio off       /       Musical MIDI off       /       Wi-Fi off",533,30,MUTED_CREAM);
+    rule(maintenance,32,68,834);
+    caption(maintenance,"INSTRUMENT",32,94,AMBER);
+    target_label=header_label(maintenance,"",230,89,&lv_font_montserrat_18,CREAM);
+    action(maintenance,712,80,154,"Select bank",PICKER,false);
+    caption(maintenance,"INSTALLATION",32,155,MUTED_CREAM);
+    caption(maintenance,"Local package",230,155,CREAM);
+    action(maintenance,546,142,150,"Stage package",MX_STAGE,false);
+    remove_button=action(maintenance,712,142,154,"Remove",REMOVE,false);
+    rule(maintenance,32,202,834);
+    caption(maintenance,"MIDI",32,237,AMBER);
+    learn_hint=caption(maintenance,"",230,237,CREAM);
+    learn_button=action(maintenance,712,224,154,"MIDI Learn",LEARN,false);
+    rule(maintenance,32,285,834);
+    caption(maintenance,"SOUNDS",32,319,AMBER);
+    transfer[0]=action(maintenance,230,306,142,"Import",IMPORT_BANK,false);
+    transfer[1]=action(maintenance,388,306,150,"Export bank",MX_EXPORT,false);
+    transfer[2]=action(maintenance,554,306,150,"Export sound",EXPORT_ONE,false);
+    stage_info=caption(maintenance,"",230,357,MUTED_CREAM);
+    rule(maintenance,32,395,834);
+    caption(maintenance,"SYSTEM",32,423,MUTED_CREAM);
+    caption(maintenance,header_identity(),32,450,CREAM);
+    action(maintenance,656,427,210,"EXIT MAINTENANCE",MX_LEAVE,true);
+    feedback=caption(root,"",68,556,AMBER);
     return lv_timer_create(sync_view,16,NULL)!=NULL;
 }
