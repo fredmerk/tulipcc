@@ -139,7 +139,9 @@ procedure remains restricted to the original lab unit.
 
 ### Private programming interface
 
-Unqualified on hardware. Keep the board disconnected during offline review.
+One [supervised OTA1 update](R11_RECOVERY_001.md#supervised-ota1-result)
+passed on the lab R11. General use remains unqualified. Keep the board
+disconnected during offline review.
 For any future supervised session, independently verify both kits, board MAC,
 running slot, current backups and shared formats before granting any consent.
 See the [first trial limits](R11_RECOVERY_001.md#first-ota-trial).

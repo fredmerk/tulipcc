@@ -114,8 +114,7 @@ BIN grew by 320 bytes with unchanged IRAM, DRAM data and BSS section sizes.
 The actual kit pair passed a RAM trial and continuation after one staged
 sector. These checks do not establish real boot, sound or data retention.
 
-**Physical stop on 2027-01-01 (#13). Do not use the generic writer
-until reviewed.** Fred identified WRITES 7d826f2139ce before ROM and
+**Initial physical stop on 2027-01-01 (#13).** Fred identified WRITES 7d826f2139ce before ROM and
 waived current backup for this development unit only. A private host copy
 checked the approved identity and kit pair without claiming a backup.
 ROM identity, security, geometry, boot chain and OTA0 bytes including
@@ -123,16 +122,38 @@ padding passed. The preview matched the bounds above. The single attempt
 stopped in esptool 4.14.0 before flash erase or payload transfer. No retry,
 selection or application restart. Post-stop reads confirmed the loader and
 table, original padded OTA0, unchanged VALID seq 1 and erased second record,
-and a fully blank OTA1. The board remained in download mode. Candidate boot,
-automatic confirmation, persistence and musical checks remain untested.
+and a fully blank OTA1. The board remained in download mode. Candidate boot and
+confirmation were untested at this point.
 
 The generic transport passed a resident stub to esptool.main without the
 private installer's pre-transfer sync and identity check. run_stub tried to
 reload it and mem_begin rejected overlapping RAM. The mocked main missed
 this path. Windows then reported a locked temporary file during cleanup.
-Before another authorized attempt, review synchronization on the same
-handle and test real esptool dispatch with simulated transport, including
-cleanup and preservation of the first error.
+
+### Supervised OTA1 result
+
+On 2027-01-01 installer `93dcbaae` synchronized the resident RAM loader
+and checked the target on the same UART before each transfer. It bounded
+retries on the wrapper created by run_stub and on individual blocks.
+The Windows cleanup closes the specific input retained by esptool on
+early failure and reports secondary errors separately. All 30 installer
+tests passed, including the original failure and corrected dispatch through
+real esptool 4.14.0 with simulated device replies. Nine private checks passed
+with the same waiver restriction and the unchanged kit pair.
+
+After detecting the previous stub, the operator session started from ROM
+to verify security and load the pinned stub. The newly authorized attempt
+programmed OTA1 once (204 sectors) and selected NEW seq 2 once (one sector)
+after full readback. No other host ranges changed. Following two normal
+boots and clean Hold STOPs, both complete records matched VALID seq 1
+and VALID seq 2 with correct CRCs. PENDING_VERIFY is inferred. Both padded
+images matched, including the SHA-256 of each unpadded BIN. Loader and
+table matched. Fred reported stable play, revision `887e35d73f74`, test
+slot 127 and TRS channel 1 on restart. No audio fault, MIDI overflow or
+touch overflow was reported by either shutdown. The waiver applies only
+to this unit. Do not repeat this first transition with two valid records.
+
+### Selection and recovery limits
 
 The #52 image has no startup confirmation or updater. IDF 5.4.1
 `otatool.py` changes sequence and CRC but leaves a blank state UNDEFINED,
@@ -170,7 +191,7 @@ optional record can fall back to Init or default MIDI without replacing it.
 v1/v2 load with Noise zero. Explicit saves use v3. Preserve original files
 for firmware without v3 support. NVS initialization can maintain its own
 metadata. Check presets, remembered selection, MIDI, touch and audio after
-first boot and restart. Physical trial, power loss and recovery remain open.
+first boot and restart. Power loss, rollback and recovery still need physical validation.
 
 **Recovery.** Treat a partial transfer, failed readback or failed first
 boot as unverified. Enter ROM with BOOT and EN and verify the intended kit

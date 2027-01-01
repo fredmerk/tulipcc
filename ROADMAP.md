@@ -18,11 +18,10 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 [private clean installation](docs/R11_RECOVERY_001.md#13-supervised-result-on-2027-01-01)
 was accepted on one development unit. [Portable verification and clean
 previews](docs/INSTALL.md#check-a-portable-kit-without-a-board) run offline.
-[Read-only inspection](docs/R11_RECOVERY_001.md#execution-and-recovery) matched the development unit. The private Writes candidate now checks startup before confirming an OTA
-trial. The first OTA0 to OTA1 selection has been checked against pinned IDF
-code in RAM. The first [physical attempt](docs/R11_RECOVERY_001.md#first-ota-trial)
-stopped before flash transfer on a resident esptool stub. Keep the generic
-writer on hold for transport review and a newly authorized trial.
+[Read-only inspection](docs/R11_RECOVERY_001.md#execution-and-recovery) matched the development unit.
+The [supervised update](docs/R11_RECOVERY_001.md#supervised-ota1-result)
+on that unit confirmed OTA1 `887e35d73f74` and preserved VALID OTA0.
+The unit-specific backup waiver gives no general data retention evidence.
 Generic hardware installation, backed-up updates and recovery after
 interruption or failed first boot still require qualification.
 
@@ -154,7 +153,7 @@ The #13 [first trial](docs/R11_RECOVERY_001.md#first-ota-trial) needs separate
 selection approval and a current verified backup. It is outside the following
 same-slot procedure.
 
-Only for an authorized app update on the unchanged known R11 ([#34][audit-cold], [#35][audit-write]). Finish writes, perform Hold STOP and maintain stable power and cables. Confirm identity, flash geometry, security state, independent ROM access, verified backups and recovery tools. Compare boot prefix and table with the reference and validate both OTA records, CRCs, state and selection each time. Expect **OTA0** since #34. Historical RC1 OTA1 addresses are obsolete for this unit.
+Only for an authorized app update on the unchanged known R11 ([#34][audit-cold], [#35][audit-write]). Finish writes, perform Hold STOP and maintain stable power and cables. Confirm identity, flash geometry, security state, independent ROM access, verified backups and recovery tools. Compare boot prefix and table with the reference and validate both OTA records, CRCs, state and selection each time. The last verified selection after #13 is **OTA1**. Recheck both slots and the running application before any change. Preserve OTA0 as fallback.
 
 Verify the exact build, target, profile, image integrity, hash, size and sector-rounded erase bounds inside the selected partition. Write only the application. Preserve the other slot, NVS, files, preferences, OTA metadata and GT911. Verify transfer, read back the entire written range including FF padding and recheck the unchanged boot/table/OTA prefix before any separately authorized start. No routine new 32 MiB backup or full reread. Stop on any divergence and return to detailed preflight. Exclude initial installation, recovery, hardware or layout changes and end-user procedures.
 
