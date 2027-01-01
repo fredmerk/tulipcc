@@ -65,7 +65,7 @@ static bool parse(const uint8_t *p, size_t n, mx_item *item) {
     uint32_t abi_version=mx_get(p+80), schema_budget=mx_get(p+84);
     if ((abi_version & 65535)!=MODULA_ABI_V1 || !(abi_version >> 16) ||
         !(schema_budget & 65535) || (schema_budget >> 16)!=MODULA_STATE_MAX ||
-        !mx_get(p+88) || mx_get(p+88)>0xffffff || mx_get(p+100)) return false;
+        !mx_get(p+88) || mx_get(p+88)>0xffffff || mx_get(p+100)!=2) return false;
     const uint8_t *blob = p + HEADER;
     unsigned bytes = mx_get(p+12);
 #ifdef _WIN32

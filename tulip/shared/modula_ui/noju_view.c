@@ -654,7 +654,12 @@ bool modula_noju_view_create(lv_obj_t *screen, lv_obj_t **midi_input, lv_obj_t *
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_style_text_font(screen, &lv_font_montserrat_18, 0);
     lv_obj_set_style_text_color(screen, lv_color_hex(CREAM), 0);
+#ifdef MX_PANEL_CLIENT
+    static const modula_module_descriptor descriptor = {.mark=NOJU_MARK};
+    const modula_module_descriptor *instrument = &descriptor;
+#else
     const modula_module_descriptor *instrument = modula_module_at(0);
+#endif
     if (!instrument || !modula_header_create(&view.bar, screen, &instrument->mark,
                                               midi_input, midi_channel, panic)) return false;
     view.gate_touch = gate_touch ? gate_touch : shield_touch;

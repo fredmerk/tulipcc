@@ -40,7 +40,7 @@ and schema into the module. See the [instrument guide](../docs/INSTRUMENTS.md).
 The product file instrument.mxp has a 104-byte little-endian header
 (MXW1 or MXR1, ID, entry offset, payload length, 16-byte name,
 48-byte description, ABI, version, schema, maximum state, RGB, icon
-and four reserved zeros). A Windows DLL or R11 MX01 image follows.
+and a 32-bit product contract revision, currently 2). A Windows DLL or R11 MX01 image follows.
 The trailing SHA-256 covers header and payload. The physical probe
 accepts only its three pinned raw images. Product packages use the
 bounded descriptor, image validation and deliberate local approval.
@@ -96,6 +96,40 @@ before tapping Stage package, Import or Export. The link uses 115200
 without a requested reset. Check success on the instrument. Never use
 this protocol with the boot probe. First install must reach a working
 PLAY session for normal Writes confirmation.
+
+## Instrument panels and MIDI Learn
+
+The generic parameter surface is the default for NO-TP and NO-TX.
+To supply a custom panel, place panel_impl.h beside instrument.c and
+include it for MX_PANEL_CLIENT builds. Build the modular R11 host once
+to establish the pinned sdkconfig. Use the [panel contract](sdk/panel.h)
+and [widget services](sdk/widgets.h) as in [NOJU](noju/panel_impl.h).
+Return the panel table during DESCRIBE. The host rejects a mismatched
+product contract or table size. Use the same pinned LVGL headers on
+both sides. The widget service table is valid only on the LVGL owner.
+Keep widgets under the supplied root, callbacks tied to those widgets,
+and no outstanding tasks or timers. Only the serialized control owner
+touches the instrument and storage. Exchange bounded gestures and
+readouts by value. The host gates input and waits for UI teardown before
+unloading the library. A failed stop retains the code.
+
+NOJU builds the original two-row surface into its own package. Tap
+NO-JU to select an instrument, use the bottom MIDI button for session
+values and manual assignment, and hold the gear for two seconds to
+enter maintenance. Use the preset list to search or revert, the disk
+button to save a named sound, and the master slider or reset control
+to change output level. On Windows the text fields accept keyboard input.
+
+To learn a MIDI control, select and play the instrument, set its input
+and channel, enter maintenance and keep that bank selected. Choose MIDI
+Learn and tap RECORD on one row. Move a control and check the last CC
+and channel. Tap RECORDING again to save only that assignment. Clear
+removes one assignment. A conflicting assignment must be cleared first.
+CC0/32, 64, 6/38, 96..101 and 120..127 are reserved. Capture ignores
+notes and programs. Cancellation, input loss and exit discard the
+candidate. The owner uses the last saved session or validated startup
+defaults as the base for the update. It never copies an unsaved sound
+into this transaction. A separate Save MIDI commits the current session.
 
 ## Development SDK and regression tests
 

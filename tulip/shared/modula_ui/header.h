@@ -35,6 +35,7 @@ void modula_header_midi(modula_midi_input_state state, modula_midi_counters coun
 /* Shared LVGL primitives for the bar and instrument surface. */
 #ifdef MODULA_PRODUCT
 const char *header_identity(void);
+void header_unbind(void);
 #endif
 lv_obj_t *header_label(lv_obj_t *parent, const char *text, int32_t x, int32_t y,
                        const lv_font_t *font, uint32_t color);

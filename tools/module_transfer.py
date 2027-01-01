@@ -19,6 +19,10 @@ def validate(blob, target):
         return "mxb"
     if len(blob) < 200 or len(blob) != 136 + struct.unpack_from("<I", blob, 12)[0]:
         raise ValueError("bad package size")
+    abi, version, schema, budget = struct.unpack_from("<HHHH", blob, 80)
+    if (abi != 1 or not version or not schema or budget != 1024 or
+            struct.unpack_from("<I", blob, 100)[0] != 2):
+        raise ValueError("incompatible product descriptor")
     if target == b"MXR1" and len(blob) > 192*1024+136:
         raise ValueError("oversized R11 module")
     return "mxp"

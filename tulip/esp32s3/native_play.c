@@ -118,7 +118,7 @@ void play_usb_present(bool connected, bool failed) {
     }
     if (!connected && status.requested_port == USB_PORT) {
         if (present) ++counts.disconnects;
-        if (running) fence();
+        if (running || command.token) fence();
         status.requested_port = status.active_port = UNASSIGNED;
         status.active_state = MODULA_MIDI_UNASSIGNED;
         status.result = failed ? MODULA_MIDI_CHANGE_DRIVER_FAILED : MODULA_MIDI_CHANGE_DISCONNECTED;
@@ -207,7 +207,11 @@ void play_panic(void) {
 // Keep draining the native touch queue. The existing clickable label
 // intercepts new presses above the menus and the top-layer PANIC button.
 static void show_stop(const char *text) {
+#ifdef MODULA_PRODUCT
+    if (lv_obj_get_width(stop_label)<1000) {
+#else
     if (lv_obj_get_parent(stop_label) != lv_layer_top()) {
+#endif
         lv_obj_set_parent(stop_label, lv_layer_top());
         lv_obj_set_pos(stop_label, 0, 0);
         lv_obj_set_size(stop_label, lv_pct(100), lv_pct(100));
@@ -287,16 +291,18 @@ static void exchange(lv_timer_t *timer) {
     if (change.active_port >= 0) strcpy(inputs.active_name, inputs.names[change.active_port]);
     modula_midi_input_view_sync(&inputs, &change);
     modula_midi_channel_view_sync(selected);
-#ifdef MODULA_PRODUCT
-    (void)stats;
-#else
     modula_header_midi(change.active_state, stats, lv_tick_get());
+#ifndef MODULA_PRODUCT
     if (owner_read(state.revision, &state)) modula_noju_view_sync(&state);
 #endif
     static const char *shown;
     if (shown != label) {
         shown = label;
+#ifdef MODULA_PRODUCT
+        lv_label_set_text_static(stop_label,"Hold STOP");
+#else
         lv_label_set_text_fmt(stop_label, "%s | Hold STOP", label);
+#endif
     }
 #ifndef MODULA_PRODUCT
     noju_control_request request;
@@ -328,6 +334,12 @@ bool play_create_ui(void) {
     modula_header_set_heap_reader(read_heap);
     stop_label = header_label(screen, "Starting...", 654, 570, &lv_font_montserrat_18, AMBER);
     if (!stop_label) return false;
+#ifdef MODULA_PRODUCT
+    lv_obj_set_style_text_font(stop_label,&lv_font_montserrat_12,0);
+    lv_obj_set_pos(stop_label,795,574);
+    lv_obj_set_parent(stop_label,lv_layer_top());
+    lv_label_set_text_static(stop_label,"Hold STOP");
+#endif
     lv_obj_add_flag(stop_label, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(stop_label, 8);
     lv_obj_add_event_cb(stop_label, stop, LV_EVENT_LONG_PRESSED, NULL);
@@ -378,6 +390,13 @@ static void message(void *ctx, modula_midi_source src, const uint8_t *data, size
             trial_phase = PREPARE;
         return;
     }
+#endif
+#ifdef MODULA_PRODUCT
+    if (mx_learning()) {
+        mx_learn_input(data,length,accept);
+        return;
+    }
+    if (!mx_playing()) return;
 #endif
     if (accept && native_ui_fault() == ESP_OK)
         play_route(data, length);
@@ -593,6 +612,45 @@ bool play_drain(void) {
 }
 
 #ifdef MODULA_PRODUCT
+/* The PLAY consumer is stopped. Arm only the selected physical input
+ * with a fresh ingress token. USB supervision remains on its owner. */
+bool play_capture(bool enabled) {
+    trs_token=0;
+    mailbox_enter();
+    fence();
+    status.active_port=status.requested_port=UNASSIGNED;
+    status.active_state=MODULA_MIDI_UNASSIGNED;
+    bool usb=preferred_source==MIDI_R11_USB;
+    bool available=host_started && !running && !stopping &&
+        preferred_source!=MIDI_R11_UNASSIGNED && (usb ? present && !usb_failed : trs_ready);
+    mailbox_leave();
+    if (!discard_input()) return false;
+    if (!enabled) return true;
+    if (!available || (!usb && !trs_midi_flush()) || !open_ingress()) return false;
+    uint32_t fresh=modula_midi_ingress_open(usb ? MODULA_MIDI_USB : MODULA_MIDI_UART);
+    if (!fresh) { discard_input(); return false; }
+    mailbox_enter();
+    if (usb) {
+        status.requested_port=USB_PORT;
+        command.token=fresh;
+    } else trs_token=fresh;
+    command.hold=false;
+    mailbox_leave();
+    return true;
+}
+void play_capture_poll(void) {
+    bool more=false;
+    if (play_usb_command().hold ||
+        (trs_token && trs_midi_read(trs_token,&more)!=MODULA_MIDI_RX_ACCEPTED)) {
+        mx_learn_lost();
+        return;
+    }
+    modula_midi_ingress_process(0);
+    mailbox_enter();
+    bool lost=command.hold || (!trs_token && (!command.token || !present || usb_failed));
+    mailbox_leave();
+    if (lost) mx_learn_lost();
+}
 void play_module_route(midi_settings *s,bool restore) {
     mailbox_enter();
     if (restore) {

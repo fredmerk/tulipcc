@@ -23,12 +23,11 @@ static void exchange_midi_inputs(lv_timer_t *timer) {
         modula_midi_input_view_sync(&midi_inputs, &status);
 #ifdef MODULA_PRODUCT
         modula_midi_channel_view_sync(win_midi_channel());
-#else
+#endif
         win_midi_stats s = win_midi_get_stats();
         modula_header_midi(status.active_state, (modula_midi_counters){
             s.received, s.output_sent, s.input_dropped, s.output_dropped,
             s.rx_errors, s.tx_errors, s.disconnects}, lv_tick_get());
-#endif
     }
 }
 

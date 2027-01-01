@@ -36,6 +36,8 @@
 #ifdef MODULA_PRODUCT
 #include "product.h"
 extern void win_module_route(midi_settings *,bool);
+extern bool win_module_capture(bool);
+extern void win_capture_poll(void);
 #endif
 #include "modula/module.h"
 #include "native_storage.h"
@@ -181,7 +183,7 @@ static void product_fence(void) {
 }
 static unsigned __stdcall run_native_audio(void *unused) {
     (void)unused;
-    const mx_device device={product_start,product_stop,product_fence,win_module_route,audio_control_event};
+    const mx_device device={product_start,product_stop,product_fence,win_module_route,audio_control_event,mx_screen_detach,win_module_capture};
     win_midi_load_settings(control_store,audio_control_event);
     if (!mx_boot(control_store,&device)) {
         audio_start_failed("Modular start failed",0,true);
@@ -189,10 +191,16 @@ static unsigned __stdcall run_native_audio(void *unused) {
     }
     if (InterlockedCompareExchange(&audio_status,AUDIO_READY,AUDIO_STARTING)==AUDIO_STARTING)
         SetEvent(audio_ready_event);
+    bool admitted=false;
     while (!InterlockedCompareExchange(&audio_stop_requested,0,0)) {
-        if (mx_playing()) {
+        if (mx_playing() && mx_screen_ready()) {
+            if (!admitted) product_fence();
+            admitted=true;
             if (!service_native_controls()) break;
             if (!amy_voice_panic_pending()) tulip_win_midi_drain();
+        } else {
+            admitted=false;
+            if (mx_learning()) win_capture_poll();
         }
         mx_tick();
         if (WaitForSingleObject(audio_stop_event,2)!=WAIT_TIMEOUT) break;
@@ -625,6 +633,9 @@ int main(int argc, char **argv) {
     }
 
 audio_exit:
+#ifdef MODULA_PRODUCT
+    mx_screen_finish();
+#endif
     win_midi_quiesce();
     stop_audio_owner(audio_thread);
 #ifndef MODULA_PRODUCT

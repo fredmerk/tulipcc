@@ -1,11 +1,19 @@
 /* SPDX-License-Identifier: MIT */
 #include "module_v1.h"
+#ifdef MX_PANEL_CLIENT
+#include "modula_ui/noju_view.h"
+#include "modula_ui/header.h"
+#include <ctype.h>
+#endif
 #define MODULA_SERVICE_CLIENT
 #include "services.h"
 #include "modula/noju_module.c"
 
 #ifdef MODULA_PRODUCT
 #include "bank_ops.h"
+#ifdef MX_PANEL_CLIENT
+#include "panel_impl.h"
+#endif
 static int describe(modula_detail_v1 *out, unsigned id) {
     static const char *const labels[] = {
         "Pan A", "Pan B", "Level A", "Level B", "Cutoff A", "Cutoff B",
@@ -61,6 +69,9 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
     }
     if (!*active || services != host->services) return -1;
 #ifdef MODULA_PRODUCT
+#ifdef MX_PANEL_CLIENT
+    if (operation == MODULA_MODULE_DESCRIBE && host->panel) *host->panel=&surface_api;
+#endif
     if (operation == MODULA_MODULE_DESCRIBE && host->preset) *host->preset = &bank;
     if (operation == MODULA_MODULE_DESCRIBE) return describe(host->detail, 0);
     if (operation == MODULA_MODULE_DETAIL) return describe(host->detail, value);
@@ -100,6 +111,9 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         if (value > 127 || arg > 127) return -1;
         return host->note(host->context, value, arg);
     case MODULA_MODULE_STOP:
+#ifdef MX_PANEL_CLIENT
+        if (!modula_noju_session(NULL)) return -1;
+#endif
         if (!noju_deactivate(active)) return -1;
         noju_deinit(active);
         modula_noju_storage(NULL);

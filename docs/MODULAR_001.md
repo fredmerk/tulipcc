@@ -62,7 +62,7 @@ These are probe measurements only.
 The [SDK and product workflow](../instruments/README.md) describes the
 separate Modular profiles. Their catalog, product packages, extended
 host table, UI, storage and transition paths were developed after the
-only authorized programming. No product firmware ran on the board.
+probe programming. Product validation requires separate evidence.
 
 The focused Windows harness uses the product objects, a test main and
 real DLLs. It covers sound generation, program and graphical selection,
@@ -71,10 +71,10 @@ maintenance exit, removal, duplicate ID refusal, altered data, wrong
 target, sound archive exchange and a new template ID built after the
 host. Serial replay tests the client protocol without a board.
 
-The new shared control view uses pages of parameters. Full visual parity
-with the earlier NOJU panel, custom preset naming and master volume
-controls are outstanding. WinMM and R11 driver transitions still need
-real-device confirmation. The package trust boundary assumes a trusted
+The first product prototype used generic controls only. The next candidate
+includes the original NOJU surface in the package, master volume, named
+saves and a generic offline MIDI learner. See the [issue report](https://github.com/fredmerk/tulipcc/issues/26)
+for the exact candidate and target-specific qualification results. The package trust boundary assumes a trusted
 build and protected storage. Wi-Fi remains deferred under #55.
 
 Before integration, verify the final candidate on both targets with

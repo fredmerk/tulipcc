@@ -56,6 +56,7 @@ typedef struct {
     modula_sound_v1 *sound; /* Owner scratch for capture and restore only. */
 #ifdef MODULA_PRODUCT
     modula_detail_v1 *detail;
+    const struct mx_panel **panel;
     void **preset; /* borrowed preset_bank during activation */
 #endif
 } modula_host_v1;

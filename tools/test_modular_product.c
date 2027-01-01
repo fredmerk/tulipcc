@@ -6,9 +6,25 @@
 #include "lvgl.h"
 #include "native_storage.h"
 #include "amy.h"
+#include "amy_midi.h"
 #undef assert
 #define assert(expr) do { if (!(expr)) { fprintf(stderr,"Assertion %d: %s\n",__LINE__,#expr); exit(1); } } while (0)
 static mx_view ui;
+static const preset_store *real_disk;
+static bool fail, armed;
+static unsigned writes;
+static bool replace(const char *name,const uint8_t *p,size_t size) {
+    if (!strncmp(name,"ms-",3)) {
+        writes++;
+        if (fail) return false;
+    }
+    return real_disk->replace(name,p,size);
+}
+static bool capture(bool enabled) {
+    assert(armed!=enabled);
+    armed=enabled;
+    return true;
+}
 static bool audio;
 static bool start(void) {
     assert(!audio);
@@ -25,6 +41,11 @@ static bool stop(void) {
     return true;
 }
 static void fence(void) {}
+static bool close_ui(void) {
+    extern void mx_screen_unmount(void);
+    if (mx_screen_ready()) mx_screen_unmount();
+    return true;
+}
 static void route(midi_settings *s,bool restore) {
     if (!restore) s->channel=1;
 }
@@ -37,6 +58,60 @@ static bool command(unsigned cmd,unsigned a,unsigned b) {
     }
     assert(0);
     return ui.result==1;
+}
+static void learn_cc(unsigned cc,unsigned channel,bool admitted) {
+    uint8_t msg[]={0xb0+channel-1,cc,100};
+    mx_learn_input(msg,sizeof(msg),admitted);
+}
+static void learn_test(void) {
+    unsigned count=writes;
+    assert(!audio && ui.learnable && ui.bank==1);
+    assert(command(MX_RECORD,25,0) && armed);
+    assert(!command(MX_RECORD,1,0) && ui.recording==25);
+    uint8_t key[]={0x90,64,90}, pc[]={0xc0,7};
+    mx_learn_input(key,3,true);
+    mx_learn_input(pc,2,true);
+    unsigned reserved[]={0,32,64,120,123,127,6,38,96,101};
+    for (unsigned i=0;i<sizeof(reserved)/sizeof(*reserved);i++) learn_cc(reserved[i],1,true);
+    learn_cc(72,1,false);
+    learn_cc(73,2,true);
+    assert(command(MX_RECORD,25,0) && !armed && writes==count && ui.params[24].cc==2);
+    assert(command(MX_RECORD,1,0));
+    learn_cc(2,1,true);
+    assert(!command(MX_RECORD,1,0) && ui.conflict==25 && writes==count);
+    assert(command(MX_RECORD,1,0));
+    learn_cc(20,1,true);
+    mx_learn_lost();
+    mx_tick();
+    assert(mx_snapshot(&ui) && !ui.recording && !armed && writes==count);
+    assert(command(MX_RECORD,1,0));
+    learn_cc(24,1,true);
+    assert(command(MX_DISARM,0,0) && !armed && writes==count);
+    fail=true;
+    assert(command(MX_RECORD,25,0));
+    learn_cc(27,1,true);
+    assert(!command(MX_RECORD,25,0) && ui.params[24].cc==2 && writes==count+1);
+    fail=false;
+    assert(command(MX_RECORD,25,0));
+    learn_cc(28,1,true);
+    learn_cc(29,1,true);
+    learn_cc(64,1,true);
+    mx_tick();
+    assert(mx_snapshot(&ui) && ui.candidate==29 && ui.heard_channel==1);
+    assert(command(MX_RECORD,25,0) && !armed && ui.params[24].cc==29 && writes==count+2);
+    assert(!audio && command(MX_RECORD,1,0));
+    learn_cc(7,1,true);
+    assert(command(MX_LEAVE,0,0) && !armed && ui.bank==1 && writes==count+2);
+    assert(ui.params[24].value==3 && ui.params[24].cc==29 && ui.params[0].cc==-1);
+    assert(command(MX_PICK,32,0) && ui.params[0].cc==-1);
+    assert(command(MX_MAINTAIN,2000,0) && command(MX_RECORD,1,0));
+    learn_cc(29,1,true);
+    assert(command(MX_RECORD,1,0) && command(MX_LEAVE,0,0));
+    assert(ui.params[0].cc==29 && ui.params[0].value==500);
+    assert(command(MX_MAINTAIN,2000,0) && command(MX_FORGET,1,0));
+    assert(command(MX_LEAVE,0,0) && ui.params[0].cc==-1);
+    assert(command(MX_PICK,1,0) && ui.params[24].cc==29);
+    puts("PASS silent MIDI Learn, reserved CC, conflicts, failed write, cancel, mapping-only and isolation");
 }
 static void render(void) {
     assert(audio);
@@ -58,7 +133,7 @@ static void flush(lv_display_t *d,const lv_area_t *area,uint8_t *buf) {
 }
 
 static lv_obj_t *by_label(lv_obj_t *obj,const char *text) {
-    if (lv_obj_check_type(obj,&lv_label_class) && !strcmp(lv_label_get_text(obj),text))
+    if (lv_obj_check_type(obj,&lv_label_class) && lv_label_get_text(obj) && !strcmp(lv_label_get_text(obj),text))
         return lv_obj_get_parent(obj);
     for (unsigned i=0;i<lv_obj_get_child_count(obj);i++) {
         lv_obj_t *found=by_label(lv_obj_get_child(obj,i),text);
@@ -81,23 +156,78 @@ static void pump(void) {
 }
 
 static void graphical(void) {
-    static uint8_t pixels[1024*60*4];
+    static uint8_t pixels[1024*600];
     lv_init();
     lv_display_t *d=lv_display_create(1024,600);
     assert(d);
-    lv_display_set_buffers(d,pixels,NULL,sizeof(pixels),LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB332);
+    lv_display_set_buffers(d,pixels,NULL,sizeof(pixels),LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_flush_cb(d,flush);
     lv_obj_t *input,*channel;
     assert(mx_screen(&input,&channel,fence));
     pump();
     lv_obj_t *root=lv_screen_active();
+    lv_refr_now(d);
+    if (getenv("MX_FRAME")) {
+        FILE *frame=fopen(getenv("MX_FRAME"),"wb");
+        assert(frame && fwrite(pixels,1,sizeof(pixels),frame)==sizeof(pixels) && !fclose(frame));
+    }
+    lv_obj_t *panic=by_label(lv_layer_top(),"PANIC");
+    assert(panic && lv_obj_get_x(panic)==947 && lv_obj_get_width(panic)==70);
     lv_dropdown_open(channel);
     lv_dropdown_close(channel);
     fire(root,"MIDI",LV_EVENT_CLICKED);
     for (int i=0;i<4;i++) fire(lv_layer_top(),"Next",LV_EVENT_CLICKED);
-    assert(by_label(lv_layer_top(),"Noise") && by_label(lv_layer_top(),"3    /    2"));
+    assert(by_label(lv_layer_top(),"Noise") && by_label(lv_layer_top(),"3    /    29"));
     fire(lv_layer_top(),"CANCEL",LV_EVENT_CLICKED);
-    fire(root,"01  NOJU",LV_EVENT_CLICKED);
+    assert(by_label(root,"Noise") && by_label(root,"MASTER"));
+    lv_obj_t *face=by_label(root,"MASTER");
+    assert(lv_obj_get_width(face)==1024 && lv_obj_get_height(face)==600);
+    lv_obj_t *volume=NULL;
+    for (unsigned i=0;i<lv_obj_get_child_count(face);i++) {
+        lv_obj_t *o=lv_obj_get_child(face,i);
+        if (lv_obj_check_type(o,&lv_slider_class) && lv_obj_get_x(o)==775) volume=o;
+    }
+    assert(volume);
+    lv_slider_set_value(volume,73,LV_ANIM_OFF);
+    lv_obj_send_event(volume,LV_EVENT_RELEASED,NULL);
+    pump(); pump();
+    assert(mx_snapshot(&ui) && ui.master==73);
+    fire(face,LV_SYMBOL_REFRESH,LV_EVENT_CLICKED);
+    pump(); pump();
+    assert(mx_snapshot(&ui) && ui.master==100);
+    assert(command(MX_PARAMETER,25,1));
+    pump();
+    fire(face,LV_SYMBOL_SAVE,LV_EVENT_CLICKED);
+    assert(by_label(face,"SAVE PRESET"));
+    assert(mx_screen_key("MX Test",0) && mx_screen_key(NULL,LV_KEY_ENTER));
+    for (unsigned i=0;i<150;i++) {
+        pump();
+        if (mx_snapshot(&ui) && ui.slot==64) break;
+        Sleep(2);
+    }
+    assert(ui.slot==64 && by_label(face,"065  MX Test"));
+    assert(command(MX_PARAMETER,25,2) && command(MX_RESET,0,0) && ui.params[24].value==1);
+    pump();
+    fire(face,LV_SYMBOL_PLUS,LV_EVENT_CLICKED);
+    pump(); pump();
+    assert(by_label(face,"066  EMPTY"));
+    fire(face,LV_SYMBOL_MINUS,LV_EVENT_CLICKED);
+    pump(); pump();
+    assert(by_label(face,"065  MX Test"));
+    puts("PASS original facade, named Save, Reset, empty preset, navigation and master");
+
+    uint8_t note[]={0x90,60,105}, pedal[]={0xb0,64,127};
+    assert(mx_input(note,3,1));
+    assert(!mx_input(pedal,3,1));
+    amy_event_midi_message_received(pedal,3,0);
+    assert(command(MX_PICK,32,0));
+    for (int i=0;i<6;i++) {
+        int16_t *pcm=amy_simple_fill_buffer();
+        for (int j=0;j<AMY_BLOCK_SIZE*AMY_NCHANS;j++) assert(!pcm[j]);
+    }
+    pump();
+    fire(root,"32  NO-TP",LV_EVENT_CLICKED);
     fire(lv_layer_top(),"32   NO-TP",LV_EVENT_CLICKED);
     pump();
     bool read=mx_snapshot(&ui);
@@ -114,9 +244,31 @@ static void graphical(void) {
     fire(lv_layer_top(),"CONTINUE",LV_EVENT_CLICKED);
     pump();
     assert(!audio && mx_snapshot(&ui) && ui.mode==MX_MAINTENANCE);
+    lv_refr_now(d);
+    if (getenv("MX_STOPPED")) {
+        FILE *frame=fopen(getenv("MX_STOPPED"),"wb");
+        assert(frame && fwrite(pixels,1,sizeof(pixels),frame)==sizeof(pixels) && !fclose(frame));
+    }
+    fire(root,"MIDI Learn",LV_EVENT_CLICKED);
+    fire(lv_layer_top(),"RECORD",LV_EVENT_CLICKED);
+    pump();
+    learn_cc(30,1,true);
+    pump();
+    assert(by_label(lv_layer_top(),"RECORDING"));
+    lv_refr_now(d);
+    if (getenv("MX_LEARN")) {
+        FILE *frame=fopen(getenv("MX_LEARN"),"wb");
+        assert(frame && fwrite(pixels,1,sizeof(pixels),frame)==sizeof(pixels) && !fclose(frame));
+    }
+    fire(lv_layer_top(),"RECORDING",LV_EVENT_CLICKED);
+    pump();
+    assert(by_label(lv_layer_top(),"CC 30"));
+    fire(lv_layer_top(),"CANCEL",LV_EVENT_CLICKED);
+    pump();
     fire(root,"EXIT MAINTENANCE",LV_EVENT_CLICKED);
     pump();
     assert(audio && mx_snapshot(&ui) && ui.bank==32);
+    mx_screen_finish();
     lv_deinit();
     puts("PASS LVGL picker, long press, cancellation and maintenance exit");
 }
@@ -125,8 +277,10 @@ int wmain(int argc,wchar_t **argv) {
     wchar_t root[MAX_PATH];
     assert(argc==7 && GetCurrentDirectoryW(MAX_PATH,root)<MAX_PATH);
     mx_directory(root);
-    const preset_store *disk=native_preset_store(root);
-    mx_device d={start,stop,fence,route,CreateEventW(NULL,FALSE,FALSE,NULL)};
+    real_disk=native_preset_store(root);
+    preset_store wrapper={real_disk->read,replace};
+    const preset_store *disk=&wrapper;
+    mx_device d={start,stop,fence,route,CreateEventW(NULL,FALSE,FALSE,NULL),close_ui,capture};
     assert(mx_boot(disk,&d) && mx_snapshot(&ui) && ui.mode==MX_MAINTENANCE);
     for (int i=4;i<6;i++) {
         assert(CopyFileW(argv[i],L"incoming.mxp",FALSE));
@@ -143,6 +297,9 @@ int wmain(int argc,wchar_t **argv) {
     assert(!command(MX_INSTALL,3,0) && !ui.items[2].identity);
     assert(command(MX_CANCEL,0,0));
     assert(!audio && command(MX_LEAVE,0,0) && ui.bank==1);
+    assert(command(MX_MAINTAIN,2000,0));
+    assert(CopyFileW(argv[1],L"incoming.mxp",FALSE));
+    assert(command(MX_STAGE,0,0) && command(MX_INSTALL,1,0) && command(MX_LEAVE,0,0));
     render();
     uint8_t noise[]={0xb0,2,76};
     assert(mx_input(noise,3,1));
@@ -185,8 +342,11 @@ int wmain(int argc,wchar_t **argv) {
     assert(command(MX_PICK,1,0) && command(MX_MAINTAIN,2000,0));
     assert(command(MX_REMOVE,2,0));
     assert(command(MX_LEAVE,0,0) && ui.bank==1);
+    assert(command(MX_PARAMETER,25,1) && command(MX_MAINTAIN,2000,0));
+    learn_test();
     assert(mx_shutdown());
     assert(mx_boot(disk,&d) && mx_snapshot(&ui) && ui.params[24].value==3);
+    assert(ui.params[24].cc==29);
     graphical();
     assert(mx_shutdown());
     CloseHandle(d.wake);

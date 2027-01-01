@@ -427,7 +427,15 @@ void check_key() {
 #ifdef MODULA_NATIVE_LVGL
             return;
         }
-#ifndef MODULA_PRODUCT
+#ifdef MODULA_PRODUCT
+        extern bool mx_screen_key(const char *,int);
+        if (e.type == SDL_TEXTINPUT) mx_screen_key(e.text.text,0);
+        if (e.type == SDL_KEYDOWN) {
+            if (e.key.keysym.sym == SDLK_BACKSPACE) mx_screen_key(NULL,LV_KEY_BACKSPACE);
+            if (e.key.keysym.sym == SDLK_RETURN) mx_screen_key(NULL,LV_KEY_ENTER);
+            if (e.key.keysym.sym == SDLK_ESCAPE) mx_screen_key(NULL,LV_KEY_ESC);
+        }
+#else
         if (e.type == SDL_TEXTINPUT) modula_noju_view_key(e.text.text, 0);
         if (e.type == SDL_KEYDOWN) {
             if (e.key.keysym.sym == SDLK_BACKSPACE) modula_noju_view_key(NULL, LV_KEY_BACKSPACE);

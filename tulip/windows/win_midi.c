@@ -395,7 +395,38 @@ static bool unique_input(const input_scan *scan, int port);
 // A scan may change availability, never the preference. Only the initial
 // lookup may request an automatic switch, using the same revalidation path.
 #ifdef MODULA_PRODUCT
+#include "product.h"
 static bool modular_restore;
+static void discard_marker(void) {}
+bool win_module_capture(bool enable) {
+    AcquireSRWLockShared(&inputs_lock);
+    bool ok=!enable || (!modular_restore && (read_counter(&running)&INPUT_ACTIVE) &&
+        !read_counter(&change_pending) && !read_counter(&rx_notification_error));
+    ReleaseSRWLockShared(&inputs_lock);
+    win_midi_fence_notes(discard_marker,NULL);
+    return ok;
+}
+void win_capture_poll(void) {
+    if (!(read_counter(&running)&INPUT_ACTIVE) || read_counter(&change_pending) ||
+        read_counter(&rx_notification_error)) {
+        mx_learn_lost();
+        return;
+    }
+    for (int i=0;i<64;i++) {
+        win_midi_message m;
+        win_midi_input kind=win_midi_receive(&m);
+        if (kind==WIN_MIDI_EMPTY) break;
+        if (kind!=WIN_MIDI_MESSAGE) {
+            if (kind==WIN_MIDI_INPUT_CHANGING) {
+                InterlockedExchange(&release_applied,1);
+                PostThreadMessage(worker_id,WM_NULL,0,0);
+            }
+            mx_learn_lost();
+            return;
+        }
+        mx_learn_input(m.bytes,m.length,true);
+    }
+}
 void win_module_route(midi_settings *s, bool restore) {
     AcquireSRWLockExclusive(&inputs_lock);
     if (restore) {

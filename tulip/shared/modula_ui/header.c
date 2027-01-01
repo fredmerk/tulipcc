@@ -105,6 +105,17 @@ void header_popup(lv_obj_t *trigger, lv_obj_t *panel) {
     }
 }
 
+#ifdef MODULA_PRODUCT
+void header_detach(void) {
+    if (opener) {
+        if (lv_obj_check_type(opener,&lv_dropdown_class)) lv_dropdown_close(opener);
+        else lv_obj_send_event(opener,LV_EVENT_CLICKED,NULL);
+    }
+    opener=NULL;
+    lv_obj_add_flag(outside,LV_OBJ_FLAG_HIDDEN);
+}
+#endif
+
 static void dropdown_popup(lv_event_t *event) {
     lv_obj_t *obj = lv_event_get_target(event);
     header_popup(obj, lv_event_get_code(event) == LV_EVENT_READY ? lv_dropdown_get_list(obj) : NULL);
@@ -192,6 +203,13 @@ static struct {
     bool red, pulse, unread;
 } ui;
 
+#ifdef MODULA_PRODUCT
+void header_unbind(void) {
+    header_detach();
+    ui.led=NULL;
+    ui.details=ui.about=NULL;
+}
+#endif
 bool modula_header_mark(const modula_mark *mark) {
     if (!mark || mark->suffix[2] || mark->accent > 0xffffff) return false;
     for (unsigned i = 0; i < 2; ++i) {
@@ -274,6 +292,7 @@ static void details(lv_event_t *event) {
 }
 
 void modula_header_midi(modula_midi_input_state state, modula_midi_counters c, uint32_t now) {
+    if (!ui.led) return;
     modula_midi_counters p = ui.last;
     ui.last = c;
     if (c.rx_dropped != p.rx_dropped || c.tx_dropped != p.tx_dropped ||
@@ -352,10 +371,18 @@ static void about(lv_event_t *event) {
 
 bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mark *mark,
                           lv_obj_t **input, lv_obj_t **channel, void (*panic)(void)) {
+#ifdef MODULA_PRODUCT
+    modula_heap_stats (*reader)(void)=ui.read_heap;
+    memset(&ui,0,sizeof(ui));
+    ui.read_heap=reader;
+#else
     memset(&ui, 0, sizeof(ui));
+#endif
     if (!panic || !modula_header_mark(mark)) return false;
     ui.panic = panic;
+#ifndef MODULA_PRODUCT
     if (!header_popup_init(screen)) return false;
+#endif
     ui.version = header_label(screen, PRODUCT, 0, 0, &lv_font_montserrat_18, MUTED_CREAM);
     if (!ui.version) return false;
     lv_obj_align(ui.version, LV_ALIGN_BOTTOM_RIGHT, -16, -8);
@@ -408,6 +435,7 @@ bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mar
     lv_obj_set_style_bg_color(bar->restore_volume, lv_color_hex(BORDER), LV_STATE_PRESSED);
 
     // Top layer stays above dropdown lists and both touch keyboards.
+#ifndef MODULA_PRODUCT
     lv_obj_t *stop = header_field(lv_layer_top(), "PANIC", PANIC_X, PANIC_WIDTH);
     if (!stop) return false;
     lv_obj_set_style_text_font(stop, &lv_font_montserrat_18, 0);
@@ -419,6 +447,7 @@ bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mar
     lv_obj_set_style_bg_color(stop, lv_color_hex(0x800000), LV_STATE_PRESSED);
     lv_obj_remove_flag(stop, LV_OBJ_FLAG_CLICK_FOCUSABLE);
     lv_obj_add_event_cb(stop, cut, LV_EVENT_PRESSED, NULL);
+#endif
     lv_obj_t *rule = lv_obj_create(screen);
     if (!rule) return false;
     header_box_style(rule, BORDER, BORDER);

@@ -117,6 +117,23 @@ static void report_exit(const char *reason, amy_err_t recovery) {
 #endif
 #ifdef MODULA_PRODUCT
 #include "product.h"
+#include "esp_timer.h"
+#include "esp_ota_ops.h"
+static int64_t switching;
+static void margins(const char *phase) {
+    unsigned exec=MALLOC_CAP_EXEC|MALLOC_CAP_INTERNAL|MALLOC_CAP_32BIT;
+    printf("MOD %s bank=%u internal=%u exec=%u largest=%u psram=%u stack=%u ui_stack=%u\n",phase,
+        mx_current_bank(),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_free_size(exec),(unsigned)heap_caps_get_largest_free_block(exec),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+        (unsigned)uxTaskGetStackHighWaterMark(NULL),
+        display_handle?(unsigned)uxTaskGetStackHighWaterMark(display_handle):0);
+    fflush(stdout);
+}
+static bool detach_view(void) {
+    switching=esp_timer_get_time();
+    return mx_screen_detach();
+}
 extern void play_module_route(midi_settings *,bool);
 static bool streams;
 
@@ -127,17 +144,23 @@ static bool start_engine(void) {
 static bool stop_engine(void) {
     if (streams && !play_quiesce(false)) return false;
     streams=false;
-    return release_audio(amy_esp_audio_fault());
+    bool ok=release_audio(amy_esp_audio_fault());
+    if (!ok) puts("MOD stop failed");
+    return ok;
 }
 
 static void own_audio(void) {
     const mx_device device={start_engine,stop_engine,play_panic,play_module_route,
-                            xTaskGetCurrentTaskHandle()};
+                            xTaskGetCurrentTaskHandle(),detach_view,play_capture};
     bool confirmed=false;
+    margins("boot");
     bool active=mx_boot(&native_preset_store,&device);
+    bool prior=mx_playing();
+    if (!prior) margins("maintenance");
     while (active && native_ui_fault()==ESP_OK && !play_stopping()) {
         if (mx_playing()) {
             if (native_audio_get_state()!=NATIVE_AUDIO_RUNNING) break;
+            if (!streams && !mx_screen_ready()) { mx_tick(); vTaskDelay(1); continue; }
             if (!streams) {
                 if (!confirmed && modula_platform_report_startup(MODULA_STARTUP_AUDIO,ESP_OK)!=ESP_OK)
                     break;
@@ -148,11 +171,23 @@ static void own_audio(void) {
                         native_audio_get_state()==NATIVE_AUDIO_RUNNING &&
                         native_audio_first_fault()==AMY_OK)!=ESP_OK) break;
                     confirmed=true;
+                    const esp_partition_t *app=esp_ota_get_running_partition();
+                    esp_ota_img_states_t state;
+                    if (app && esp_ota_get_state_partition(app,&state)==ESP_OK)
+                        printf("MOD confirmed %s state=%d\n",app->label,(int)state);
                 }
+                if (switching) printf("MOD switch_us=%u\n",(unsigned)(esp_timer_get_time()-switching));
+                switching=0;
+                margins("play");
             }
             play_service();
-        }
+        } else if (mx_learning()) play_capture_poll();
         mx_tick();
+        if (prior && !mx_playing()) {
+            switching=0;
+            margins("maintenance");
+        }
+        prior=mx_playing();
         uint32_t bits;
         xTaskNotifyWait(0,UINT32_MAX,&bits,1);
     }
@@ -163,6 +198,8 @@ static void own_audio(void) {
         play_stop_failed();
         return;
     }
+    puts("MOD stopped");
+    fflush(stdout);
     if (confirmed) modula_platform_shutdown();
     else modula_platform_cleanup_failed_startup();
 }

@@ -27,6 +27,10 @@ void play_init(void);
 void play_panic(void);
 bool play_create_ui(void);
 bool play_start(void);
+#ifdef MODULA_PRODUCT
+bool play_capture(bool enabled);
+void play_capture_poll(void);
+#endif
 #ifdef MODULA_PLAY_WRITES
 bool play_services_ready(void);
 #endif

@@ -108,6 +108,15 @@ def build(source, output, target, identifier, name, product=False, description="
         if not re.fullmatch("[ -~]{1,47}", description):
             raise ValueError("expected short ASCII description")
         flags += ("-DMODULA_PRODUCT", f"-DMODULA_BANK_ID={identity}u")
+    if product and (source.parent / "panel_impl.h").is_file():
+        lv = ROOT / "lv_binding_micropython_tulip"
+        flags += ("-DMX_PANEL_CLIENT", "-DMODULA_NATIVE_LVGL", "-I", lv, "-I", lv / "lvgl/src")
+        if target == "windows-x86_64":
+            flags += ("-DLV_CONF_INCLUDE_SIMPLE", "-DTULIP_WINDOWS_PORT")
+        else:
+            flags += ("-DESP_PLATFORM", "-I", ROOT / ".idf/esp-idf-v5.4.1/components/esp_common/include",
+                      "-I", ROOT / "tulip/esp32s3/build/modular-product/config", "-DLV_CONF_PATH=" +
+                      (ROOT / "tulip/esp32s3/native_lvgl_conf.h").as_posix())
     if target == "windows-x86_64":
         payload = output / "module.dll"
         run(GCC, *flags, "-shared", "-s",
@@ -151,7 +160,7 @@ def build(source, output, target, identifier, name, product=False, description="
         if not (0 < version <= 65535 and 0 < schema <= 65535 and
                 0 < color <= 0xffffff and re.fullmatch("[0-9a-fA-F]{16}", pattern)):
             raise ValueError("invalid module descriptor")
-        header += struct.pack("<HHHHI8s4x", 1, version, schema, 1024, color, bytes.fromhex(pattern))
+        header += struct.pack("<HHHHI8sI", 1, version, schema, 1024, color, bytes.fromhex(pattern), 2)
         digest = hashlib.sha256(header + data).digest()
         (output / "instrument.mxp").write_bytes(header + data + digest)
         print("Confirm trusted package", name, digest.hex())
