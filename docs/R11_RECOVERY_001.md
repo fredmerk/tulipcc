@@ -41,6 +41,52 @@ All ranges below are hexadecimal bytes with exclusive ends. Stop on any mismatch
 
 **Interrupted operation.** Stay in ROM or re-enter with BOOT and EN. Repeat identity, security and state checks. During Tulip restore, reconcile only the approved ranges against the originals. During clean installation, reject partial media, repeat the separate erase and blank proof, then install from the beginning. No fallback app exists. For a full return after blanking, first restore the coherent original flash through ROM, verifying data and slots before writing its bootloader last. If the touch profile still needs restoration, use the verified temporary grid on that original layout, repeat steps 2 and 3 before starting Tulip. An unknown touch block needs independent investigation. Never guess register values.
 
+## Portable offline kit
+
+From the repository root, use the lab IDF Python with the verified #13
+kit already present. Export to a new private folder and run the offline tests.
+
+```powershell
+& $py -B tools/r11_install.py --export tulip/esp32s3/build/portable-review
+if ($LASTEXITCODE) { throw 'Discard incomplete export' }
+& $py -B tools/test_r11_install.py
+```
+
+Only [modula_install.py](../tools/modula_install.py) and its sibling
+`kit` (format 1 manifest and six payloads) are needed to [verify and
+preview](INSTALL.md#check-a-portable-kit-without-a-board). No ELF, Git,
+IDF, serial library or private history travels with them. A future
+distribution also needs instructions, applicable notices, source obligations
+and an independently published archive digest. Keep those outside `kit`.
+The manifest binds the full revision and ELF digest. The application itself
+exposes a 12-character revision prefix. The checker fixes the table, boot
+chain and empty volume fingerprints independently of the manifest.
+
+**Simulation boundary.** The two synthetic cases are erased media and the
+same installed OTA0 image with sequence 1 VALID, empty OTA1, unchanged
+non-user regions and a disposable user volume. An interrupted or unknown
+layout fails closed. The preview groups adjacent changed sectors. No physical
+port selection or transfer is enabled. Future hardware use needs an explicit
+port, independent model and touch confirmation, stable identity and live
+geometry, ROM and security checks. Never infer R11 from the chip alone.
+
+**Update design.** Require verified backups, compatible volumes and a
+healthy, confirmed running slot consistent with both OTA records and CRCs.
+Reject pending trials, mismatched application or ambiguous selection.
+Keep the active slot and shared files intact. Stage and verify the other
+slot before changing selection. Retain the existing bootloader rollback
+policy. Confirm only after successful startup and data checks. The RAM test
+models staging only. No OTA selection, confirmation or rollback is executed.
+
+**Recovery.** Treat a partial transfer, failed readback or failed first
+boot as unverified. Enter ROM with BOOT and EN and verify the intended kit
+offline. Reconcile the actual layout before any repair. For Modula preserve
+a known-good slot or separately authorize a verified blank reinstall. For
+user data restore only compatible records from the same unit, retaining v1/v2
+copies for older firmware. For Tulip use the historical procedure below
+with that unit's own verified originals and separate GT911 archive. No
+automatic touch changes or generic restore are supported.
+
 ## Current Writes kit
 
 For [the #13 clean procedure](INSTALL.md#private-clean-installation-on-the-development-unit-13)

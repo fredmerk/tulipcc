@@ -12,6 +12,15 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 
 **R11 qualification scope — owner decision, 2027-01-01.** External electrical, optical and absolute timing measurements are [low-priority P3 debt](docs/TECHNICAL_DEBT.md#r11-hardware-qualification-and-activation). They are optional and cannot block B3C, B4, B5, production activation review or release. This supersedes earlier measurement requirements in issues and reports. Record these quantities as unmeasured. Retain functional hardware checks, software deadlines and investigation of actual faults.
 
+### R11-INSTALL-GENERIC-001
+
+[#13](https://github.com/fredmerk/tulipcc/issues/13) remains open. The
+[private clean installation](docs/R11_RECOVERY_001.md#13-supervised-result-on-2027-01-01)
+was accepted on one development unit. [Portable verification and clean
+previews](docs/INSTALL.md#check-a-portable-kit-without-a-board) run offline.
+Generic hardware installation, backed-up updates and recovery after
+interruption or failed first boot still require qualification.
+
 ### LICENSE-SIMPLIFY-001
 
 [#54](https://github.com/fredmerk/tulipcc/issues/54) consolidates the

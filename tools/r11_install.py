@@ -17,6 +17,7 @@ import esptool
 from esptool.targets.esp32s3 import ESP32S3ROM, ESP32S3StubLoader
 from serial.tools.list_ports import comports
 
+import modula_install as portable
 import r11_packages as p
 import r11_recovery as r
 from r11_packages import check, sha
@@ -49,6 +50,27 @@ def span(item):
     return item["sector_extents"][item["role"]]
 
 
+def portable_manifest(m):
+    files = {name: dict(offset=span(item)[0], bytes=item["bytes"], sha256=item["sha256"])
+             for name, item in m["files"].items()}
+    return dict(portable.PROFILE, files=files, version=m["version"],
+                firmware_git=m["firmware_git"], elf_sha256=m["elf_sha256"])
+
+
+def export(destination):
+    """Copy verified inputs only. Never overwrite a reference or deploy."""
+    verify(KIT)
+    destination.mkdir()
+    folder = destination / "kit"
+    folder.mkdir()
+    m = portable_manifest(plan())
+    for name in m["files"]:
+        shutil.copyfile(KIT / name, folder / name)
+    (folder / "manifest.json").write_bytes((json.dumps(m, indent=2) + "\n").encode())
+    portable.verify(folder)
+    shutil.copyfile(portable.__file__, destination / "modula_install.py")
+
+
 def verify(folder):
     m = plan()
     check(not folder.is_symlink() and {f.name for f in folder.iterdir()} ==
@@ -56,22 +78,13 @@ def verify(folder):
     raw = folder / "manifest.json"
     check(not raw.is_symlink() and raw.read_bytes() == (json.dumps(m, indent=2) + "\n").encode(),
           "unexpected manifest, target or layout")
-    images = {}
+    images = portable.payloads(folder, portable_manifest(m))
+    for name in (p.APP, p.LOADER):
+        p.inspect_image(folder / name)
     for name, item in m["files"].items():
-        f = folder / name
-        check(not f.is_symlink() and f.is_file() and f.stat().st_size == item["bytes"], name + " size")
-        data = f.read_bytes()
-        check(sha(data) == item["sha256"], name + " digest")
-        if name in (p.APP, p.LOADER):
-            p.inspect_image(f)
-        if name == p.APP:
-            check(data[176:208].hex() == ELF and b"0.0.0-dev" in data and
-                  b"WRITES\n" + REV[:12].encode() + b"\n1024 x 600" in data, "Writes identity")
-        if name == p.OTA:
-            check(data == FF * len(data), "OTA not empty")
         a, b = span(item)
-        check(p.extent(a, len(data), item["allowed"][item["role"]][1]) == [a, b], "extent")
-        images[name] = data.ljust(b - a, FF)
+        check(p.extent(a, item["bytes"], item["allowed"][item["role"]][1]) == [a, b] and
+              len(images[name]) == b-a, "extent")
     print("Verified", REV, "Writes, manifest", sha(raw.read_bytes()))
     return images
 
@@ -301,6 +314,7 @@ def run(port, source, folder):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--export", type=Path, help="new directory for portable offline checks")
     mode.add_argument("--prepare", action="store_true")
     mode.add_argument("--clean", choices=["blank", "rc2"])
     cli.add_argument("--kit", type=Path)
@@ -312,8 +326,10 @@ def main():
         if not args.port or not args.erase_user_data:
             cli.error("clean installation requires --port and --erase-user-data")
         run(args.port, args.clean, args.kit or KIT)
-    elif args.port or args.erase_user_data or (args.prepare and args.kit):
+    elif args.port or args.erase_user_data or ((args.prepare or args.export) and args.kit):
         cli.error("offline operation only")
+    elif args.export:
+        export(args.export)
     elif args.prepare:
         prepare()
     else:

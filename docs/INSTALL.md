@@ -72,6 +72,41 @@ Do not substitute another revision, partition layout or touch configuration.
    Tulip files, touch, sound and a cold restart. Neither fault recovery
    path has been physically qualified for general use.
 
+### Check a portable kit without a board
+
+Private trial for TULIP4_R11 only. Leave the instrument disconnected.
+Use a trusted copy of the checker. Before extracting a future ZIP, compare
+its SHA-256 with the value from a separate trusted source, including the
+script in this check. Stop if it differs. In the extracted folder next to
+`modula_install.py` and the `kit` directory, run in PowerShell with Python
+(tested on Windows with Python 3.11.9, standard library only)
+
+```powershell
+python -I -B modula_install.py verify
+```
+
+With no arguments the script also verifies. If you have an independently
+published manifest digest, add `--manifest-sha256` followed by those 64 hex
+digits. Without it, "origin unchecked" means the files agree internally.
+Even a matching manifest cannot authenticate the script itself.
+
+**Clean installation preview only.** These commands show what a clean
+installation would discard. They use simulated memory and cannot install
+anything. The second example assumes the identical firmware and a changed
+user volume. Neither example identifies your hardware.
+
+```powershell
+python -I -B modula_install.py install --preview blank --erase-user-data
+python -I -B modula_install.py install --preview compatible --erase-user-data
+```
+
+**Update and recovery are disabled.** Any port argument is refused. Never
+substitute a clean install for an update. Keep a verified backup of your
+sounds and settings before any future installation. If startup fails, use
+the recovery guidance below. Never restore another board's dump. The
+[private procedure](#private-clean-installation-on-the-development-unit-13)
+is restricted to the original lab unit.
+
 ### Private clean installation on the development unit (#13)
 
 This supervised trial requires the known R11, rank 1 touch, the local
