@@ -67,7 +67,8 @@ chain and empty volume fingerprints independently of the manifest.
 [Manual ROM inspection](INSTALL.md#read-only-inspection-on-windows) uses
 an explicit port and inactive control lines. The diagnostic callback can
 read ranges, compare device digests and recheck identity. It has no writer.
-Only the RAM tests connect a writer to the shared plans. They reject stale
+The explicit writer shares the RAM planner and the private esptool transfer.
+The tests substitute a fake device and check the arguments. Both reject stale
 snapshots, changed identity and invalid destinations, require explicit
 execution and separate clean data loss acknowledgement, then check each
 range and the final contents. No automatic retry.
@@ -88,19 +89,68 @@ requires the previously verified `--previous-kit`, independent evidence of
 These are operator attestations covering this unit, both filesystems,
 preferences and old-version data compatibility. The tool cannot certify
 them. Do not supply them on uncertainty. Preserve the active image, any
-existing fallback, shared data, NVS and OTA records. Stage only into a blank
-inactive slot or recognize a complete match. With `--repair-app`, recovery
-can complete matching staged sectors or refill a missing selected app
-while retaining a verified fallback. Unknown corruption, bad CRCs, ambiguous
+existing fallback, shared data and NVS. Staging leaves OTA records alone.
+Stage only into a blank inactive slot or recognize a complete match. With `--repair-app`, recovery
+can complete matching staged sectors. Missing selected app repair is a
+RAM exercise only. Unknown corruption, bad CRCs, ambiguous
 slots and unconfirmed trials require manual review.
 
-**Selection remains disabled.** IDF rollback is enabled in the reviewed
-profile. A NEW trial becomes PENDING_VERIFY, and another reset without
-confirmation can abort it. The [native gate](../tulip/esp32s3/native_platform.c)
-has no call from normal startup. Require approved health confirmation and
-supported IDF selection before trials. Never synthesize live records. Test
-interrupted staging, failed first boot and same-unit restoration on a
-recoverable board before public use.
+### First OTA trial
+
+Private Writes candidate `887e35d73f747898c6a04dad52555a8adff08dd7`, clean,
+0.0.0-dev. Reuse the Writes flags from `.vscode/Build-Tulip.ps1` with the
+workspace IDF environment and separate `-B build/ota-final-001`. Retain the
+#34 loader and fixed kit components. Only the application and associated
+manifest fields change from #52. Candidate BIN SHA-256
+`cbf7fef4ca52b1d3485c8a08fbab03a4cf4b326d28ab5276e61e9b01ddab0a02`.
+If the historical state is reconfirmed, stage 831,888 bytes plus 3,696 FF
+bytes in [0x3a0000,0x46c000), 204 sectors. Selection, pending and acceptance
+each affect one further sector cycle at the same address, 0xe000.
+
+Offline checks passed for 27 installer cases, 36 native startup and platform
+scenarios (run the `startup` helper in `tools/test_r11_recovery.py`), plus the
+IDF test below. The final ELF calls the gate before servicing commands. The
+BIN grew by 320 bytes with unchanged IRAM, DRAM data and BSS section sizes.
+The actual kit pair passed a RAM trial and continuation after one staged
+sector. These checks do not establish real boot, sound or data retention.
+
+The #52 image has no startup confirmation or updater. IDF 5.4.1
+`otatool.py` changes sequence and CRC but leaves a blank state UNDEFINED,
+which bypasses trial monitoring. For this first transition only, the host
+uses the exact second sector checked by [the SDK test](../tools/test_r11_ota.py).
+Run `& $py -B tools/test_r11_ota.py` with the pinned checkout. It compiles
+the original IDF entry, selection, boot and confirmation code with RAM
+storage and ROM substitutes. This is a host write of IDF data, outside the
+device API. No general sequence calculator or bootloader change is involved.
+
+Require OTA0 running and VALID seq 1 with the exact old app, erased second
+record, matching loader and table, and blank or fully staged OTA1 with empty
+tail. After each transfer verify the bytes. Before selection read both
+applications including padding, loader, table and both records again.
+Only [0xe000,0xf000) receives NEW seq 2. Read back both records. The CRC
+covers the sequence only. After any error or power interruption stay in ROM
+for reconciliation. Never assume atomicity or retry automatically.
+
+The bootloader changes NEW to PENDING_VERIFY. The Writes main task checks
+PSRAM, NVS, event loop, both mounts, panel and touch, first audio block,
+active NOJU, disk session and worker, TRS, USB host and control readiness
+before servicing requests. It rejects a pending stop or reported critical
+fault. No external device or wait is required. The [native gate](../tulip/esp32s3/native_platform.c)
+compares selected and running partitions, accepts VALID without writing,
+and calls `esp_ota_mark_app_valid_cancel_rollback` once for PENDING_VERIFY.
+NEW, INVALID, ABORTED, UNDEFINED or a mismatch fail closed in the app.
+Failure latches the first error. Silence and drain before shutdown or retain
+dependencies on uncertain release. No automatic reset. If still pending
+at the next boot, IDF marks the entry ABORTED and can return to intact OTA0.
+A missing or damaged fallback needs ROM recovery. No rollback after VALID
+is implied.
+
+Mount and restore do not format, bulk migrate or resave the bank. A damaged
+optional record can fall back to Init or default MIDI without replacing it.
+v1/v2 load with Noise zero. Explicit saves use v3. Preserve original files
+for firmware without v3 support. NVS initialization can maintain its own
+metadata. Check presets, remembered selection, MIDI, touch and audio after
+first boot and restart. Physical trial, power loss and recovery remain open.
 
 **Recovery.** Treat a partial transfer, failed readback or failed first
 boot as unverified. Enter ROM with BOOT and EN and verify the intended kit

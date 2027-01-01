@@ -186,7 +186,7 @@ def apply_range(media, start, end, data):
 # Output of IDF 5.4.1 esp_rewrite_ota_data(OTA_1), only for seq 1 VALID
 # and an erased second sector. See test_r11_ota.py for the SDK cross-check.
 TRIAL_SOURCE = "7778d20f35415c672863b8f28c98e7d847858f63a0fcfd3ea64738f3d991040b"
-TRIAL_TARGET = None  # Pinned after the clean candidate build.
+TRIAL_TARGET = "25429e7db2c3422c118300ee4ed3188e2241128bf6bc1b48248e926bf74b13e7"
 TRIAL = (bytes.fromhex("02000000") + FF*20 + bytes.fromhex("00000000 7437f655")).ljust(SECTOR, FF)
 
 
@@ -588,7 +588,7 @@ def main():
         cli.error("trial requires update")
     if args.execute:
         if args.select_trial and (args.previous_sha256 != TRIAL_SOURCE or
-                                  not TRIAL_TARGET or args.manifest_sha256 != TRIAL_TARGET):
+                                  args.manifest_sha256 != TRIAL_TARGET):
             cli.error("unreviewed trial pair")
         if (args.mode not in ("install", "update", "recover") or args.preview or args.dry_run or
                 not args.ram_reader or not args.manifest_sha256 or

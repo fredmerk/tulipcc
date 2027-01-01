@@ -106,14 +106,16 @@ version in OTA1. Substitute `ota1` for the reverse direction. For simulated
 application repair use `recover --preview ota0 --previous-kit PATH --repair-app`.
 PATH is the older kit directory containing its manifest. Both examples
 assume compatible data and a verified backup. Neither changes boot selection.
+Add `--select-trial` to the OTA0 update example to rehearse the first trial
+including readback and the second selection sector in RAM.
 
 ### Read-only inspection on Windows
 
-The portable script has no physical programming command. Only use this
+Only use this
 procedure on the confirmed R11 profile above, with permission to stop
 playing. Finish Save, complete Hold STOP, close serial monitors and enter
 ROM manually as described above. Use the exact local port shown by Windows.
-Only inspection needs esptool 4.14.0 and its pyserial dependency.
+ROM operations need esptool 4.14.0 and its pyserial dependency.
 
 ```powershell
 python -I -B modula_install.py inspect --port PORT --model TULIP4_R11 --rank1 --rom-ready
@@ -134,6 +136,27 @@ Never substitute clean installation for update. Back up sounds and settings
 before any future change. Use [recovery guidance](R11_RECOVERY_001.md#execution-and-recovery)
 if startup fails. Never restore another unit's dump. The following private
 procedure remains restricted to the original lab unit.
+
+### Private programming interface
+
+Unqualified on hardware. Keep the board disconnected during offline review.
+For any future supervised session, independently verify both kits, board MAC,
+running slot, current backups and shared formats before granting any consent.
+See the [first trial limits](R11_RECOVERY_001.md#first-ota-trial).
+
+* A physical comparison uses the inspection port, model, rank, ROM and RAM
+  flags above with `--dry-run`. Use `update --previous-kit PATH --running 0
+  --backup-verified --storage-compatible` with the candidate kit. Add
+  `--select-trial` only for a separately approved selection. Without this
+  flag, update stops after staging.
+* Programming replaces `--dry-run` with `--execute --device-id HEX12
+  --manifest-sha256 DIGEST`. Update and recovery also require
+  `--previous-sha256 OLD_DIGEST`. Use independently trusted SHA-256 values.
+  Trial programming accepts only the reviewed pair. The script does not reset.
+* `recover` requires the same source and compatibility evidence plus
+  `--repair-app`. Live repair only completes recognized inactive sectors.
+  `install` requires `--erase-user-data` instead of migration arguments.
+  It can destroy all sounds and settings. Never use it to retry an update.
 
 ### Private clean installation on the development unit (#13)
 
