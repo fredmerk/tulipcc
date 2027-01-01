@@ -18,7 +18,7 @@ typedef struct { uint8_t values[CONTROL_COUNT]; } noyu_state;
 static noyu_state *active;
 static const modula_host_v1 *owner;
 static const amy_voice_layout layout = {
-    .channel = 1, .voices = 6, .stride = 6, .offsets = {0, 1, 2},
+    .channel = 1, .voices = 6, .stride = 8, .offsets = {0, 1, 2},
     .lowpass = AMY_WIRE_LPF, .auxiliary = true,
     .smooth_ms = 100, .filter_smooth_ms = 120
 };
@@ -40,9 +40,16 @@ static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
     unsigned grit = v[GRAIN];
     unsigned yancha = v[YANCHA];
     unsigned fm_gain = (yancha * (70 + yancha)) / 65;
-    unsigned body = 470 - 26 * v[LIGHT] / 10 - fm_gain / 6;
+    if (yancha > 45) fm_gain += 12 * (yancha - 45);
+    unsigned body = 470 - 26 * v[LIGHT] / 10 - fm_gain / 17;
     unsigned color = 38 + 48 * v[LIGHT] / 10 + grit;
     if (grit >= 50) color = color * 84 / 100;
+    /* At the top of the control, make room for the moving layer. */
+    if (yancha > 70) {
+        unsigned dry_mix = 100 - (yancha - 70);
+        body = body * dry_mix / 100;
+        color = color * dry_mix / 100;
+    }
     unsigned cutoff = 300 + 20 * v[LIGHT] + 42 * (100 - v[WARMTH]);
     unsigned spread = v[AIR] * 42 / 100;
     unsigned attack = 85 + 15 * v[BLOOM];
@@ -65,14 +72,15 @@ static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
         };
     }
 
-    /* DX7 algorithm 32 feeds operator 6 back into its own phase.
-     * The single octave operator and its parent remain inside the voice. */
+    /* Algorithm 5 feeds the self-modulating operator 6 into carrier 5.
+     * The detuned ratios add sidebands. Two slow modulators move the
+     * layer's pitch, gain and pan without moving the dry tone. */
     int length = snprintf(patch->wire, sizeof(patch->wire),
-        "v0w0L4f440,1,,,,.006,1a.%03u,0,1,1Q.%02uG1F%uR.72A%u,1,1200,.75,%u,0Z"
-        "v1w%uL4f440,1,,,,-.009,1a.%03u,0,1,1Q.%02uG1F%uR.72d.%02uA%u,1,1200,.75,%u,0Z"
-        "v2w8o32O5b.78f440,1,,,,.012,1L4a.%03u,0,1,1G1F2400R.60Q.63A570,1,1200,.65,1250,0Z"
-        "v3w5a.012,0,1,1G1F1500A600,1,800,.5,900,0Z"
-        "v4w0f.37a1,0,0,0Zv5w0I2a.68,0,0,0Z",
+        "v0w0L4f440,1,,,,.006,1a.%03uQ.%02uG1F%uR.72A%u,1,1200,.75,%u,0Z"
+        "v1w%uL4f440,1,,,,-.009,1a.%03uQ.%02uG1F%uR.72d.%02uA%u,1,1200,.75,%u,0Z"
+        "v2w8o5O5,7b.78L4,6f440,1,,,,.030,1,,,.018a.%03u,,,,,.080G1F2400R.60Q.53,,,,,.32A520,1,900,.7,1250,0Z"
+        "v3w5a.008G1F1500Z"
+        "v4w0f.37a1,0,0Zv5w0I.731a.94,0,0Zv6w4f.61a1,0,0Zv7w0I1.49a.98,0,0Z",
         body, 50-spread, cutoff, attack, release,
         wave, color, 50+spread, cutoff, duty, attack+70, release, fm_gain);
     return length > 0 && (size_t)length < sizeof(patch->wire);

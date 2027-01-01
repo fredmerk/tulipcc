@@ -25,22 +25,18 @@ and texture of the brighter oscillator. DRIFT sets its detune over
 the slow pitch LFO. AIR varies stereo spread. BLOOM and FADE set the
 attack and release of the main layers. A separate oscillator adds noise.
 
-Version 2 uses the former MEMORY parameter ID for YANCHA. Existing
-preset values and MIDI assignments at that ID now control the level of
-an octave FM layer. Its operator feeds its own output back to its
-phase via AMY algorithm 32, with fixed feedback 0.78 and a bounded
-output gain. Dream is the soft reference, Silver Air is bright with no
-FM layer by default, and Afterglow emphasizes that layer. Recall the
-factory sounds to hear the new settings even if a saved session loads.
+YANCHA uses the former MEMORY parameter ID. Preset values and MIDI
+assignments at that ID control the FM layer. Version 4 uses AMY
+algorithm 5, with feedback 0.78 on a modulator feeding a detuned
+carrier. Two slow oscillators move the FM pitch, level and stereo
+position. Above 45 the FM mix increases faster. Above 70 the dry
+layers are gradually reduced to expose the movement. The Pulse
+softening and 2.4 kHz FM low-pass from version 3 are retained.
 
-DREAM's stereo delay feedback and Freeze require access to the
-instrument audio stream. The FM feedback operates per voice. Version 3
-softens the Pulse layer by using a wider duty cycle and less gain, and
-low-passes the FM output at 2.4 kHz. The adjustment addresses harsh
-note-tracking harmonics without changing any preset or MIDI IDs. The
-FM layer
-changes the harmonics during a note without carrying audio from one
-chord to the next. Output coloration remains in the laboratory.
+Dream is the soft reference, Silver Air is bright with no FM layer by
+default, and Afterglow emphasizes that layer. MIDI and preset IDs are
+unchanged. DREAM's stereo delay feedback and Freeze require access to
+the instrument audio stream. The FM layer acts within each voice.
 
 ## Windows listening
 
@@ -61,15 +57,15 @@ Save user requires an empty slot from 065 to 128.
 
 If there is no staged package, use the existing local transfer tool:
 
-    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/yancha-v3/instrument.mxp
+    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/yancha-v4-review/instrument.mxp
 
 An empty catalog also requires separately staging NOJU into a different
 bank for comparison, using the same workflow and its trusted package.
 
 ## Independent build
 
-    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 3 --id noyu --name NO-YU --description 'Ambient Synthesizer'
-    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 3 --id noyu --name NO-YU --description 'Ambient Synthesizer'
+    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 4 --id noyu --name NO-YU --description 'Ambient Synthesizer'
+    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 4 --id noyu --name NO-YU --description 'Ambient Synthesizer'
 
 Use fresh output directories. The R11 build uses the existing Writes
 configuration. It has not been installed or exercised on hardware.
