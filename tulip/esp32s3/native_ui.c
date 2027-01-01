@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "native_ui.h"
+#ifdef MODULA_MAINTENANCE
+#include "native_maintenance.h"
+#endif
 #ifdef MODULA_PLAYABLE
 #include "native_play.h"
 #include "modula_ui/header.h"
@@ -269,6 +272,18 @@ esp_err_t native_ui_run(TaskHandle_t startup_task) {
                 lv_indev_set_display(input, display);
                 lv_indev_set_read_cb(input, read_touch);
 #ifdef MODULA_PLAYABLE
+#ifdef MODULA_MAINTENANCE
+                if (maintenance_message()) {
+                    lv_obj_t *label = lv_label_create(lv_screen_active());
+                    if (!label) {
+                        result = ESP_ERR_NO_MEM;
+                    } else {
+                        lv_obj_set_style_text_font(label, &lv_font_montserrat_24, 0);
+                        lv_label_set_text_static(label, maintenance_message());
+                        lv_obj_center(label);
+                    }
+                } else
+#endif
                 if (!play_create_ui()) result = ESP_ERR_NO_MEM;
 #endif
 #ifdef MODULA_NATIVE_VALIDATION

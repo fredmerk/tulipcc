@@ -36,6 +36,13 @@ if(MODULA_PLAYABLE)
     list(APPEND SDKCONFIG_DEFAULTS boards/TULIP4_R11/sdkconfig.playable)
 endif()
 
+if(MODULA_MAINTENANCE)
+    if(NOT MODULA_PLAYABLE STREQUAL "WRITES")
+        message(FATAL_ERROR "Maintenance is limited to R11 Writes")
+    endif()
+    list(APPEND SDKCONFIG_DEFAULTS boards/TULIP4_R11/sdkconfig.maintenance)
+endif()
+
 # Concatenate all sdkconfig files into a combined one for the IDF to use.
 file(WRITE ${CMAKE_BINARY_DIR}/sdkconfig.combined.in "")
 foreach(SDKCONFIG_DEFAULT ${SDKCONFIG_DEFAULTS})

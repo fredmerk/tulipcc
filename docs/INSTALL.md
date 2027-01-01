@@ -202,6 +202,57 @@ a verified same-unit image or separately preparing verified blank media
 for a fresh install. See [recovery](R11_RECOVERY_001.md) for the separate
 Tulip and touch procedures. Neither clean command modifies GT911.
 
+## R11 development maintenance (#55)
+
+Offline candidate for the known development board only. No flash is
+authorised by this guide. Keep the accepted 1.0.0 ZIP, known-good image,
+board recovery material and [115200 baud USB procedure](R11_RECOVERY_001.md)
+available. The stock private 1.0.0 does not listen for network updates.
+
+Build from a clean checkout using the pinned Windows environment.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Tulip.ps1 -Playable Writes -Maintenance
+python -B tools/test_r11_maintenance.py
+Get-FileHash tulip/esp32s3/build/wifi-writes/modula.bin -Algorithm SHA256
+```
+
+1. The initial supervised USB installation must target inactive OTA1 after
+   verifying that OTA0 still contains VALID 1.0.0. Keep the loader, partition
+   table and volumes unchanged. Do not use a full IDF flash command. Boot
+   normally once, check the revision and verify automatic confirmation before
+   using maintenance. Pending trials always take the music path.
+2. After Hold STOP, press and release RESET with BOOT released. Immediately
+   press BOOT for about two seconds, then release. GPIO0 is sampled for
+   200 ms after a 650 ms delay at application startup. Holding BOOT during
+   reset enters ROM instead. A normal start never starts the AP.
+3. Use only in a trusted local session. Join MODULA-MAINT on Windows using
+   the temporary WPA2 key on the screen. Disable automatic connection and
+   forget the network afterwards. One station, one POST, three minutes.
+   Never log the key. Use the displayed address if different.
+4. **A second physical write needs separate approval.** The first Wi-Fi
+   transfer from OTA1 would replace 1.0.0 in OTA0. Retain the archived
+   original and a verified fallback. Check the intended BIN hash and revision.
+   The example sends the locally built maintenance image. Use a distinct
+   reviewed revision for an observable change of version.
+
+```powershell
+curl.exe --noproxy "*" --fail --max-time 150 -H "Expect:" -H "Content-Type: application/octet-stream" --data-binary "@tulip/esp32s3/build/wifi-writes/modula.bin" http://192.168.4.1/update
+```
+
+HTTP 202 confirms RAM receipt only. Keep power connected through the blank
+screen and restart. Verify the displayed Git revision, MIDI, sound, stop and
+VALID state. On uncertainty inspect by USB before attempting another write.
+
+The AP runs before mounting volumes, NOJU and audio. Only compatible R11
+Writes maintenance builds carry the required descriptor. The complete upload
+must fit one slot and contiguous PSRAM. The embedded SHA-256 checks integrity
+without authenticating the author. Anyone with AP access can submit firmware.
+Use only trusted local builds. The server and Wi-Fi stop before flash access.
+IDF verifies the inactive image and its digest before selection. The existing
+Writes startup owner confirms it. Rejection or expiry restarts without
+selection. Physical transfer, timing and memory margins remain unmeasured.
+
 ## Saved sounds on both systems
 
 MIDI programs 0-127 select positions 001-128. Startup remembers the last

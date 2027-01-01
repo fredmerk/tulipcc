@@ -10,6 +10,9 @@
 #include "esp_heap_caps.h"
 #endif
 #include "native_ui.h"
+#ifdef MODULA_MAINTENANCE
+#include "native_maintenance.h"
+#endif
 #ifdef MODULA_NATIVE_AUDIO
 #include "native_audio.h"
 #include "../shared/modula/noju_presets.h"
@@ -288,6 +291,10 @@ static esp_err_t start_native(void) {
     bool user_mounted = false;
     bool quiesced = true;
     esp_err_t err = modula_platform_init();
+#ifdef MODULA_MAINTENANCE
+    // Maintenance always resets before mounting volumes or starting audio.
+    if (err == ESP_OK) maintenance_at_boot();
+#endif
     if (err == ESP_OK) {
         err = mount_storage(MODULA_STORAGE_SYSTEM, MODULA_STARTUP_SYSTEM_STORAGE,
                             "system", &system_mounted);

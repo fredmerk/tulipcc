@@ -173,6 +173,14 @@ if(MODULA_PLAYABLE)
         ${TULIP_SHARED_DIR}/modula_ui/noju_view.c
         ${TULIP_SHARED_DIR}/modula_ui/midi_input_view.c)
     target_sources(${COMPONENT_LIB} PRIVATE ${PLAY_SOURCES})
+    if(MODULA_MAINTENANCE)
+        target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_wifi idf::esp_netif
+            idf::esp_http_server idf::bootloader_support idf::mbedtls)
+        target_sources(${COMPONENT_LIB} PRIVATE ${PORT_DIR}/native_maintenance.c)
+        set_property(SOURCE ${PORT_DIR}/native_main.c ${PORT_DIR}/native_ui.c
+            APPEND PROPERTY COMPILE_DEFINITIONS MODULA_MAINTENANCE)
+        target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,-u,modula_maintenance_marker")
+    endif()
     if(NOJU_SOUND_TRIAL)
         if(NOT MODULA_PLAYABLE STREQUAL "VOLATILE" OR NOT NOJU_SOUND_TRIAL MATCHES "^(A|FAST24|NOISE|LIVE)$")
             message(FATAL_ERROR "NOJU sound trials require Volatile and A, FAST24, NOISE or LIVE")

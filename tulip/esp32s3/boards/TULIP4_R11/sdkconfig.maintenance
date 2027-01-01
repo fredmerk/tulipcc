@@ -1,0 +1,3 @@
+# Avoid persistent writes to the RF calibration cache and Wi-Fi settings.
+CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n
+CONFIG_ESP_WIFI_NVS_ENABLED=n
