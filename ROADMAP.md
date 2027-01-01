@@ -10,10 +10,22 @@ Use standard C, existing bounded services and serialized ownership. Both native 
 
 **1.0.0 feature freeze, 29 December 2026.** [Decision](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191622460) for both targets. The [001–128 UI change](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191731893) and [#35][audit-music] are accepted changes. Continue fixes, stabilization, qualification, installation, recovery, tests, documentation and packaging. Scope additions require owner approval.
 
+### LICENSE-SIMPLIFY-001
+
+[#54](https://github.com/fredmerk/tulipcc/issues/54) consolidates the
+[license policy](docs/audit/LICENSE_POLICY.md) and [source options](docs/LICENSE_SOURCE_SIMPLIFY_001.md#minimal-source-option).
+Use the current policy for the historical milestones below. Reuse unchanged
+evidence within its recorded limits. Windows #50 covers one private ZIP.
+R11 #52 removed the disputed object and still needs its own review.
+All 19 parent assets remain pending. Keep distribution suspended until
+rights, composition and acceptance are established for both source formats
+and both binaries at one version and commit, followed by Fred's explicit
+permission. A populated AMY checkout has a separate scope.
+
 ### LICENSE-FINAL-REVIEW-001
 
 [#49](https://github.com/fredmerk/tulipcc/issues/49) records the [decision by scope](docs/LICENSE_FINAL_REVIEW_001.md).
-Review Windows first. All redistribution remains suspended pending rights and artifact checks.
+The Windows review that followed is recorded in [#50](https://github.com/fredmerk/tulipcc/issues/50#issuecomment-8266186582).
 
 ### LICENSE-RUNTIME-001 (accepted)
 

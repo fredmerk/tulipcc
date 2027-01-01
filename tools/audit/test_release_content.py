@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+import check_licenses as checker
 import release_content as rc
 
 
@@ -19,7 +20,8 @@ class ReleaseTests(unittest.TestCase):
         self.folder = Path(tmp.name)
         self.rev = "a" * 40
         self.pin = "b" * 40
-        self.deps = {"amy": {"revision": self.pin, "status": "VERIFIED"}}
+        self.deps = {"amy": dict(revision=self.pin, status="PENDING per-file and distribution review",
+                                 license_indication="MIT", upstream="fixture", evidence="fixture")}
         self.reviews = {}
         self.patterns = {"test-bank": [b"forbidden-synthetic-payload"]}
         fake = patch.object(rc, "fingerprints", return_value=self.patterns)
@@ -36,9 +38,10 @@ class ReleaseTests(unittest.TestCase):
         for scope in rc.SUBJECTS:
             names = ["source.zip", "source.tar.gz"] if scope == "source" else [scope + ".zip"]
             self.reviews[scope] = dict(
-                approved=True, reviewer="fixture",
+                approved=True, reviewer="fixture", scope=scope, revision=self.rev, amy=self.pin,
                 sha256={n: rc.digest((self.folder / n).read_bytes()) for n in names},
-                evidence=dict.fromkeys(rc.SUBJECTS[scope],
+                evidence=dict.fromkeys(rc.SUBJECTS[scope] |
+                                       {"decision", "inputs", "rights", "delegation", "absence"},
                                        "https://github.com/fredmerk/tulipcc/commit/" + self.rev))
 
     def git(self, *args):
@@ -48,17 +51,18 @@ class ReleaseTests(unittest.TestCase):
             return b""
         return (self.pin if args[0] == "-C" else self.rev).encode()
 
-    def make(self, scope, extra=b"", missing=None, corrupt=False, drift=None):
+    def make(self, scope, extra=b"", missing=None, corrupt=False, drift=None, version=None):
+        version = version or (rc.ROOT / "VERSION").read_text().strip()
         files = {name: b"test" for name in rc.FILES[scope]}
         for name in rc.COMMON - {"README.txt"}:
             files[name] = (rc.ROOT / name).read_bytes()
         win = scope == "Windows"
         label = "Windows-x86_64-Release" if win else "TULIP4_R11-Writes"
-        stamp = self.rev[:12].encode() + b"\n1024 x 600 v0.0.0-dev" + extra
+        stamp = self.rev[:12].encode() + b"\n1024 x 600 v" + version.encode() + extra
         if win:
             files["tulip.exe"] = b"Windows x86-64\nRelease\n" + stamp
             files["build_identity.json"] = json.dumps(dict(configuration="Release", dirty=False,
-                product="Modula", revision=self.rev, target="windows-x86_64", version="0.0.0-dev")).encode()
+                product="Modula", revision=self.rev, target="windows-x86_64", version=version)).encode()
         else:
             files["LICENSES/Xtensa-HAL.txt"] = (rc.ROOT / "LICENSES/Xtensa-HAL.txt").read_bytes()
             files["notices/LittleFS.txt"] = (rc.ROOT / "tulip/esp32s3/third_party/littlefs/LICENSE").read_bytes()
@@ -69,7 +73,7 @@ class ReleaseTests(unittest.TestCase):
         records = {n: dict(bytes=len(d), sha256=rc.digest(d)) for n, d in files.items()}
         if corrupt:
             records["README.txt"]["sha256"] = "0" * 64
-        files["manifest.json"] = json.dumps(dict(files=records, target=label, version="0.0.0-dev",
+        files["manifest.json"] = json.dumps(dict(files=records, target=label, version=version,
             AMY=self.pin, build_revision=self.rev, build_dirty=False)).encode()
         with zipfile.ZipFile(self.folder / (scope + ".zip"), "w") as z:
             for name, content in files.items():
@@ -77,7 +81,7 @@ class ReleaseTests(unittest.TestCase):
                     z.writestr(name, content)
 
     def errors(self):
-        return "\n".join(rc.audit(self.folder, self.reviews, {}, self.deps, self.git))
+        return "\n".join(rc.audit(self.folder, self.reviews, {}, self.deps, self.candidate_git))
 
     def test_complete(self):
         self.assertEqual(self.errors(), "")
@@ -115,8 +119,26 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("missing human evidence", self.errors())
 
     def test_rights(self):
+        del self.reviews["R11"]["evidence"]["rights"]
+        self.assertEqual(self.errors(), "R11: missing human evidence for rights")
         self.deps["amy"]["status"] = "PENDING"
-        self.assertEqual(self.errors().count("unresolved dependency amy"), 3)
+        with self.assertRaisesRegex(ValueError, "unknown AMY status"):
+            self.errors()
+
+    def test_ambiguous_or_extra_reviews(self):
+        with patch.dict(self.reviews, {"recursive": self.reviews["source"]}):
+            self.assertIn("Unexpected decision scope", self.errors())
+        with patch.dict(self.reviews["Windows"]["evidence"], {"absence": "unknown"}):
+            self.assertIn("Windows: missing human evidence for absence", self.errors())
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            json.loads('{"source": {}, "source": {}}', object_pairs_hook=checker.unique_fields)
+
+    def test_success_never_grants_distribution(self):
+        with patch("sys.argv", ["checker", "--release"]), patch.object(checker, "rows", return_value={}), \
+                patch.object(checker, "inventory_errors", return_value=[]), patch.object(rc, "audit", return_value=[]), \
+                patch("subprocess.check_output", return_value=b""), patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(checker.main(), 0)
+            self.assertIn("No distribution permission", out.getvalue())
 
     def test_source(self):
         with zipfile.ZipFile(self.folder / "source.zip", "w"):
@@ -125,8 +147,6 @@ class ReleaseTests(unittest.TestCase):
 
     # Scoped tests reuse only the in-memory synthetic review above.
     def scoped(self, scope="Windows"):
-        self.deps["amy"].update(status="PENDING per-file and distribution review",
-                                license_indication="MIT", upstream="fixture", evidence="fixture")
         self.assets = {}
         self.target = scope
         tmp = tempfile.TemporaryDirectory()
@@ -140,15 +160,13 @@ class ReleaseTests(unittest.TestCase):
             d["sha256"] = {"tracked-trees": rc.digest(self.git("ls-tree") * 2)}
         d.update(scope=scope, revision=self.rev, amy=self.pin)
         d["evidence"] = d["evidence"].copy()
-        for key in ("decision", "inputs", "rights", "delegation", "absence"):
-            if key != "absence" or self.case:
-                d["evidence"][key] = next(iter(d["evidence"].values()))
+        if scope == "recursive":
+            del d["evidence"]["absence"]
         self.record = {scope: d}
         return d
 
     def candidate(self):
-        return rc.scoped_audit(self.target, self.case, self.record, self.assets,
-                               self.deps, self.candidate_git, rc.ROOT)
+        return rc.audit(self.case, self.record, self.assets, self.deps, self.candidate_git, rc.ROOT, self.target)
 
     def candidate_git(self, *args):
         if args[0] == "-C" and "status" in args:
@@ -162,14 +180,32 @@ class ReleaseTests(unittest.TestCase):
     def test_scope_is_not_global(self):
         self.scoped()
         self.assertEqual(self.candidate(), [])
-        self.assertEqual(self.errors().count("unresolved dependency amy"), 3)
+        self.reviews = self.record
+        self.assertIn("R11: missing", self.errors())
         self.record = {}
         self.assertIn("decision", self.candidate()[0])
 
-    def test_scoped_record_rejected_by_global_review(self):
-        d = self.scoped()
-        with self.assertRaisesRegex(ValueError, "scoped decision"):
-            rc.review("Windows", d["sha256"], d)
+    def test_global_reuses_only_matching_records(self):
+        self.reviews["Windows"] = self.scoped()
+        self.assertEqual(self.errors(), "")
+        self.reviews["R11"] = self.reviews["Windows"]
+        self.assertIn("R11: wrong scope", self.errors())
+
+    def test_common_candidate(self):
+        for field in ("revision", "amy"):
+            with patch.dict(self.reviews["source"], {field: "0" * 40}):
+                self.assertIn("source: wrong scope, revision or AMY pin", self.errors())
+        self.make("R11", version="wrong-version")
+        self.assertIn("wrong candidate version", self.errors())
+
+    def test_pending_asset_is_local_to_content(self):
+        self.scoped()
+        self.assets["LICENSE"] = {"status": "PENDING"}
+        self.assertTrue(any("pending asset" in e for e in self.candidate()))
+        self.assets = {"tools/audit/test_release_content.py": {"status": "PENDING"}}
+        self.assertEqual(self.candidate(), [])
+        errors = rc.audit(self.folder, self.reviews, self.assets, self.deps, self.candidate_git)
+        self.assertEqual(errors, ["source: 1 unresolved inventory assets"])
 
     def test_scope_identity(self):
         d = self.scoped()
@@ -216,8 +252,8 @@ class ReleaseTests(unittest.TestCase):
             data = (self.folder / name).read_bytes()
             (self.case / name).write_bytes(data)
             d["sha256"][name] = rc.digest(data)
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                self.candidate()
+            with self.subTest(change=change):
+                self.assertTrue(self.candidate())
 
     def test_r11_requires_own_evidence(self):
         d = self.scoped("R11")
@@ -241,6 +277,38 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.candidate(), [])
         d["sha256"] = {}
         self.assertTrue(self.candidate())
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.blob = "a" * 40
+        self.pin = "b" * 40
+        self.legacy_pin = self.pin
+        self.assets = {"art.png": dict(status="VERIFIED", git_blob=self.blob, license="MIT",
+                                       source="fixture", evidence="reviewed fixture")}
+        self.deps = {"amy": dict(status="PENDING per-file and distribution review", revision=self.pin,
+                                 license_indication="MIT", upstream="fixture", evidence="fixture")}
+
+    def errors(self, extra=""):
+        def git(*args):
+            if args[0] == "ls-tree":
+                return f"160000 commit {self.legacy_pin}\tamy\0".encode()
+            return (f"160000 {self.pin} 0\tamy\0" + f"100644 {self.blob} 0\tart.png\0" + extra).encode()
+        return checker.inventory_errors(self.assets, self.deps, git)
+
+    def test_reuse_and_change(self):
+        self.assertEqual(self.errors(), [])
+        self.assertTrue(self.errors(f"100644 {self.blob} 0\tnew.wav\0"))
+        self.blob = "c" * 40
+        self.assertIn("Missing or mismatched asset: art.png", self.errors())
+
+    def test_pin_and_evidence(self):
+        self.pin = "c" * 40
+        self.assertIn("Missing or mismatched dependency: amy", self.errors())
+        self.deps["amy"]["revision"] = self.pin
+        self.assertIn("New or changed dependency requires review: amy", self.errors())
+        self.assets["art.png"]["evidence"] = " unknown "
+        self.assertIn("Missing asset review evidence: art.png", self.errors())
 
 
 if __name__ == "__main__":

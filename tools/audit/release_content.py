@@ -82,6 +82,8 @@ def check_zip(path, scope, patterns, revision, amy, assets, root=ROOT):
         require(meta["build_revision"] == revision and meta["AMY"] == amy and
                 meta["build_dirty"] is False, "wrong build or AMY pin")
         expected = "Windows-x86_64-Release" if scope == "Windows" else "TULIP4_R11-Writes"
+        require(meta["version"] == (root / "VERSION").read_text().strip() and meta["version"],
+                "wrong candidate version")
         require(meta["target"] == expected, "wrong target")
         for name, record in meta["files"].items():
             content = package.read(name)
@@ -139,26 +141,32 @@ def source_files(path, expected):
     require(seen == set(expected), "incomplete source archive")
 
 
-def review(scope, artifacts, decision, extra=frozenset()):
-    require(isinstance(decision, dict), "invalid review")
+def review(scope, artifacts, decision, revision, pin):
+    require(isinstance(decision, dict) and set(decision) == {
+        "reviewer", "approved", "sha256", "evidence", "scope", "revision", "amy"
+    }, "incomplete or unexpected decision fields")
+    require(decision["scope"] == scope and decision["revision"] == revision and decision["amy"] == pin,
+            "wrong scope, revision or AMY pin")
     require(decision.get("sha256") == artifacts, "missing or stale artifact review")
     require(isinstance(decision.get("reviewer"), str) and decision["reviewer"].strip() and decision.get("approved") is True,
             "human approval required")
     evidence = decision.get("evidence", {})
     require(isinstance(evidence, dict), "invalid evidence")
-    topics = SUBJECTS["source" if scope == "recursive" else scope] | extra
-    if extra:
-        require(not set(evidence) - topics, "unexpected evidence topic")
-    else:
-        require("scope" not in decision, "scoped decision cannot approve global release")
+    topics = SUBJECTS["source" if scope == "recursive" else scope] | {"decision", "rights", "inputs"}
+    if scope != "recursive":
+        topics.add("absence")
+    if decision["reviewer"] != "Fred":
+        topics.add("delegation")
+    require(not set(evidence) - topics, "unexpected evidence topic")
     for key in sorted(topics):
         require(re.fullmatch(r"https://github\.com/fredmerk/tulipcc/(?:issues/\d+#issuecomment-\d+|commit/[0-9a-f]{40})",
                              evidence.get(key, "")), "missing human evidence for " + key)
 
 
-def scoped_audit(scope, folder, decisions, assets, deps, git, root):
-    """One exact candidate. Never returns a global release result."""
-    require(scope in (*SUBJECTS, "recursive"), "unknown scope")
+def audit(folder, decisions, assets, deps, git, root=ROOT, scope=None):
+    """A release is the union of three exact reviews at one clean checkout."""
+    require(scope in (*SUBJECTS, "recursive", None), "unknown scope")
+    scopes = (scope,) if scope else tuple(SUBJECTS)
     require(not git("status", "--porcelain", "--ignore-submodules=none"), "review requires clean tree")
     require(not git("-C", "amy", "status", "--porcelain", "--ignore-submodules=none"),
             "review requires clean AMY checkout")
@@ -177,96 +185,48 @@ def scoped_audit(scope, folder, decisions, assets, deps, git, root):
     child = git("-C", "amy", "ls-tree", "-rz", "HEAD")
     require(b"160000 commit " not in child, "unreviewed nested dependency")
     pending = {n: (root / n).read_bytes() for n, row in assets.items() if row["status"] != "VERIFIED"}
-    hashes = {}
+    names = {key: ("source.zip", "source.tar.gz") if key == "source" else (key + ".zip",)
+             for key in scopes}
     if scope == "recursive":
         require(folder is None, "recursive covers tracked trees only")
-        hashes["tracked-trees"] = digest(tree + child)
     else:
-        names = {"source.zip", "source.tar.gz"} if scope == "source" else {scope + ".zip"}
-        require(folder is not None and folder.is_dir() and {p.name for p in folder.iterdir()} == names,
-                "missing or unexpected scoped archives")
-        expected = {}
-        for entry in tree.decode().split("\0"):
-            if entry:
-                meta, name = entry.split("\t", 1)
-                if meta.split()[1] == "blob":
-                    expected[name] = meta.split()[2]
-        for name in sorted(names):
-            path = folder / name
-            require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 256 << 20,
-                    "invalid scoped archive")
-            hashes[name] = digest(path.read_bytes())
-            if scope == "source":
-                source_files(path, expected)
-            else:
-                check_zip(path, scope, fingerprints(root), revision, pin, pending, root)
-            require(hashes[name] == digest(path.read_bytes()), "archive changed during review")
-    print(scope, "candidate", revision, pin, hashes)
-    print("Global AMY status unchanged:", dep["status"])
-    errors = []
-    if scope in ("source", "recursive") and pending:
-        errors.append(f"{scope}: {len(pending)} unresolved inventory assets")
-    if scope == "recursive" and dep["status"] != "VERIFIED":
-        errors.append("recursive: unresolved dependency amy")
-    try:
-        require(set(decisions) == {scope}, "one matching human decision required")
-        d = decisions[scope]
-        require(isinstance(d, dict) and set(d) == {
-            "reviewer", "approved", "sha256", "evidence", "scope", "revision", "amy"
-        }, "incomplete or unexpected decision fields")
-        require(d["scope"] == scope and d["revision"] == revision and d["amy"] == pin,
-                "wrong scope, revision or AMY pin")
-        topics = {"decision", "rights", "inputs"}
-        if scope != "recursive":
-            topics.add("absence")
-        if d["reviewer"] != "Fred":
-            topics.add("delegation")
-        review(scope, hashes, d, topics)
-    except ValueError as exc:
-        errors.append(f"{scope}: {exc}")
-    return errors
-
-
-def audit(folder, approvals, assets, deps, git):
-    require(folder is not None and folder.is_dir(), "provide --artifacts with source.zip, source.tar.gz, Windows.zip and R11.zip")
-    require(not git("status", "--porcelain", "--ignore-submodules=none"), "review requires clean tree")
-    require(set(p.name for p in folder.iterdir()) == {"source.zip", "source.tar.gz", "Windows.zip", "R11.zip"},
-            "incomplete or unexpected artifact scope (source.zip, source.tar.gz, Windows.zip, R11.zip)")
-    revision = git("rev-parse", "HEAD").decode().strip()
-    amy = deps["amy"]["revision"]
-    require(git("-C", "amy", "rev-parse", "HEAD").decode().strip() == amy, "AMY pin")
+        expected_names = {name for group in names.values() for name in group}
+        require(folder is not None and folder.is_dir() and {p.name for p in folder.iterdir()} == expected_names,
+                "missing or unexpected archives, expected " + ", ".join(sorted(expected_names)))
     expected = {}
-    for entry in git("ls-tree", "-rz", "HEAD").decode().split("\0"):
+    for entry in tree.decode().split("\0"):
         if entry:
             meta, name = entry.split("\t", 1)
             if meta.split()[1] == "blob":
                 expected[name] = meta.split()[2]
-    pending = {n: (ROOT / n).read_bytes() for n, row in assets.items() if row["status"] != "VERIFIED"}
-    patterns = fingerprints()
+    patterns = fingerprints(root) if scope in (None, "Windows", "R11") else {}
+    print("Candidate", revision, "AMY", pin, dep["status"])
     errors = []
-    for scope in SUBJECTS:
-        filenames = ("source.zip", "source.tar.gz") if scope == "source" else (scope + ".zip",)
+    if set(decisions) - set(scopes):
+        errors.append("Unexpected decision scope")
+    for target in scopes:
         try:
             hashes = {}
-            for filename in filenames:
-                path = folder / filename
-                require(path.stat().st_size <= 256 << 20, "oversized archive")
-                hashes[filename] = digest(path.read_bytes())
-                if scope == "source":
-                    source_files(path, expected)
-                else:
-                    check_zip(path, scope, patterns, revision, amy, pending)
-            print(scope, "composition OK", hashes)
-        except (ValueError, KeyError, OSError, TypeError, zipfile.BadZipFile, tarfile.TarError) as e:
-            errors.append(f"{scope}: {e}")
-            continue
-        if scope == "source" and pending:
-            errors.append(f"source: {len(pending)} unresolved inventory assets, first: {sorted(pending)[0]}")
-        for name, dep in deps.items():
-            if dep["status"] != "VERIFIED":
-                errors.append(f"{scope}: unresolved dependency {name}")
-        try:
-            review(scope, hashes, approvals.get(scope, {}))
-        except ValueError as e:
-            errors.append(f"{scope}: {e}")
+            if target == "recursive":
+                hashes["tracked-trees"] = digest(tree + child)
+            else:
+                for name in names[target]:
+                    path = folder / name
+                    require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 256 << 20,
+                            "invalid archive " + name)
+                    hashes[name] = digest(path.read_bytes())
+                    if target == "source":
+                        source_files(path, expected)
+                    else:
+                        check_zip(path, target, patterns, revision, pin, pending, root)
+                    require(hashes[name] == digest(path.read_bytes()), "archive changed during review")
+            print(target, "composition OK", hashes)
+            if target in ("source", "recursive") and pending:
+                errors.append(f"{target}: {len(pending)} unresolved inventory assets")
+            if target == "recursive" and dep["status"] != "VERIFIED":
+                errors.append("recursive: unresolved dependency amy")
+            require(target in decisions, "missing human decision")
+            review(target, hashes, decisions[target], revision, pin)
+        except (ValueError, KeyError, OSError, TypeError, zipfile.BadZipFile, tarfile.TarError) as exc:
+            errors.append(f"{target}: {exc}")
     return errors

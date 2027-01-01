@@ -81,3 +81,26 @@ upstream sync solution. Keep docs/pics/music.mov pending audiovisual evidence.
 No music was fetched. Parent exports include all these files. Recursive checkout
 also includes all pinned AMY banks and remains blocked. Keep the common revision
 and version plan from #53. Private export results are in issue #54.
+
+## Minimal source option
+
+Both full exports and the recursive tree include all 19 pending assets.
+The private native checks found no complete copies. Confirm transformations
+and actual linkage separately for each new package. None of the following
+legacy uses establishes a native build requirement.
+
+* The eight images support guides, hardware records and offline views.
+  Omit only with the related optional documentation and CAD material.
+* Preserve the six HWCI references with their tests. Leave that entire
+  legacy suite outside a minimal export only if native checks remain reproducible.
+* Keep the three WAVs and Methodical.MID with their filesystem examples.
+  Exclude those consumers together, accounting for extension filters.
+  The VCV panel can leave with the optional Rack plugin. Only the panel and
+  MIDI have grant decisions ready for Fred above.
+
+A subset fails today's full-tree comparison. Defer it until a reviewed list
+of required build, use, test, documentation and corresponding source files,
+pins, licenses and notices can drive both exports and their exact comparison.
+Prove clean reconstruction of both targets from that subset. Preserve the
+originals and evidence. Archive exclusions leave public GitHub copies and
+history as separate rights questions.
