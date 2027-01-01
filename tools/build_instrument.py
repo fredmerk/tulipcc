@@ -91,13 +91,23 @@ def run(tool, *args):
     return subprocess.check_output([str(tool), *map(str, args)], text=True, env=env)
 
 
-def build(source, output, target, identifier, name):
+def build(source, output, target, identifier, name, product=False, description="", version=1, schema=None, accent=None, icon=None):
     if not re.fullmatch(r"[a-z][a-z0-9-]{1,31}", identifier):
         raise ValueError("invalid instrument ID")
     if not name or len(name.encode()) > 48 or not name.isprintable():
         raise ValueError("invalid display name")
     output.mkdir(parents=True, exist_ok=False)
     flags = ("-std=c11", "-Os", "-Wall", "-Wextra", "-Werror", "-I", SDK, "-I", ROOT / "tulip/shared")
+    if product:
+        ids = {"noju": 0x4e4f4a55, "template": 0x4e4f5450, "template-transpose": 0x4e4f5458}
+        identity = ids.get(identifier, int.from_bytes(hashlib.sha256(identifier.encode()).digest()[:4], "little"))
+        if not identity or not re.fullmatch("[A-Z0-9 -]{2,15}", name):
+            raise ValueError("expected uppercase product name")
+        if not description:
+            description = identifier
+        if not re.fullmatch("[ -~]{1,47}", description):
+            raise ValueError("expected short ASCII description")
+        flags += ("-DMODULA_PRODUCT", f"-DMODULA_BANK_ID={identity}u")
     if target == "windows-x86_64":
         payload = output / "module.dll"
         run(GCC, *flags, "-shared", "-s",
@@ -123,6 +133,28 @@ def build(source, output, target, identifier, name):
     manifest = dict(abi=1, target=target, identifier=identifier, name=name,
                     entry=entry, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf8")
+    if product:
+        tag = b"MXW1" if entry is None else b"MXR1"
+        header = struct.pack("<4sIII16s48s", tag, identity, entry or 0, len(data),
+                             name.encode(), description.encode())
+        # 8x8 monochrome artwork, row-major with the high bit on the left.
+        art = {"noju": (0xffad56, "003c42425a666600"),
+               "template": (0x80cfc1, "00183c7e18181800"),
+               "template-transpose": (0xe690c0, "00070f1d38706000")}
+        color, pattern = art.get(identifier, (0xa1bae8, "0018244242241800"))
+        if schema is None:
+            schema = 3 if identifier == "noju" else 1
+        if accent is not None:
+            color = int(accent, 16)
+        if icon is not None:
+            pattern = icon
+        if not (0 < version <= 65535 and 0 < schema <= 65535 and
+                0 < color <= 0xffffff and re.fullmatch("[0-9a-fA-F]{16}", pattern)):
+            raise ValueError("invalid module descriptor")
+        header += struct.pack("<HHHHI8s4x", 1, version, schema, 1024, color, bytes.fromhex(pattern))
+        digest = hashlib.sha256(header + data).digest()
+        (output / "instrument.mxp").write_bytes(header + data + digest)
+        print("Confirm trusted package", name, digest.hex())
     print(json.dumps(manifest))
 
 
@@ -133,5 +165,12 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--id", default="template")
     parser.add_argument("--name", default="NO-TP")
+    parser.add_argument("--product", action="store_true")
+    parser.add_argument("--description", default="")
+    parser.add_argument("--version", type=int, default=1)
+    parser.add_argument("--schema", type=int)
+    parser.add_argument("--accent", help="RRGGBB")
+    parser.add_argument("--icon", help="eight rows of eight pixels, in hex")
     args = parser.parse_args()
-    build(args.source, args.output, args.target, args.id, args.name)
+    build(args.source, args.output, args.target, args.id, args.name, args.product, args.description,
+          args.version, args.schema, args.accent, args.icon)

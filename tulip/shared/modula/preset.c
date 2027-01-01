@@ -141,6 +141,31 @@ preset_result preset_save(preset_bank *b, unsigned slot, const void *data, size_
     return commit_record(b, slot, data);
 }
 
+preset_result preset_import(preset_bank *b, const uint8_t mask[8],
+                            const uint8_t *records, size_t size) {
+    if (!configured(b) || !b->store || !mask || !records ||
+        size != (PRESET_COUNT-PRESET_USER)*b->size) return PRESET_INVALID;
+    uint8_t catalog[CATALOG];
+    preset_result result = catalog_read(b,catalog);
+    if (result != PRESET_OK) return result;
+    unsigned count = 0;
+    for (unsigned i=0; i<PRESET_COUNT-PRESET_USER; i++) {
+        if (!(mask[i/8] & (1u << (i%8)))) continue;
+        if (!b->valid(records+i*b->size)) return PRESET_INVALID;
+        count++;
+    }
+    if (!count) return PRESET_EMPTY;
+    for (unsigned i=0; i<PRESET_COUNT-PRESET_USER; i++) {
+        unsigned bit = 1u << (i%8);
+        if (!(mask[i/8] & bit)) continue;
+        catalog[i/8] |= bit;
+        catalog[COPY+i/8] ^= bit;
+        if (catalog[LAST]==PRESET_NONE) catalog[LAST]=PRESET_USER+i;
+        if (!write_file(b,key_for(catalog,PRESET_USER+i),records+i*b->size)) return PRESET_IO;
+    }
+    return write_file(b,PRESET_COUNT,catalog) ? PRESET_OK : PRESET_IO;
+}
+
 static preset_result select_sound(preset_bank *b, unsigned slot, bool startup,
                                   bool (*recover)(uint8_t *)) {
     if (!configured(b) || slot >= PRESET_COUNT) return PRESET_INVALID;

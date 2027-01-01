@@ -11,32 +11,34 @@ from install_instrument import install
 from module_probe import transfer
 
 
-def compile_host(directory):
+def compile_host(directory, product=False):
     windows = ROOT / "tulip/windows"
-    obj = windows / "build-standard/native/release/tulip/obj"
-    exe = directory / "sdk_test.exe"
-    test = directory / "sdk_test.o"
-    loader = directory / "sdk_loader.o"
+    folder = windows / "build-standard" / ("modular" if product else "native")
+    obj = folder / "release/tulip/obj"
+    exe = directory / ("product.exe" if product else "sdk_test.exe")
     env = dict(os.environ, PATH=str(GCC.parent) + os.pathsep +
-               str(windows / "build-standard/native") + os.pathsep + os.environ["PATH"])
+               str(folder) + os.pathsep + os.environ["PATH"])
     flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", SDK]
-    subprocess.run([GCC, *flags, "-I", obj / "amy_core", "-I../shared",
-                    "-DUNIX", "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT",
-                    "-c", ROOT / "tools/test_instrument_sdk.c", "-o", test],
-                   cwd=windows, env=env, check=True)
-    subprocess.run([GCC, *flags, "-c", SDK / "windows_loader.c", "-o", loader],
-                   cwd=windows, env=env, check=True)
-    switch = directory / "switch.o"
-    subprocess.run([GCC, *flags, "-c", SDK / "switch.c", "-o", switch],
-                   cwd=windows, env=env, check=True)
-    session = directory / "session.o"
-    subprocess.run([GCC, *flags, "-I", ROOT / "tulip/shared", "-c", SDK / "session.c",
-                    "-o", session], cwd=windows, env=env, check=True)
+    sources = [SDK / name for name in ("windows_loader.c", "session.c", "switch.c")]
+    if product:
+        sources = [ROOT / "tools/test_modular_product.c"]
+        lv = ROOT / "lv_binding_micropython_tulip"
+        flags += ["-DMODULA_PRODUCT", "-DLV_CONF_INCLUDE_SIMPLE", "-DMODULA_NATIVE_LVGL",
+                  "-I", lv, "-I", lv / "lvgl/src"]
+    else:
+        sources.append(ROOT / "tools/test_instrument_sdk.c")
+    objects = []
+    for src in sources:
+        out = directory / (src.stem + ".o")
+        subprocess.run([GCC, *flags, "-I", obj / "amy_core", "-I../shared", "-I.",
+                        "-DUNIX", "-DTULIP_DESKTOP", "-DTULIP_WINDOWS_PORT",
+                        "-c", src, "-o", out], cwd=windows, env=env, check=True)
+        objects.append(f'"{out.as_posix()}"')
     args = (obj / "link-args.txt").read_text()
     main = (obj.relative_to(windows) / "tulip/windows/main.o").as_posix()
     assert args.count(main) == 1 and args.count("-mwindows") == 1
     response = directory / "arguments.txt"
-    response.write_text(args.replace(main, f'"{test.as_posix()}" "{loader.as_posix()}" "{switch.as_posix()}" "{session.as_posix()}"')
+    response.write_text(args.replace(main, " ".join(objects))
                         .replace("-mwindows", "-municode"))
     subprocess.run([GCC, "-o", exe, "@" + str(response)], cwd=windows, env=env, check=True)
     return exe, env

@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 
 #include "native_play.h"
+#ifdef MODULA_PRODUCT
+#include "product.h"
+#endif
 #include "esp_heap_caps.h"
 #include "native_midi_ingress.h"
 #include "native_platform.h"
@@ -23,12 +26,15 @@ static SemaphoreHandle_t lock;
 static void mailbox_enter(void) { xSemaphoreTake(lock, portMAX_DELAY); }
 static void mailbox_leave(void) { xSemaphoreGive(lock); }
 static void owner_signal(void *task) { xTaskNotify((TaskHandle_t)task, 0, eNoAction); }
+static uint8_t preferred_source;
+#ifdef MODULA_PRODUCT
+static TaskHandle_t wake;
+#else
 static uint32_t owner_ms(void) { return xTaskGetTickCount() * portTICK_PERIOD_MS; }
 // Main is the only producer of AMY commands.
 static void control_lock(void) {}
 static void control_unlock(void) {}
 static bool owner_midi_settings_enabled(void) { return settings != NULL; }
-static uint8_t preferred_source; // Mailbox protected. Only main stages the record.
 static bool owner_midi_stage_settings(void) {
     if (!settings) return false;
     mailbox_enter();
@@ -45,6 +51,7 @@ static void owner_midi_write_settings(void) {
 }
 static void owner_midi_finish_settings(void) { midi_preferences_complete(&preferences); }
 #include "modula_ui/noju_owner.h"
+#endif
 
 /* The mailbox protects small snapshots and admission only. Never call
  * the host driver, engine, worker or LVGL with the mailbox locked. */
@@ -61,9 +68,15 @@ static const char *mode = "RAM";
 
 void play_init(void) {
     lock = xSemaphoreCreateMutexStatic(&lock_storage);
+#ifdef MODULA_PRODUCT
+    wake=xTaskGetCurrentTaskHandle();
+#else
     owner_bind_wake(xTaskGetCurrentTaskHandle());
+#endif
 #ifdef MODULA_PLAY_WRITES
+#ifndef MODULA_PRODUCT
     modula_noju_storage(&native_preset_store);
+#endif
     preset_result r = midi_settings_load(&native_preset_store, &preferences.current);
     if ((r == PRESET_OK || r == PRESET_EMPTY) && !preferences.current.id[0])
         settings = &native_preset_store;
@@ -239,7 +252,9 @@ bool play_stopping(void) {
 static void exchange(lv_timer_t *timer) {
     (void)timer;
     static modula_midi_inputs inputs;
+#ifndef MODULA_PRODUCT
     static noju_control_snapshot state;
+#endif
     mailbox_enter();
     bool enabled = running && !stopping;
     bool show_failure = stop_failed;
@@ -260,7 +275,9 @@ static void exchange(lv_timer_t *timer) {
     mailbox_leave();
     if (show_failure) show_stop("STOP failed");
     if (!enabled) {
+#ifndef MODULA_PRODUCT
         modula_noju_view_sync(NULL);
+#endif
         return;
     }
     if (refresh_names) {
@@ -270,15 +287,21 @@ static void exchange(lv_timer_t *timer) {
     if (change.active_port >= 0) strcpy(inputs.active_name, inputs.names[change.active_port]);
     modula_midi_input_view_sync(&inputs, &change);
     modula_midi_channel_view_sync(selected);
+#ifdef MODULA_PRODUCT
+    (void)stats;
+#else
     modula_header_midi(change.active_state, stats, lv_tick_get());
-    static const char *shown;
     if (owner_read(state.revision, &state)) modula_noju_view_sync(&state);
+#endif
+    static const char *shown;
     if (shown != label) {
         shown = label;
         lv_label_set_text_fmt(stop_label, "%s | Hold STOP", label);
     }
+#ifndef MODULA_PRODUCT
     noju_control_request request;
     if (modula_noju_view_take_request(&request)) owner_submit(&request);
+#endif
 }
 
 static modula_heap_stats read_heap(void) {
@@ -295,7 +318,11 @@ static modula_heap_stats read_heap(void) {
 
 bool play_create_ui(void) {
     lv_obj_t *screen = lv_screen_active(), *button, *selector;
+#ifdef MODULA_PRODUCT
+    if (!mx_screen(&button,&selector,play_panic) ||
+#else
     if (!modula_noju_view_create(screen, &button, &selector, play_panic, native_ui_set_loading) ||
+#endif
         !modula_midi_input_view_create(screen, button, selector, refresh, select_input, select_channel))
         return false;
     modula_header_set_heap_reader(read_heap);
@@ -313,13 +340,21 @@ bool play_trial_active(void) { return trial_phase != WAIT_KEY && trial_phase != 
 unsigned play_trial_steps(void) { return trial_step; }
 #endif
 
+#ifndef MODULA_PRODUCT
 bool play_control_pending(void) { return noise_pending; }
+#else
+bool play_control_pending(void) { return false; }
+#endif
 
 static void play_route(const uint8_t *data, size_t length) {
+#ifdef MODULA_PRODUCT
+    if (!mx_input(data,length,channel)) route_voice_message(data,length,channel,NULL);
+#else
     if ((data[0] & 0xf0) == 0xb0 && data[1] == 2) {
         if (channel == MODULA_MIDI_OMNI || channel == (data[0] & 15) + 1)
             owner_noise_cc(data[2]);
     } else route_voice_message(data, length, channel, owner_program);
+#endif
 }
 
 static void message(void *ctx, modula_midi_source src, const uint8_t *data, size_t length) {
@@ -369,7 +404,11 @@ static bool discard_input(void) {
         if (modula_midi_ingress_process(0) != MODULA_MIDI_STOPPED) return false;
         ingress = false;
     }
+#ifdef MODULA_PRODUCT
+    mx_clear_input();
+#else
     owner_cancel_noise();
+#endif
     clear_sources();
     return true;
 }
@@ -381,11 +420,16 @@ bool play_services_ready(void) {
     mailbox_enter();
     bool ready = running && !stopping && trs_ready && host_started && !usb_failed;
     mailbox_leave();
+#ifdef MODULA_PRODUCT
+    return ready && mx_storage_ready();
+#else
     return ready && attached && worker_active;
+#endif
 }
 #endif
 
 bool play_start(void) {
+#ifndef MODULA_PRODUCT
     if (!owner_started(host_started)) {
         // No worker. Never fall back to synchronous writes.
         settings = NULL;
@@ -395,6 +439,7 @@ bool play_start(void) {
         mailbox_leave();
         if (!owner_started(host_started)) return false;
     }
+#endif
     if (!open_ingress()) return false;
     bool boot = !host_started;
     if (boot) {
@@ -413,7 +458,10 @@ bool play_start(void) {
     }
     mailbox_enter();
     running = true;
-    if (boot) {
+#ifndef MODULA_PRODUCT
+    if (boot)
+#endif
+    {
         if (preferred_source == MIDI_R11_USB)
             status.requested_port = present ? USB_PORT : UNASSIGNED;
         else if (preferred_source != MIDI_R11_UNASSIGNED && trs_ready)
@@ -492,7 +540,9 @@ bool play_service(void) {
     }
     bool more = modula_midi_ingress_process(0) == MODULA_MIDI_MORE;
     if (play_usb_command().hold || native_ui_fault() != ESP_OK) return true;
+#ifndef MODULA_PRODUCT
     owner_service();
+#endif
 #ifdef NOJU_SOUND_TRIAL
     if (play_trial_active()) trial_service(owner_ms());
 #endif
@@ -505,7 +555,11 @@ bool play_service(void) {
 bool play_quiesce(bool terminal) {
     trs_token = 0;
     mailbox_enter();
+#ifdef MODULA_PRODUCT
+    bool silent = !running && !ingress;
+#else
     bool silent = !running && !ingress && !worker_active;
+#endif
     running = false;
     status.requested_port = status.active_port = UNASSIGNED;
     status.active_state = MODULA_MIDI_UNASSIGNED;
@@ -526,7 +580,9 @@ bool play_quiesce(bool terminal) {
 }
 
 bool play_drain(void) {
+#ifndef MODULA_PRODUCT
     if (!owner_stop(500)) return false;
+#endif
     mailbox_enter();
     modula_midi_counters stats = counts;
     mailbox_leave();
@@ -535,3 +591,21 @@ bool play_drain(void) {
            (unsigned)stats.rx_errors, (unsigned)stats.disconnects);
     return true;
 }
+
+#ifdef MODULA_PRODUCT
+void play_module_route(midi_settings *s,bool restore) {
+    mailbox_enter();
+    if (restore) {
+        desired=s->channel;
+        preferred_source=s->r11_source;
+        status.requested_port=preferred_source==MIDI_R11_USB ?
+            (present ? USB_PORT : UNASSIGNED) :
+            (preferred_source==MIDI_R11_UNASSIGNED ? UNASSIGNED : TRS_PORT);
+        fence();
+    } else {
+        s->channel=channel;
+        s->r11_source=preferred_source;
+    }
+    mailbox_leave();
+}
+#endif

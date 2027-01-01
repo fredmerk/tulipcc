@@ -48,6 +48,7 @@ static amy_config_t native_config(void) {
     return config;
 }
 
+#ifndef MODULA_PRODUCT
 static bool find_instrument(size_t *index) {
     for (size_t i = 0; i < modula_module_count(); ++i) {
         const modula_module_descriptor *module = modula_module_at(i);
@@ -65,6 +66,10 @@ static void deactivate_instrument(void) {
     if (module_active && modula_module_deactivate() == MODULA_MODULE_OK) module_active = false;
 }
 
+#else
+static void deactivate_instrument(void) {}
+#endif
+
 // Releases in dependency order and keeps whatever cannot be confirmed.
 static amy_err_t release_all(void) {
     amy_err_t result = AMY_OK;
@@ -76,9 +81,11 @@ static amy_err_t release_all(void) {
     }
     // With both audio tasks deleted, nothing else holds the render lock.
     if (module_active && !amy_esp_platform_owned()) deactivate_instrument();
+#ifndef MODULA_PRODUCT
     if (!module_active && module_loaded && modula_module_unload() == MODULA_MODULE_OK) {
         module_loaded = false;
     }
+#endif
     if (backend_owned && !module_active && !amy_esp_platform_owned()) {
         result = amy_esp_audio_stop();  // The core is no longer pinned.
         if (result == AMY_OK) backend_owned = false;
@@ -89,8 +96,10 @@ static amy_err_t release_all(void) {
 }
 
 static amy_err_t start_once(void) {
+#ifndef MODULA_PRODUCT
     size_t index;
     if (!find_instrument(&index)) return NATIVE_AUDIO_ERR_MODULE;
+#endif
     amy_err_t result = amy_esp_audio_set_fault_notifier(notify_owner, &fault_target);
     if (result != AMY_OK) return result;
     result = amy_esp_audio_start(native_config());
@@ -103,6 +112,7 @@ static amy_err_t start_once(void) {
         return result;
     }
     backend_owned = true;
+#ifndef MODULA_PRODUCT
     modula_module_result module = modula_module_load(index);
     if (module == MODULA_MODULE_OK) {
         module_loaded = true;
@@ -114,6 +124,7 @@ static amy_err_t start_once(void) {
         state = cleanup == AMY_OK ? NATIVE_AUDIO_STOPPED : NATIVE_AUDIO_RETAINED;
         return cleanup == AMY_OK ? NATIVE_AUDIO_ERR_MODULE : cleanup;
     }
+#endif
     // A fault may have arrived while the control owner was activating.
     state = NATIVE_AUDIO_RUNNING;
     return native_ui_fault() == ESP_OK ? amy_esp_audio_status() : NATIVE_AUDIO_ERR_TERMINAL;
@@ -125,7 +136,9 @@ amy_err_t native_audio_start(TaskHandle_t owner, uint32_t fault_bits) {
     if (!owner || !fault_bits) return AMY_ESP_ERR_CONFIG;
     fault_target.task = owner;
     fault_target.bits = fault_bits;
+#ifndef MODULA_PRODUCT
     modula_noju_resume_on_activation(false);
+#endif
     want_running = true;
     terminal = false;
     first_fault = AMY_OK;
@@ -145,8 +158,10 @@ amy_err_t native_audio_recover(void) {
     }
     // Activation consumes the RAM selection before backend health is known.
     // Re-arm on each fault of an active instance, regardless of fault order.
+#ifndef MODULA_PRODUCT
     if (state == NATIVE_AUDIO_RUNNING && module_active && fault != AMY_OK)
         modula_noju_resume_on_activation(true);
+#endif
     if (state != NATIVE_AUDIO_STOPPED) {
         if (release_attempts >= NATIVE_AUDIO_MAX_RELEASE_ATTEMPTS) {
             terminal = true;
@@ -176,7 +191,9 @@ unsigned native_audio_release_attempts(void) {
 amy_err_t native_audio_stop(void) {
     if (state == NATIVE_AUDIO_RUNNING && first_fault == AMY_OK) first_fault = amy_esp_audio_fault();
     want_running = false;
+#ifndef MODULA_PRODUCT
     modula_noju_resume_on_activation(false);
+#endif
     if (state == NATIVE_AUDIO_STOPPED) return AMY_OK;
     amy_err_t result = release_all();
     state = result == AMY_OK ? NATIVE_AUDIO_STOPPED : NATIVE_AUDIO_RETAINED;

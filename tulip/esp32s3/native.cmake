@@ -25,6 +25,14 @@ set(DISPLAY_SOURCES
     ${TULIP_SHARED_DIR}/bigfont.c
 )
 
+set(STATIC_INSTRUMENT_SOURCES)
+if(NOT MODULA_PRODUCT)
+    list(APPEND STATIC_INSTRUMENT_SOURCES
+        ${TULIP_SHARED_DIR}/modula/module.c
+        ${TULIP_SHARED_DIR}/modula/module_registry.c
+        ${TULIP_SHARED_DIR}/modula/noju_module.c)
+endif()
+
 idf_component_register(
     SRCS
         ${PORT_DIR}/native_main.c
@@ -43,11 +51,9 @@ idf_component_register(
         ${TULIP_SHARED_DIR}/amy_connector.c
         ${TULIP_SHARED_DIR}/modula/preset.c
         ${TULIP_SHARED_DIR}/modula/preset_worker.c
-    ${TULIP_SHARED_DIR}/modula/midi_settings.c
-        ${TULIP_SHARED_DIR}/modula/module.c
-        ${TULIP_SHARED_DIR}/modula/module_registry.c
+        ${TULIP_SHARED_DIR}/modula/midi_settings.c
+        ${STATIC_INSTRUMENT_SOURCES}
         ${TULIP_SHARED_DIR}/amy_voice_control.c
-        ${TULIP_SHARED_DIR}/modula/noju_module.c
     INCLUDE_DIRS
         ${PORT_DIR}
         ${TULIP_SHARED_DIR}
@@ -165,6 +171,19 @@ if(MODULA_PLAYABLE)
        OR CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG OR NOT CONFIG_ESP_CONSOLE_UART_DEFAULT)
         message(FATAL_ERROR "Playable requires independent UART, internal USB PHY and normal Direct PSRAM audio")
     endif()
+    if(MODULA_PRODUCT)
+        if(MODULA_MODULE_PROBE OR NOT MODULA_PLAYABLE STREQUAL "WRITES")
+            message(FATAL_ERROR "Modular requires standalone Writes")
+        endif()
+        set(SDK ${ROOT_DIR}/instruments/sdk)
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE MODULA_PRODUCT)
+        target_include_directories(${COMPONENT_LIB} PRIVATE ${SDK})
+        target_link_libraries(${COMPONENT_LIB} PRIVATE idf::mbedtls)
+        target_sources(${COMPONENT_LIB} PRIVATE ${SDK}/r11_loader.c ${SDK}/product.c
+            ${SDK}/screen.c ${SDK}/catalog.c ${SDK}/session.c ${SDK}/switch.c)
+        set_property(SOURCE ${SDK}/product.c APPEND PROPERTY COMPILE_DEFINITIONS TULIP)
+        list(APPEND DISPLAY_SOURCES ${SDK}/screen.c)
+    endif()
     if(MODULA_MODULE_PROBE)
         if(NOT MODULA_PLAYABLE STREQUAL "WRITES")
             message(FATAL_ERROR "Module probe requires Writes")
@@ -183,6 +202,9 @@ if(MODULA_PLAYABLE)
         ${TULIP_SHARED_DIR}/modula_ui/header.c
         ${TULIP_SHARED_DIR}/modula_ui/noju_view.c
         ${TULIP_SHARED_DIR}/modula_ui/midi_input_view.c)
+    if(MODULA_PRODUCT)
+        list(REMOVE_ITEM PLAY_SOURCES ${TULIP_SHARED_DIR}/modula_ui/noju_view.c)
+    endif()
     target_sources(${COMPONENT_LIB} PRIVATE ${PLAY_SOURCES})
     if(NOJU_SOUND_TRIAL)
         if(NOT MODULA_PLAYABLE STREQUAL "VOLATILE" OR NOT NOJU_SOUND_TRIAL MATCHES "^(A|FAST24|NOISE|LIVE)$")
@@ -246,5 +268,8 @@ foreach(symbol IN ITEMS
     modula_module_count modula_module_at modula_module_load modula_module_activate
     modula_module_deactivate modula_module_unload
 )
+    if(MODULA_PRODUCT AND symbol MATCHES "^modula_(noju_|module_)")
+        continue()
+    endif()
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--undefined=${symbol}")
 endforeach()

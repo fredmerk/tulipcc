@@ -1,6 +1,6 @@
 # Adding a native instrument
 
-For #26 independent module development, see the [SDK and template](../instruments/README.md). The steps below describe the current static product path.
+For independent modules in #26, follow the [product SDK, template and installation workflow](../instruments/README.md). Adding a compatible package needs no host registry change. The steps below describe the static 1.0.0 reference.
 
 Start with the [execution model](architecture/EXECUTION_MODEL.md) and [NOJU boundary](NOJU_ARCH_001_RESULTS.md). Follow the [static lifecycle and failure rules](MODULA_MODULES.md). Design for R11 timing and bounded memory using standard C and existing services. Both native targets require product acceptance. Keep musical policy in the instrument and voice allocation and all private synthesis state inside AMY.
 

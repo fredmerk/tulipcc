@@ -1,5 +1,5 @@
 param(
-    [switch]$BuildOnly, [switch]$SkipBuild,
+    [switch]$Modular, [switch]$BuildOnly, [switch]$SkipBuild,
     [ValidateSet('Debug', 'Release', 'Coverage')][string]$Configuration = 'Debug',
     [string]$ToolchainBin = $env:TULIP_DESKTOP_TOOLCHAIN,
     [string]$SdlRoot = $env:TULIP_DESKTOP_SDL,
@@ -21,6 +21,7 @@ if (-not $SdlRoot -and -not (Test-Path $tulipSdl)) {
 }
 $tulipSdl = [IO.Path]::GetFullPath($tulipSdl)
 $tulipBuildRoot = if ($Configuration -eq 'Coverage') { 'build-coverage/native' } else { 'build-standard/native' }
+if ($Modular) { $tulipBuildRoot = 'build-standard/modular' }
 $tulipOutput = Join-Path $tulipWindows $tulipBuildRoot
 $tulipExe = Join-Path $tulipOutput 'tulip.exe'
 $tulipSavedPath = $env:Path
@@ -43,7 +44,7 @@ if (-not $SkipBuild) {
     try {
         $ErrorActionPreference = 'Continue'
         & "$tulipTools/make.exe" -j8 'SHELL=C:/PROGRA~1/Git/bin/sh.exe' `
-            "BUILD=$tulipBuild" "DEBUG=$tulipDebug" "COVERAGE=$tulipCoverage" `
+            "MODULAR=$([int]$Modular.IsPresent)" "BUILD=$tulipBuild" "DEBUG=$tulipDebug" "COVERAGE=$tulipCoverage" `
             "PYTHON=$tulipPython" `
             "SDL_INC=-I$tulipSdlMake/include/SDL2 -I$tulipSdlMake/include" `
             "SDL_LIB=-L$tulipSdlMake/lib -lmingw32 -lSDL2main -lSDL2"

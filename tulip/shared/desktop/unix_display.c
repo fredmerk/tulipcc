@@ -427,12 +427,14 @@ void check_key() {
 #ifdef MODULA_NATIVE_LVGL
             return;
         }
+#ifndef MODULA_PRODUCT
         if (e.type == SDL_TEXTINPUT) modula_noju_view_key(e.text.text, 0);
         if (e.type == SDL_KEYDOWN) {
             if (e.key.keysym.sym == SDLK_BACKSPACE) modula_noju_view_key(NULL, LV_KEY_BACKSPACE);
             if (e.key.keysym.sym == SDLK_RETURN) modula_noju_view_key(NULL, LV_KEY_ENTER);
             if (e.key.keysym.sym == SDLK_ESCAPE) modula_noju_view_key(NULL, LV_KEY_ESC);
         }
+#endif
         handle_lvgl_mouse(&e);
 #else
         } else if(e.type == SDL_TEXTINPUT) {

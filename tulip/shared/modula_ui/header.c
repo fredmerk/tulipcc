@@ -9,6 +9,9 @@
 #endif
 
 #define PRODUCT "MODULA v" MODULA_VERSION
+#ifdef MODULA_PRODUCT
+const char *header_identity(void) { return PRODUCT "   /   " MODULA_CONFIGURATION "   " MODULA_REVISION; }
+#endif
 
 #define PALETTE_COLOR(rgb) LV_COLOR_MAKE(((rgb) >> 16) & 0xff, ((rgb) >> 8) & 0xff, (rgb) & 0xff)
 
@@ -76,6 +79,18 @@ static void dismiss(lv_event_t *event) {
     if (input) lv_indev_wait_release(input);
     if (lv_obj_check_type(opener, &lv_dropdown_class)) lv_obj_send_event(opener, LV_EVENT_LEAVE, NULL);
     else lv_obj_send_event(opener, LV_EVENT_CLICKED, NULL);
+}
+
+bool header_popup_init(lv_obj_t *screen) {
+    outside = lv_obj_create(screen);
+    if (!outside) return false;
+    opener = NULL;
+    lv_obj_remove_style_all(outside);
+    lv_obj_set_size(outside, lv_pct(100), lv_pct(100));
+    lv_obj_remove_flag(outside, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_add_flag(outside, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(outside, dismiss, LV_EVENT_PRESSED, NULL);
+    return true;
 }
 
 void header_popup(lv_obj_t *trigger, lv_obj_t *panel) {
@@ -340,14 +355,7 @@ bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mar
     memset(&ui, 0, sizeof(ui));
     if (!panic || !modula_header_mark(mark)) return false;
     ui.panic = panic;
-    outside = lv_obj_create(screen);
-    if (!outside) return false;
-    opener = NULL;
-    lv_obj_remove_style_all(outside);
-    lv_obj_set_size(outside, lv_pct(100), lv_pct(100));
-    lv_obj_remove_flag(outside, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
-    lv_obj_add_flag(outside, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(outside, dismiss, LV_EVENT_PRESSED, NULL);
+    if (!header_popup_init(screen)) return false;
     ui.version = header_label(screen, PRODUCT, 0, 0, &lv_font_montserrat_18, MUTED_CREAM);
     if (!ui.version) return false;
     lv_obj_align(ui.version, LV_ALIGN_BOTTOM_RIGHT, -16, -8);

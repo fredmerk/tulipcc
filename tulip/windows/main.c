@@ -33,6 +33,10 @@
 #include "win_midi.h"
 #include "amy_voice_control.h"
 #include "win_noju.h"
+#ifdef MODULA_PRODUCT
+#include "product.h"
+extern void win_module_route(midi_settings *,bool);
+#endif
 #include "modula/module.h"
 #include "native_storage.h"
 #include "modula/noju_presets.h"
@@ -94,7 +98,9 @@ static bool service_native_controls(void) {
         return false;
     }
     win_midi_service_channel();
+#ifndef MODULA_PRODUCT
     if (!amy_voice_panic_pending()) win_noju_service();
+#endif
     return true;
 }
 extern SDL_Window *window; // global in unix_display.c; NULL when headless
@@ -160,6 +166,41 @@ static void audio_start_failed(const char *message, int result, bool fatal_after
     SetEvent(audio_ready_event);
 }
 
+#ifdef MODULA_PRODUCT
+static bool product_start(void) {
+    run_amy(capture_requested,capture_device_id,playback_device_id);
+    return amy_global.running;
+}
+static bool product_stop(void) {
+    amy_stop();
+    return !amy_global.running;
+}
+static void product_fence(void) {
+    win_midi_request_panic();
+    win_midi_service_channel();
+}
+static unsigned __stdcall run_native_audio(void *unused) {
+    (void)unused;
+    const mx_device device={product_start,product_stop,product_fence,win_module_route,audio_control_event};
+    win_midi_load_settings(control_store,audio_control_event);
+    if (!mx_boot(control_store,&device)) {
+        audio_start_failed("Modular start failed",0,true);
+        return 0;
+    }
+    if (InterlockedCompareExchange(&audio_status,AUDIO_READY,AUDIO_STARTING)==AUDIO_STARTING)
+        SetEvent(audio_ready_event);
+    while (!InterlockedCompareExchange(&audio_stop_requested,0,0)) {
+        if (mx_playing()) {
+            if (!service_native_controls()) break;
+            if (!amy_voice_panic_pending()) tulip_win_midi_drain();
+        }
+        mx_tick();
+        if (WaitForSingleObject(audio_stop_event,2)!=WAIT_TIMEOUT) break;
+    }
+    if (!mx_shutdown()) InterlockedExchange(&audio_failed,1);
+    return 0;
+}
+#else
 static unsigned __stdcall run_native_audio(void *unused) {
     (void)unused;
     if (audio_status_get() == AUDIO_CANCELLED) return 0;
@@ -271,6 +312,8 @@ stop_instrument:
     amy_stop();
     return 0;
 }
+
+#endif
 
 enum startup_wait { STARTUP_READY_EVENT, STARTUP_CANCELLED, STARTUP_OWNER_EXIT, STARTUP_WAIT_FAILED };
 
@@ -500,10 +543,16 @@ int main(int argc, char **argv) {
         puts("Native storage check passed");
         return 0;
     }
+#ifdef MODULA_PRODUCT
+    mx_directory(storage_directory);
+    control_store = native_preset_store(storage_directory);
+    if (run_mode == RUN_NATIVE_TEST) return 2;
+#else
     if (run_mode == RUN_NATIVE_MIDI) {
         control_store = native_preset_store(storage_directory);
         modula_noju_storage(control_store);
     }
+#endif
     if (!SetConsoleCtrlHandler(stop_native_on_console_event, TRUE)) {
         fprintf(stderr, "Unable to register native console shutdown\n");
         return 1;
@@ -540,7 +589,9 @@ int main(int argc, char **argv) {
         win_exit_code = 1;
         goto midi_exit;
     }
+#ifndef MODULA_PRODUCT
     win_noju_bind_wake(audio_control_event);
+#endif
     win_midi_bind_control(audio_control_event);
     audio_stop_event = CreateEvent(NULL, TRUE, FALSE, NULL);
     if (!audio_stop_event) {
@@ -576,6 +627,7 @@ int main(int argc, char **argv) {
 audio_exit:
     win_midi_quiesce();
     stop_audio_owner(audio_thread);
+#ifndef MODULA_PRODUCT
     if (preset_retained) {
         // The control thread has exited. Keep the store and wake handles alive
         // while main owns the final drain, including any newer selection.
@@ -583,12 +635,15 @@ audio_exit:
         if (modula_module_deactivate() == MODULA_MODULE_OK) modula_module_unload();
         amy_stop();
     }
+#endif
     CloseHandle(audio_ready_event);
     CloseHandle(audio_stop_event);
     if (audio_has_failed()) win_exit_code = 1;
 
 midi_exit:
+#ifndef MODULA_PRODUCT
     win_noju_bind_wake(NULL);
+#endif
     win_midi_bind_control(NULL);
     if (audio_control_event) CloseHandle(audio_control_event);
     stop_midi_owner(midi_thread);

@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "win_midi.h"
 #include "win_noju.h"
+#ifdef MODULA_PRODUCT
+#include "product.h"
+#endif
 #include "../shared/modula/midi_short.h"
 #include "amy.h"
 #include "amy_voice_control.h"
@@ -43,7 +46,11 @@ void tulip_win_midi_release_notes(void) {
     tulip_win_amy_control_lock();
     for (unsigned channel = 1; channel <= AMY_NUM_MIDI_CHANNELS; ++channel)
         release_channel(channel);
+#ifdef MODULA_PRODUCT
+    mx_clear_input();
+#else
     win_noju_cancel_noise();
+#endif
     clear_sources();
     tulip_win_amy_control_unlock();
 }
@@ -70,7 +77,11 @@ void win_midi_request_panic(void) {
 void win_midi_service_channel(void) {
     if (amy_voice_panic_pending()) {
         tulip_win_amy_control_lock();
+#ifdef MODULA_PRODUCT
+        mx_clear_input();
+#else
         win_noju_cancel_noise();
+#endif
         memset(key_sources, 0, sizeof(key_sources));
         pedal_sources = 0;
         bool complete = amy_voice_service_panic();
@@ -86,7 +97,11 @@ void win_midi_service_channel(void) {
     if (channel < 0 || channel == win_midi_channel()) return;
     tulip_win_amy_control_lock();
     release_channel(BUILTIN_INSTRUMENT_CHANNEL);
+#ifdef MODULA_PRODUCT
+    mx_clear_input();
+#else
     win_noju_cancel_noise();
+#endif
     clear_sources();
     InterlockedExchange(&active_channel, channel);
     win_midi_ack_channel((uint8_t)channel);
@@ -98,10 +113,15 @@ void tulip_win_midi_route(uint8_t *bytes, size_t length) {
     tulip_win_amy_control_lock();
     if (bytes[0] < 0xf0) {
         uint8_t selected = win_midi_channel();
+#ifdef MODULA_PRODUCT
+        if (!mx_input(bytes,length,selected))
+            route_voice_message(bytes,length,selected,NULL);
+#else
         if ((bytes[0] & 0xf0) == 0xb0 && bytes[1] == 2) {
             if (selected == MODULA_MIDI_OMNI || selected == (bytes[0] & 15) + 1)
                 win_noju_noise_cc(bytes[2]);
         } else route_voice_message(bytes, length, selected, win_noju_program);
+#endif
     } else {
         if (bytes[0] == 0xf8) midi_clock_received();
         amy_event_midi_message_received(bytes, length, 0);

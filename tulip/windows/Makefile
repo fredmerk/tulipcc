@@ -39,6 +39,12 @@ SRC_C += $(addprefix ../../amy/src/, \
 SRC_C += $(filter-out $(LVGL_DIR)/src/stdlib/micropython/%, \
     $(call rwildcard,$(LVGL_DIR)/src/,*.c))
 
+ifeq ($(MODULAR),1)
+SRC_C := $(filter-out %/win_noju.c %/noju_module.c %/module_registry.c %/module.c %/noju_view.c,$(SRC_C))
+SRC_C += $(addprefix ../../instruments/sdk/,windows_loader.c product.c catalog.c switch.c session.c screen.c)
+CFLAGS += -DMODULA_PRODUCT -I../../instruments/sdk
+endif
+
 # Keep object paths inside the configuration's build directory.
 OBJ = $(patsubst ../../%.c,$(BUILD)/%.o,$(SRC_C)) $(BUILD)/win_miniaudio.o
 

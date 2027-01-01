@@ -172,8 +172,14 @@ static bool signal_tx(void) {
 }
 
 static bool musical(const win_midi_message *m) {
+#ifdef MODULA_PRODUCT
+    /* The previous instrument owns every queued event, including CC and PC. */
+    (void)m;
+    return true;
+#else
     unsigned command = m->bytes[0] & 0xf0;
     return command == 0x90 || command == 0x80 || (command == 0xb0 && m->bytes[1] == 64);
+#endif
 }
 
 static void post_marker(void) {
@@ -388,6 +394,23 @@ static bool unique_input(const input_scan *scan, int port);
 
 // A scan may change availability, never the preference. Only the initial
 // lookup may request an automatic switch, using the same revalidation path.
+#ifdef MODULA_PRODUCT
+static bool modular_restore;
+void win_module_route(midi_settings *s, bool restore) {
+    AcquireSRWLockExclusive(&inputs_lock);
+    if (restore) {
+        preferences.current=*s;
+        strcpy(input_change.preferred,s->label);
+        restore_once=modular_restore=discovery_enabled;
+        InterlockedExchange(&refresh_requested,1);
+    } else *s=preferences.current;
+    ReleaseSRWLockExclusive(&inputs_lock);
+    if (restore) {
+        win_midi_request_channel(s->channel);
+        if (worker) PostThreadMessage(worker_id,WM_NULL,0,0);
+    } else s->channel=win_midi_channel();
+}
+#endif
 static void match_preference(input_scan *scan) {
     int match = -1;
     for (unsigned i = 0; i < scan->catalog.total && i < MODULA_MIDI_INPUT_LIMIT; ++i) {
@@ -398,6 +421,14 @@ static void match_preference(input_scan *scan) {
     input_change.preferred_available = match >= 0;
     if (!restore_once) return;
     restore_once = false;
+#ifdef MODULA_PRODUCT
+    if (modular_restore) {
+        modular_restore=false;
+        if (!win_midi_is_ready() || input_change.result==MODULA_MIDI_CHANGE_PENDING ||
+            input_change.result==MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED) return;
+        if (match<0 && input_change.active_port<0) return;
+    } else
+#endif
     if (match < 0 || !win_midi_is_ready() || input_change.result != MODULA_MIDI_CHANGE_IDLE) return;
     requested_revision = scan->catalog.revision;
     input_change.requested_port = match;
@@ -1153,7 +1184,16 @@ void tulip_win_midi_drain(void) {
             InterlockedExchange(&release_applied, 1);
             PostThreadMessage(worker_id, WM_NULL, 0, 0);
         } else if (input == WIN_MIDI_INPUT_LOST) tulip_win_midi_release_notes();
-        else tulip_win_midi_route(message.bytes, message.length);
+        else {
+#ifdef MODULA_PRODUCT
+            AcquireSRWLockShared(&inputs_lock);
+            bool blocked = modular_restore || input_change.result==MODULA_MIDI_CHANGE_PENDING ||
+                           input_change.result==MODULA_MIDI_CHANGE_RELEASE_UNCONFIRMED;
+            ReleaseSRWLockShared(&inputs_lock);
+            if (blocked) continue;
+#endif
+            tulip_win_midi_route(message.bytes, message.length);
+        }
     }
 }
 

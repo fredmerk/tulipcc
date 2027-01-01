@@ -9,6 +9,9 @@ static inline unsigned play_voice_length(const uint8_t *data) {
     unsigned kind = data[0] >> 4;
     if (kind == 12) return 2;
     if (kind == 8 || kind == 9) return 3;
+#ifdef MODULA_PRODUCT
+    if (kind == 11 && data[1] < 120) return 3;
+#endif
     if (kind == 11 && (data[1] == 2 || data[1] == 0 || data[1] == 32 || data[1] == 64 || data[1] == 123)) return 3;
     return 0;
 }

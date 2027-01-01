@@ -2,6 +2,7 @@ param(
     [switch]$PrepareOnly,
     [switch]$Flash,
     [switch]$ModuleProbe,
+    [switch]$Modular,
     [switch]$Native = $true,
     [ValidateSet('Volatile','Writes')]
     [string]$Playable,
@@ -43,6 +44,12 @@ $qualification = if ($NativeQualification) { 'ON' } else { 'OFF' }
 $buildDir = if ($Playable) { "build/play-$($mode.ToLowerInvariant())" } elseif ($NativeValidation) { 'build/native-validation' } else { 'build/native' }
 $workload = $ValidationWorkload.ToUpperInvariant()
 if ($SoundTrial) { $buildDir = 'build/noju-sound-001' }
+$product = 'OFF'
+if ($Modular) {
+    if ($ModuleProbe -or $Playable -ne 'Writes') { throw 'Modular needs standalone Writes.' }
+    $product = 'ON'
+    $buildDir = 'build/modular-product'
+}
 $probe = 'OFF'
 if ($ModuleProbe) {
     if ($Playable -ne 'Writes') { throw 'ModuleProbe requires -Playable Writes.' }
@@ -54,5 +61,5 @@ $scanout = $NativeScanout.ToUpperInvariant()
     -B $buildDir -DMODULA_NATIVE=ON "-DMODULA_PLAYABLE=$mode" "-DMODULA_NATIVE_AUDIO=$audio" `
     "-DMODULA_NATIVE_VALIDATION=$validation" "-DMODULA_NATIVE_VALIDATION_WORKLOAD=$workload" `
     "-DMODULA_NATIVE_SCANOUT=$scanout" "-DMODULA_NATIVE_QUALIFICATION=$qualification" `
-    "-DMODULA_MODULE_PROBE=$probe" "-DNOJU_SOUND_TRIAL=$SoundTrial" -DMICROPY_BOARD=TULIP4_R11 build
+    "-DMODULA_PRODUCT=$product" "-DMODULA_MODULE_PROBE=$probe" "-DNOJU_SOUND_TRIAL=$SoundTrial" -DMICROPY_BOARD=TULIP4_R11 build
 exit $LASTEXITCODE

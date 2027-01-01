@@ -266,6 +266,21 @@ static preset_result read_preset(const char *name, uint8_t *data, size_t capacit
 // A vacant catalog slot can still collide with a file in the inactive copy.
 // Fail closed on unknown bytes, including a pre-existing temporary file.
 static bool compatible_target(const char *name, const uint8_t *data, size_t length) {
+#ifdef MODULA_PRODUCT
+    /* Private, fixed names from the serialized maintenance owner. Preserve
+     * any unknown pre-existing file instead of replacing it. */
+    if (!strncmp(name,"mx-",3) || !strncmp(name,"ms-",3)) {
+        uint8_t prefix[8]={0};
+        size_t n=0;
+        preset_result r=read_preset(name,prefix,sizeof(prefix),&n);
+        if (r==PRESET_EMPTY) return true;
+        if (r!=PRESET_OK || n<4 || length<4) return false;
+        if (!strcmp(name,"mx-last")) return !memcmp(prefix,"MXL1",4) && !memcmp(data,"MXL1",4);
+        if (!strncmp(name,"ms-",3)) return n==8 && length>=8 && !memcmp(prefix,data,8);
+        return (!memcmp(prefix,"MXR1",4) || !memcmp(prefix,"MX00",4)) &&
+               (!memcmp(data,"MXR1",4) || !memcmp(data,"MX00",4));
+    }
+#endif
     if (!strcmp(name, MIDI_SETTINGS_FILE)) {
         midi_settings existing;
         preset_store reader = {.read = read_preset};

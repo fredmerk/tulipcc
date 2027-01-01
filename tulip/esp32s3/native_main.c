@@ -103,6 +103,7 @@ static void terminal_ui(bool audio_terminal) {
 }
 
 #ifdef MODULA_PLAYABLE
+#ifndef MODULA_PRODUCT
 static void report_exit(const char *reason, amy_err_t recovery) {
     native_ui_status ui = native_ui_get_status();
     printf("Play exit reason=%s ui=%d panel=%d touch=%d audio=%d recovery=%d hold=%d "
@@ -113,6 +114,59 @@ static void report_exit(const char *reason, amy_err_t recovery) {
     trs_midi_report();
 }
 
+#endif
+#ifdef MODULA_PRODUCT
+#include "product.h"
+extern void play_module_route(midi_settings *,bool);
+static bool streams;
+
+static bool start_engine(void) {
+    amy_err_t result=native_audio_start(xTaskGetCurrentTaskHandle(),AUDIO_FAULT_BIT);
+    return result==AMY_OK;
+}
+static bool stop_engine(void) {
+    if (streams && !play_quiesce(false)) return false;
+    streams=false;
+    return release_audio(amy_esp_audio_fault());
+}
+
+static void own_audio(void) {
+    const mx_device device={start_engine,stop_engine,play_panic,play_module_route,
+                            xTaskGetCurrentTaskHandle()};
+    bool confirmed=false;
+    bool active=mx_boot(&native_preset_store,&device);
+    while (active && native_ui_fault()==ESP_OK && !play_stopping()) {
+        if (mx_playing()) {
+            if (native_audio_get_state()!=NATIVE_AUDIO_RUNNING) break;
+            if (!streams) {
+                if (!confirmed && modula_platform_report_startup(MODULA_STARTUP_AUDIO,ESP_OK)!=ESP_OK)
+                    break;
+                streams=play_start();
+                if (!streams || !play_services_ready()) break;
+                if (!confirmed) {
+                    if (native_accept_writes(play_services_ready(),native_ui_fault(),
+                        native_audio_get_state()==NATIVE_AUDIO_RUNNING &&
+                        native_audio_first_fault()==AMY_OK)!=ESP_OK) break;
+                    confirmed=true;
+                }
+            }
+            play_service();
+        }
+        mx_tick();
+        uint32_t bits;
+        xTaskNotifyWait(0,UINT32_MAX,&bits,1);
+    }
+    if (!active || !mx_shutdown() || !play_quiesce(true) || !play_drain() ||
+        !trs_midi_stop() || !play_usb_stop() || !native_ui_shutdown() ||
+        !unmount_storage(MODULA_STORAGE_USER,"vfs") ||
+        !unmount_storage(MODULA_STORAGE_SYSTEM,"system")) {
+        play_stop_failed();
+        return;
+    }
+    if (confirmed) modula_platform_shutdown();
+    else modula_platform_cleanup_failed_startup();
+}
+#else
 static void own_audio(void) {
     amy_err_t recovery = AMY_OK;
     bool active = play_start();
@@ -204,6 +258,7 @@ static void own_audio(void) {
         puts("Play shutdown unconfirmed. Retaining dependencies.");
     }
 }
+#endif
 #else
 // The main task still owns the UI after audio recovery ends. Notifications
 // can include a stale backend bit, so only the sticky UI error ends the wait.
@@ -309,7 +364,7 @@ static esp_err_t start_native(void) {
 #endif
         err = native_ui_startup(&quiesced);
     }
-#ifdef MODULA_NATIVE_AUDIO
+#if defined(MODULA_NATIVE_AUDIO) && !defined(MODULA_PRODUCT)
     if (err == ESP_OK && native_ui_fault() == ESP_OK) {
 #ifdef MODULA_NATIVE_VALIDATION
         native_validation_heap("platform-storage-display-touch-ready");
@@ -365,7 +420,11 @@ void app_main(void) {
         terminal_ui(false);
     } else if (result == ESP_OK) {
 #ifdef MODULA_NATIVE_AUDIO
+#ifdef MODULA_PRODUCT
+        puts("Modular storage and display ready. Audio and confirmation pending.");
+#else
         puts("Modula platform, storage, display, touch and audio ready. Remaining startup pending.");
+#endif
 #ifdef MODULA_NATIVE_VALIDATION
         native_validation_report();
 #ifndef MODULA_NATIVE_QUALIFICATION

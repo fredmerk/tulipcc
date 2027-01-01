@@ -75,6 +75,9 @@ bool mx_midi(mx_switch *s, uint32_t epoch, unsigned source, const uint8_t *b, un
         if (!valid) return false;
         bank = s->lsb[ch] + 1;
     }
+    /* Live PC consumes this channel only. Other Omni latches survive. */
+    if (bank == s->bank)
+        return !s->writing && s->ops->recall(s->ctx, b[1]);
     return mx_select(s, bank, b[1]);
 }
 

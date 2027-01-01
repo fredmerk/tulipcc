@@ -42,6 +42,10 @@ typedef struct {
 
 preset_result preset_get(const preset_bank *bank, unsigned slot, void *data, size_t size);
 preset_result preset_save(preset_bank *bank, unsigned slot, const void *data, size_t size);
+/* Exclusive maintenance owner. Merge a validated set of user records.
+ * The bitmap is relative to PRESET_USER. Unset slots are preserved. */
+preset_result preset_import(preset_bank *bank, const uint8_t mask[8],
+                            const uint8_t *records, size_t size);
 preset_result preset_recall(preset_bank *bank, unsigned slot);
 preset_result preset_reset(preset_bank *bank);
 /* Optional recovery sees a local copy only after structural validation.

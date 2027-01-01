@@ -20,6 +20,12 @@ enum {
     MODULA_MODULE_SAVE = 8,
     MODULA_MODULE_CAPTURE = 9,
     MODULA_MODULE_RESTORE = 10,
+    MODULA_MODULE_DESCRIBE = 11,
+    MODULA_MODULE_DETAIL = 12,
+    MODULA_MODULE_FETCH = 13,
+    MODULA_MODULE_VALIDATE = 14,
+    MODULA_MODULE_PUT = 15,
+    MODULA_MODULE_BANK = 16,
     MODULA_WAVE_SINE = 0
 };
 
@@ -29,6 +35,14 @@ typedef struct {
     uint8_t size, program;
     uint8_t bytes[65];
 } modula_sound_v1;
+
+#ifdef MODULA_PRODUCT
+typedef struct {
+    uint32_t identity, schema, count;
+    uint32_t low, high, initial, default_cc;
+    char label[24];
+} modula_detail_v1;
+#endif
 
 typedef struct {
     uint32_t abi, bytes;
@@ -40,6 +54,10 @@ typedef struct {
     const struct modula_services_v1 *services;
     const void *storage; /* Optional preset_store for this instrument. */
     modula_sound_v1 *sound; /* Owner scratch for capture and restore only. */
+#ifdef MODULA_PRODUCT
+    modula_detail_v1 *detail;
+    void **preset; /* borrowed preset_bank during activation */
+#endif
 } modula_host_v1;
 
 /* PROBE returns state bytes and READ returns a value. Other calls return zero on

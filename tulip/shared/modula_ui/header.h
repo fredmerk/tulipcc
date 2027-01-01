@@ -33,6 +33,9 @@ bool modula_header_mark(const modula_mark *mark);
 void modula_header_midi(modula_midi_input_state state, modula_midi_counters counts, uint32_t now);
 
 /* Shared LVGL primitives for the bar and instrument surface. */
+#ifdef MODULA_PRODUCT
+const char *header_identity(void);
+#endif
 lv_obj_t *header_label(lv_obj_t *parent, const char *text, int32_t x, int32_t y,
                        const lv_font_t *font, uint32_t color);
 lv_obj_t *header_field(lv_obj_t *screen, const char *text, int32_t x, int32_t width);
@@ -40,6 +43,7 @@ lv_obj_t *header_slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width);
 void header_box_style(lv_obj_t *obj, uint32_t background, uint32_t border);
 void header_dropdown_list(lv_obj_t *dropdown);
 /* An outside tap dismisses the panel without operating the control below. */
+bool header_popup_init(lv_obj_t *screen);
 void header_popup(lv_obj_t *trigger, lv_obj_t *panel);
 
 #endif

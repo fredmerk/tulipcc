@@ -239,8 +239,9 @@ internal switching and deliberate offline maintenance. Reuse the current
 AMY, MIDI, preset and storage owners. User saves remain explicit.
 The Wi-Fi transport in #55 is deferred and does not gate this work.
 
-The [SDK development workflow](instruments/README.md) records the loader
-milestone and its unverified paths. Product acceptance requires the
+The [SDK development workflow](instruments/README.md) covers the opt-in product
+profile. The [R11 probe results](docs/MODULAR_001.md) separate physical
+loader evidence from offline product tests. Product acceptance requires the
 contract above on both targets, followed by human review. Preserve the
 private 1.0.0 reference and independent recovery.
 

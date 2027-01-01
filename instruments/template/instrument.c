@@ -38,7 +38,9 @@ static preset_result apply(const uint8_t *bytes) {
 }
 
 static preset_bank bank = {
-#ifdef TEMPLATE_TRANSPOSE
+#ifdef MODULA_BANK_ID
+    .identity = MODULA_BANK_ID,
+#elif defined(TEMPLATE_TRANSPOSE)
     .identity = 0x4e4f5458,
 #else
     .identity = 0x4e4f5450,
@@ -47,6 +49,9 @@ static preset_bank bank = {
     .selected = PRESET_NONE
 };
 
+#ifdef MODULA_PRODUCT
+#include "bank_ops.h"
+#endif
 MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *storage,
                                           uint32_t operation, uint32_t value, uint32_t velocity)
 {
@@ -55,6 +60,14 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         !host->open_voice || !host->set_level || !host->note || !host->close)
         return -1;
     if (operation == MODULA_MODULE_PROBE) return sizeof(template_state);
+#ifdef MODULA_PRODUCT
+    if (operation == MODULA_MODULE_BANK && !storage && host->preset && !services) {
+        services=host->services;
+        bank.store=host->storage;
+        *host->preset=&bank;
+        return 0;
+    }
+#endif
     if (!storage) return -1;
     template_state *state = storage;
     if (operation == MODULA_MODULE_START) {
@@ -70,6 +83,40 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         return 0;
     }
     if (current != state || !state->active || host != owner) return -1;
+#ifdef MODULA_PRODUCT
+    if (operation == MODULA_MODULE_DESCRIBE && host->preset) *host->preset = &bank;
+    if (operation == MODULA_MODULE_DESCRIBE || operation == MODULA_MODULE_DETAIL) {
+        modula_detail_v1 *d = host->detail;
+        if (!d) return -1;
+        d->identity = bank.identity;
+        d->schema = bank.schema;
+        d->count = 1;
+#ifdef TEMPLATE_TRANSPOSE
+        d->count++;
+#endif
+        if (operation == MODULA_MODULE_DETAIL) {
+            if (!value || value > d->count) return -1;
+            d->low = 0;
+            d->high = value == 1 ? 1000 : 12;
+            d->initial = value == 1 ? 500 : 0;
+            strcpy(d->label, value == 1 ? "Level" : "Transpose");
+        }
+        return 0;
+    }
+    if (operation >= MODULA_MODULE_FETCH) return bank_operation(host, operation, value);
+    if (operation == MODULA_MODULE_READ) {
+        if (value == 1) return state->level;
+#ifdef TEMPLATE_TRANSPOSE
+        if (value == 2) return state->transpose;
+#endif
+        return -1;
+    }
+    if (operation == MODULA_MODULE_PARAMETER) {
+        if (value == 1) operation = MODULA_MODULE_LEVEL;
+        else if (value != 2) return -1;
+        value = velocity;
+    }
+#endif
     if (operation == MODULA_MODULE_CAPTURE) {
         if (!host->sound) return -1;
         host->sound->identity = bank.identity;

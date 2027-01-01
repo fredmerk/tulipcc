@@ -4,6 +4,32 @@
 #include "services.h"
 #include "modula/noju_module.c"
 
+#ifdef MODULA_PRODUCT
+#include "bank_ops.h"
+static int describe(modula_detail_v1 *out, unsigned id) {
+    static const char *const labels[] = {
+        "Pan A", "Pan B", "Level A", "Level B", "Cutoff A", "Cutoff B",
+        "Resonance A", "Resonance B", "Detune A", "Detune B", "Width A", "Width B",
+        "Pitch A", "Pitch B", "Wave A", "Wave B", "Attack A", "Attack B",
+        "Decay A", "Decay B", "Sustain A", "Sustain B", "Release A", "Release B",
+        "Noise", "Filter A", "Filter B"
+    };
+    if (!out || id > 27) return -1;
+    out->identity = bank.identity;
+    out->schema = bank.schema;
+    out->count = 27;
+    if (id) {
+        const noju_range *r = modula_noju_range(id);
+        out->low = r ? r->min : 0;
+        out->high = r ? r->max : 1;
+        out->initial = r ? modula_noju_initial(id) : 0;
+        out->default_cc = id == NOJU_PARAM_NOISE ? 2 : 0;
+        strcpy(out->label, labels[id - 1]);
+    }
+    return 0;
+}
+#endif
+
 MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *storage,
                                           uint32_t operation, uint32_t value, uint32_t arg)
 {
@@ -11,6 +37,14 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         !host->services || host->services->bytes < sizeof(*services) || !host->note)
         return -1;
     if (operation == MODULA_MODULE_PROBE) return 1;
+#ifdef MODULA_PRODUCT
+    if (operation == MODULA_MODULE_BANK && !storage && host->preset && !services) {
+        services=host->services;
+        bank.store=host->storage;
+        *host->preset=&bank;
+        return 0;
+    }
+#endif
     unsigned char *active = storage;
     if (!active) return -1;
     if (operation == MODULA_MODULE_START) {
@@ -26,6 +60,17 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         return 0;
     }
     if (!*active || services != host->services) return -1;
+#ifdef MODULA_PRODUCT
+    if (operation == MODULA_MODULE_DESCRIBE && host->preset) *host->preset = &bank;
+    if (operation == MODULA_MODULE_DESCRIBE) return describe(host->detail, 0);
+    if (operation == MODULA_MODULE_DETAIL) return describe(host->detail, value);
+    if (operation >= MODULA_MODULE_FETCH) return bank_operation(host, operation, value);
+    if (value == 26 || value == 27) {
+        if (operation == MODULA_MODULE_READ) return (modula_noju_filters() >> (value - 26)) & 1;
+        if (operation == MODULA_MODULE_PARAMETER)
+            return arg <= 1 && modula_noju_filter(value - 26, arg) ? 0 : -1;
+    }
+#endif
     unsigned current;
     switch (operation) {
     case MODULA_MODULE_CAPTURE:

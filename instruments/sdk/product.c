@@ -1,0 +1,469 @@
+/* SPDX-License-Identifier: MIT */
+#include "catalog.h"
+#include "services.h"
+#include "amy.h"
+#include "amy_midi.h"
+#include "modula/record.h"
+#include <stdatomic.h>
+#include "modula/preset_worker.h"
+static void *borrowed;
+static preset_session cache;
+static preset_job job;
+static bool worker;
+static void run_job(void) { preset_execute(&job); }
+bool mx_storage_ready(void) { return worker && borrowed && cache.bank==borrowed; }
+
+
+static mx_view view, published;
+static mx_switch sw;
+static mx_mapping mapping, defaults;
+static midi_settings route_sample;
+static modula_sound_v1 sound;
+static modula_detail_v1 detail;
+static modula_entry_v1 entry;
+static _Alignas(16) unsigned char state[MODULA_STATE_MAX];
+static const mx_device *device;
+static const preset_store *disk;
+static atomic_uint guard;
+static struct { unsigned cmd, a, b, epoch; } request;
+static uint8_t pc[2], held[16][128];
+static bool queued, playing;
+static unsigned origin, source_key;
+static bool pending_update;
+
+static int32_t voice(void *ctx, uint32_t shape, uint32_t gain) {
+    (void)ctx;
+    static const amy_voice_layout layout = {
+        .channel=1, .voices=6, .stride=2, .offsets={0,1}, .smooth_ms=30,
+        .filter_smooth_ms=20, .lowpass=AMY_WIRE_LPF
+    };
+    if (shape || gain > 1000) return -1;
+    amy_voice_patch patch = {0};
+    snprintf(patch.wire, sizeof(patch.wire),
+             "v0w0f440,1,0,0,0,0,1a0.%04u,0,1,1A8,1,90,0.7,130,0Zv1a0,0,0,0Z", (unsigned)gain * 4);
+    return amy_voice_open(&layout, &patch) ? 0 : -1;
+}
+static int32_t level(void *ctx, uint32_t value) {
+    (void)ctx;
+    amy_voice_edit edit = {.field=AMY_GAIN, .value=value / 2500.f};
+    return value <= 1000 && amy_voice_apply(&edit) == AMY_EDIT_OK ? 0 : -1;
+}
+static int32_t close_voice(void *ctx) {
+    (void)ctx;
+    return amy_voice_close() ? 0 : -1;
+}
+static void send_note(unsigned key, unsigned velocity) {
+    uint8_t msg[] = {velocity ? 0x90 : 0x80, key, velocity};
+    amy_event_midi_message_received(msg, 3, 0);
+}
+static int32_t note(void *ctx, uint32_t key, uint32_t velocity) {
+    (void)ctx;
+    if (key > 127 || velocity > 127) return -1;
+    if (velocity) held[origin][source_key] = key + 1;
+    send_note(key, velocity);
+    return 0;
+}
+static modula_host_v1 host = {MODULA_ABI_V1, sizeof(host), NULL,
+    voice, level, note, close_voice, &modula_services, NULL, &sound, &detail, &borrowed};
+
+static int call(unsigned op, unsigned a, unsigned b) {
+    return entry ? entry(&host, state, op, a, b) : -1;
+}
+static bool publish(void) {
+    if (atomic_exchange(&guard,1)) return false;
+    view.bank = sw.bank;
+    view.mode = sw.mode;
+    view.epoch = sw.epoch;
+    view.revision++;
+    published = view;
+    atomic_store(&guard,0);
+    return true;
+}
+bool mx_snapshot(mx_view *dst) {
+    if (atomic_exchange(&guard,1)) return false;
+    bool changed = dst->revision != published.revision;
+    if (changed) *dst = published;
+    atomic_store(&guard,0);
+    return changed;
+}
+bool mx_request(uint32_t epoch, unsigned cmd, unsigned a, unsigned b) {
+    if (atomic_exchange(&guard,1)) return false;
+    bool ok = !request.cmd && published.epoch == epoch;
+    if (ok) request = (__typeof__(request)){cmd,a,b,epoch};
+    atomic_store(&guard,0);
+    return ok;
+}
+bool mx_playing(void) { return playing && sw.mode == MX_PLAY; }
+void mx_clear_input(void) {
+    memset(held, 0, sizeof(held));
+    memset(sw.pending, 0, sizeof(sw.pending));
+    queued = false;
+    if (playing) pending_update=true;
+}
+
+static bool available(void *ctx, unsigned bank) {
+    (void)ctx;
+    return bank && bank <= 32 && view.items[bank-1].identity &&
+           mx_check(bank, &view.items[bank-1]);
+}
+static bool quiesce(void *ctx) {
+    (void)ctx;
+    playing = false;
+    device->fence();
+    mx_clear_input();
+    if (worker) {
+        if (cache.active || !preset_worker_stop(1000)) return false;
+        worker=false;
+    }
+    borrowed=NULL;
+    if (call(MODULA_MODULE_STOP,0,0)) return false;
+    return device->stop();
+}
+static bool release(void *ctx) {
+    (void)ctx;
+    if (!mx_close()) return false;
+    entry = NULL;
+    return true;
+}
+static bool refresh(void) {
+    if (call(MODULA_MODULE_CAPTURE,0,0) || sound.program>=PRESET_COUNT ||
+        sound.identity!=detail.identity || sound.schema!=detail.schema ||
+        !sound.size || sound.size>sizeof(sound.bytes)) return false;
+    view.slot = sound.program;
+    for (unsigned i=0; i<view.count; ++i) {
+        int v = call(MODULA_MODULE_READ,i+1,0);
+        if (v < view.params[i].low || v > view.params[i].high) return false;
+        view.params[i].value = v;
+        view.params[i].cc = -1;
+        for (unsigned c=1; c<128; c++)
+            if (mapping.controls[c] == i+1) view.params[i].cc = c;
+    }
+    return true;
+}
+static const char *route_name(const midi_settings *route) {
+    const char *name=route->label;
+    if (!*name) {
+#ifdef _WIN32
+        name="Unassigned";
+#else
+        name=route->r11_source==MIDI_R11_USB ? "USB" :
+            route->r11_source==MIDI_R11_UNASSIGNED ? "Unassigned" : "TRS";
+#endif
+    }
+    return name;
+}
+static void describe_route(void) {
+    view.channel=mapping.route.channel;
+    snprintf(view.device,sizeof(view.device),"%s",route_name(&mapping.route));
+}
+static void remember_session(void) {
+    describe_route();
+    view.saved=true;
+    view.saved_slot=sound.program;
+    view.saved_channel=mapping.route.channel;
+    snprintf(view.saved_device,sizeof(view.saved_device),"%s",view.device);
+    for (unsigned i=0;i<view.count;i++) {
+        view.params[i].saved=view.params[i].value;
+        view.params[i].saved_cc=view.params[i].cc;
+    }
+}
+static bool recall(void *ctx, unsigned program) {
+    (void)ctx;
+    if (preset_cached_recall(&cache,program)!=PRESET_OK) return false;
+    /* Only explicit Save MIDI selects a program at next activation. */
+    cache.remember=PRESET_NONE;
+    view.dirty = true;
+    return refresh();
+}
+static mx_start start(void *ctx, unsigned bank, unsigned program) {
+    (void)ctx;
+    mx_item *item = &view.items[bank-1];
+    entry = mx_open(bank,item);
+    if (!entry) return MX_REFUSED;
+    int size = entry(&host,NULL,MODULA_MODULE_PROBE,0,0);
+    if (size <= 0 || size > MODULA_STATE_MAX) goto refuse;
+    memset(state,0,sizeof(state));
+    if (!device->start()) {
+        if (!device->stop()) return MX_UNSAFE;
+        goto refuse;
+    }
+    if (call(MODULA_MODULE_START,0,0)) {
+        if (!device->stop()) return MX_UNSAFE;
+        goto refuse;
+    }
+    if (call(MODULA_MODULE_DESCRIBE,0,0) || detail.identity != item->identity ||
+        detail.schema!=item->schema || !detail.count || detail.count > 32) goto stop;
+    if (!borrowed || ((preset_bank *)borrowed)->identity != item->identity ||
+        ((preset_bank *)borrowed)->schema != item->schema ||
+        ((preset_bank *)borrowed)->store != disk) goto stop;
+    preset_session_open(&cache,borrowed);
+    worker=preset_worker_start(device->wake);
+    if (!worker) goto stop;
+    view.count = detail.count;
+    mapping = (mx_mapping){.route.channel = 1};
+    for (unsigned i=0; i<view.count; i++) {
+        detail.default_cc=0;
+        if (call(MODULA_MODULE_DETAIL,i+1,0) || detail.low > detail.high ||
+            detail.high > 65535 || !memchr(detail.label,0,sizeof(detail.label))) goto stop;
+        if (detail.default_cc && detail.default_cc<120 && detail.default_cc!=32 &&
+            detail.default_cc!=64) mapping.controls[detail.default_cc]=i+1;
+        memcpy(view.params[i].label,detail.label,sizeof(detail.label));
+        view.params[i].low = detail.low;
+        view.params[i].high = detail.high;
+    }
+    if (midi_settings_load(disk,&mapping.route)!=PRESET_OK ||
+#ifdef _WIN32
+        mapping.route.r11_source
+#else
+        mapping.route.id[0]
+#endif
+    ) mapping.route=(midi_settings){.channel=1};
+    defaults=mapping;
+    view.saved=false;
+    if (mx_load_session(disk,&mapping,&sound,item->identity) &&
+#ifdef _WIN32
+        !mapping.route.r11_source
+#else
+        !mapping.route.id[0]
+#endif
+    ) {
+        for (unsigned c=0; c<128; c++)
+            if (mapping.controls[c] > view.count || c==64 || c>=120) mapping.controls[c] = 0;
+        if (sound.schema==item->schema && !call(MODULA_MODULE_RESTORE,0,0)) {
+            if (!refresh()) goto stop;
+            remember_session();
+        }
+    }
+    if (!view.saved) {
+        mapping=defaults;
+        if (program==MX_LOCAL && !recall(NULL,0)) goto stop;
+    }
+    describe_route();
+    if (program != MX_LOCAL && !recall(NULL,program)) goto stop;
+    if (!refresh() || sound.identity != item->identity || sound.schema!=item->schema) goto stop;
+    view.dirty = program != MX_LOCAL;
+    uint8_t last[9] = {'M','X','L','1',bank};
+    record_put32(last+5,item->identity);
+    uint8_t old[10];
+    size_t n;
+    if (disk->read("mx-last",old,sizeof(old),&n) != PRESET_OK || n != 9 || memcmp(old,last,9))
+        if (!disk->replace("mx-last",last,9)) view.result = -1;
+    device->route(&mapping.route,true);
+    mx_route(&sw,1,mapping.route.channel);
+    device->fence();
+    mx_clear_input();
+    playing = true;
+    return MX_STARTED;
+stop:
+    if (!quiesce(NULL)) return MX_UNSAFE;
+refuse:
+    return release(NULL) ? MX_REFUSED : MX_UNSAFE;
+}
+
+bool mx_boot(const preset_store *store, const mx_device *platform) {
+    static const mx_ops ops = {available,quiesce,release,start,recall};
+    disk = store;
+    host.storage = disk;
+    device = platform;
+    mx_scan(disk,view.items);
+    sw = (mx_switch){.mode=MX_MAINTENANCE,.ops=&ops,.epoch=1};
+    uint8_t last[10];
+    size_t n;
+    if (disk->read("mx-last",last,sizeof(last),&n)==PRESET_OK && n==9 &&
+        !memcmp(last,"MXL1",4) && last[4] && last[4]<=32) {
+        uint8_t id[4];
+        record_put32(id,view.items[last[4]-1].identity);
+        if (!memcmp(id,last+5,4)) sw.bank=last[4];
+    }
+    mx_exit(&sw);
+    pending_update = !publish();
+    return sw.mode != MX_RETAINED;
+}
+
+bool mx_shutdown(void) {
+    mx_stage(NULL);
+    if (cache.active) {
+        if (!preset_worker_take(2000)) return false;
+        preset_complete(&cache,&job);
+        sw.writing=false;
+    }
+    if (sw.mode == MX_MAINTENANCE) return true;
+    return mx_gear_release(&sw,2000,false) && mx_confirm(&sw,true);
+}
+
+static bool edit(unsigned id, unsigned value) {
+    if (!id || id>view.count || value>(unsigned)view.params[id-1].high ||
+        value<(unsigned)view.params[id-1].low || call(MODULA_MODULE_PARAMETER,id,value))
+        return false;
+    view.params[id-1].value = value;
+    view.dirty = true;
+    return true;
+}
+
+/* Called only from the serialized MIDI drain. Defer PC until outside
+ * transport locks and discard the remainder of the old generation. */
+bool mx_input(const uint8_t *msg, size_t n, unsigned channel) {
+    if (!mx_playing() || queued || !msg || n<2 || n>3 || msg[1]>127 ||
+        (n==3 && msg[2]>127)) return true;
+    origin = msg[0]&15;
+    source_key = msg[1];
+    if (channel && origin+1 != channel) return true;
+    if (channel != sw.channel) {
+        mx_route(&sw,1,channel);
+        view.dirty=true;
+        pending_update=true;
+    }
+    switch (msg[0]&240) {
+    case 0xc0:
+        if (n==2) { memcpy(pc,msg,2); queued=true; }
+        return true;
+    case 0xb0:
+        if (n!=3) return true;
+        if (!msg[1] || msg[1]==32) return mx_midi(&sw,sw.epoch,1,msg,n);
+        if (mapping.controls[msg[1]]) {
+            unsigned id = mapping.controls[msg[1]];
+            unsigned lo=view.params[id-1].low, hi=view.params[id-1].high;
+            view.result=edit(id,lo+((hi-lo)*msg[2]+63)/127) ? 1 : -1;
+            pending_update=true;
+            return true;
+        }
+        if (msg[1]==123) mx_clear_input();
+        break;
+    case 0x80: case 0x90: {
+        if (n!=3) return true;
+        unsigned prior=held[origin][source_key];
+        if (prior) {
+            held[origin][source_key]=0;
+            bool other=false;
+            for (unsigned i=0; i<16; i++) other |= held[i][source_key]==prior;
+            if (!other) send_note(prior-1,0);
+        }
+        if ((msg[0]&240)==0x90 && msg[2]) call(MODULA_MODULE_NOTE,msg[1],msg[2]);
+        return true;
+    }
+    }
+    return false;
+}
+
+static bool execute(unsigned cmd,unsigned a,unsigned b) {
+    if (sw.mode==MX_MAINTENANCE) {
+        if (cmd==MX_STAGE) return mx_stage(&view.staged);
+        if (cmd==MX_CANCEL || cmd==MX_LEAVE) {
+            mx_stage(NULL);
+            view.staged=(mx_item){0};
+            return cmd==MX_CANCEL || mx_exit(&sw);
+        }
+        if (!a || a>32) return false;
+        if (cmd==MX_EXPORT || cmd==MX_IMPORT) {
+            if (entry || !view.items[a-1].identity) return false;
+            entry=mx_open(a,&view.items[a-1]);
+            if (!entry) return false;
+            borrowed=NULL;
+            bool ok=entry(&host,NULL,MODULA_MODULE_PROBE,0,0)>0 &&
+                !entry(&host,NULL,MODULA_MODULE_BANK,0,0) && borrowed &&
+                ((preset_bank *)borrowed)->identity==view.items[a-1].identity &&
+                mx_exchange(borrowed,cmd==MX_IMPORT,b);
+            borrowed=NULL;
+            if (!release(NULL)) { sw.mode=MX_RETAINED; return false; }
+            return ok;
+        }
+        if (cmd!=MX_INSTALL && cmd!=MX_REMOVE) return false;
+        if (cmd==MX_INSTALL) {
+            if (!view.staged.identity) return false;
+            for (unsigned i=0;i<32;i++)
+                if (i!=a-1 && view.items[i].identity==view.staged.identity) return false;
+            /* Only after the user has approved this exact digest. */
+            entry=mx_preview();
+            if (!entry) return false;
+            borrowed=NULL;
+            int bytes=entry(&host,NULL,MODULA_MODULE_PROBE,0,0);
+            bool compatible=bytes>0 && bytes<=MODULA_STATE_MAX &&
+                !entry(&host,NULL,MODULA_MODULE_BANK,0,0) && borrowed;
+            const preset_bank *bank=borrowed;
+            compatible=compatible && bank->identity==view.staged.identity && bank->schema==view.staged.schema &&
+                bank->size && bank->size<=PRESET_MAX && bank->valid && bank->factory &&
+                bank->apply && bank->store==disk;
+            borrowed=NULL;
+            if (!release(NULL)) { sw.mode=MX_RETAINED; return false; }
+            if (!compatible) return false;
+        }
+        if (!mx_commit(a,cmd==MX_INSTALL ? &view.staged : NULL)) return false;
+        mx_stage(NULL);
+        view.staged=(mx_item){0};
+        mx_scan(disk,view.items);
+        return cmd==MX_REMOVE ? !view.items[a-1].identity : !!view.items[a-1].identity;
+    }
+    if (!mx_playing()) return false;
+    switch (cmd) {
+    case MX_PICK: return mx_select(&sw,a,MX_LOCAL);
+    case MX_MAINTAIN: return mx_gear_release(&sw,a,false) && mx_confirm(&sw,true);
+    case MX_PARAMETER: return edit(a,b);
+    case MX_RESET: return recall(NULL,view.slot);
+    case MX_PROGRAM: return a<128 && recall(NULL,a);
+    case MX_SAVE:
+        if (a<64 || a>=128 || call(MODULA_MODULE_CAPTURE,0,0) ||
+            preset_submit(&cache,a,sound.bytes,sound.size,true)!=PRESET_OK ||
+            !preset_dispatch(&cache,&job)) return false;
+        if (!preset_worker_send(run_job)) {
+            job.result=PRESET_IO;
+            preset_complete(&cache,&job);
+            return false;
+        }
+        sw.writing=true;
+        return true;
+    case MX_ASSIGN:
+        if (!a || a>view.count || b>=120 || b==32 || b==64) return false;
+        for (unsigned c=1;c<128;c++) if (mapping.controls[c]==a) mapping.controls[c]=0;
+        if (b) mapping.controls[b]=a;
+        view.dirty=true;
+        return refresh();
+    case MX_MIDI_SAVE:
+        device->route(&mapping.route,false);
+        if (call(MODULA_MODULE_CAPTURE,0,0) || !mx_save_session(disk,&mapping,&sound)) return false;
+        remember_session();
+        view.dirty=false;
+        return true;
+    default: return false;
+    }
+}
+
+void mx_tick(void) {
+    if (sw.writing) {
+        if (!preset_worker_take(0)) return;
+        preset_complete(&cache,&job);
+        sw.writing=false;
+        view.result = job.result==PRESET_OK && refresh() ? 1 : -1;
+        pending_update=true;
+    }
+    /* Route changes can be acknowledged without an incoming MIDI event. */
+    static unsigned ticks;
+    if (mx_playing() && (++ticks % 32)==0) {
+        route_sample=(midi_settings){0};
+        device->route(&route_sample,false);
+        if (route_sample.channel!=mapping.route.channel ||
+            route_sample.r11_source!=mapping.route.r11_source ||
+            memcmp(route_sample.id,mapping.route.id,sizeof(route_sample.id))) {
+            mapping.route=route_sample;
+            describe_route();
+            view.dirty=true;
+            pending_update=true;
+        }
+    }
+    if (queued) {
+        queued=false;
+        view.result=mx_midi(&sw,sw.epoch,1,pc,2) ? 1 : -1;
+        pending_update=true;
+    }
+    if (!atomic_exchange(&guard,1)) {
+        __typeof__(request) r=request;
+        request.cmd=0;
+        atomic_store(&guard,0);
+        if (r.cmd && r.epoch==sw.epoch) {
+            view.result=0;
+            bool accepted=execute(r.cmd,r.a,r.b);
+            view.result=accepted && view.result>=0 ? 1 : -1;
+            pending_update=true;
+        }
+    }
+    if (pending_update && !sw.writing) pending_update=!publish();
+}
