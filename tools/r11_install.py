@@ -237,6 +237,16 @@ def transfer(stub, start, data):
               "Staying in flasher stub." in out.getvalue(), "transfer incomplete")
 
 
+def program_range(stub, pos, end, data):
+    """Private single-attempt transport. Never handed to the ROM inspector."""
+    check(0 <= pos < end <= r.SIZE and pos % SECTOR == end % SECTOR == 0 and
+          len(data) == end-pos, "invalid programming range")
+    if data.count(255) == len(data):
+        stub.erase_region(pos, len(data))
+    else:
+        transfer(stub, pos, data)
+
+
 def install(stub, source, images, identity):
     preflight(stub, source, images)
     expected = bytearray(FF * r.SIZE)
@@ -260,10 +270,8 @@ def install(stub, source, images, identity):
         check(stub.sync_stub_detected and bytes(stub.read_mac()) == identity, "lost target")
         erase = data == FF * len(data)
         print("Erase" if erase else "Write", name, hex(pos), len(data), flush=True)
-        if erase:
-            stub.erase_region(pos, len(data))
-        else:
-            transfer(stub, pos, data)
+        program_range(stub, pos, pos+len(data), data)
+        if not erase:
             for i in range(0, len(data), 0x40000):
                 part = data[i:i+0x40000]
                 check(stub.read_flash(pos+i, len(part)) == part, "readback " + name)

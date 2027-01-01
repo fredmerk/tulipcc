@@ -100,12 +100,40 @@ python -I -B modula_install.py install --preview blank --erase-user-data
 python -I -B modula_install.py install --preview compatible --erase-user-data
 ```
 
-**Update and recovery are disabled.** Any port argument is refused. Never
-substitute a clean install for an update. Keep a verified backup of your
-sounds and settings before any future installation. If startup fails, use
-the recovery guidance below. Never restore another board's dump. The
-[private procedure](#private-clean-installation-on-the-development-unit-13)
-is restricted to the original lab unit.
+**Update and recovery previews.** With a second verified kit, use
+`update --preview ota0 --previous-kit PATH` to simulate staging a different
+version in OTA1. Substitute `ota1` for the reverse direction. For simulated
+application repair use `recover --preview ota0 --previous-kit PATH --repair-app`.
+PATH is the older kit directory containing its manifest. Both examples
+assume compatible data and a verified backup. Neither changes boot selection.
+
+### Read-only inspection on Windows
+
+The portable script has no physical programming command. Only use this
+procedure on the confirmed R11 profile above, with permission to stop
+playing. Finish Save, complete Hold STOP, close serial monitors and enter
+ROM manually as described above. Use the exact local port shown by Windows.
+Only inspection needs esptool 4.14.0 and its pyserial dependency.
+
+```powershell
+python -I -B modula_install.py inspect --port PORT --model TULIP4_R11 --rank1 --rom-ready
+```
+
+Replace PORT before running. This checks ROM identity and security without
+automatic reset. Confirm the board and touch configuration independently.
+Only with permission to load temporary code into RAM, add `--ram-reader`
+for flash identification, boot chain, OTA records and slot comparisons.
+Add `--dry-run` as well to preview update, recovery and clean installation
+in that session on the matching reference configuration. Use one of
+`install`, `update` or `recover` instead of `inspect` with both flags to
+preview only that operation. An unknown state stops the plan. The printed
+ranges are hypothetical. The script closes the port without restarting.
+For a known good system, resume manually with EN and BOOT released.
+
+Never substitute clean installation for update. Back up sounds and settings
+before any future change. Use [recovery guidance](R11_RECOVERY_001.md#execution-and-recovery)
+if startup fails. Never restore another unit's dump. The following private
+procedure remains restricted to the original lab unit.
 
 ### Private clean installation on the development unit (#13)
 

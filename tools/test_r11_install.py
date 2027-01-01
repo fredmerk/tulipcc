@@ -192,6 +192,20 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             self.run_cli("verify", "--kit", str(folder), "--manifest-sha256", kit.sha(self.raw),
                          success=False)
 
+    def test_staging_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "kit"
+            shutil.copytree(r.OUTPUT / p.BLANK, folder, ignore=shutil.ignore_patterns("README.txt"))
+            m = kit.portable_manifest(p.manifest(p.BLANK, writes=True))
+            (folder / "manifest.json").write_text(json.dumps(m))
+            for state in ("ota0", "ota1"):
+                for mode in ("update", "recover"):
+                    flags = ["--repair-app"] if mode == "recover" else []
+                    result = self.run_cli(mode, "--preview", state, "--previous-kit", str(folder), *flags)
+                    self.assertIn("RAM verified. No OTA switch.", result)
+            self.run_cli("update", "--preview", "ota0", "--previous-kit", str(folder),
+                         "--erase-user-data", success=False)
+
     def test_invalid_manifest(self):
         self.addCleanup(self.path.write_bytes, self.raw)
         self.path.unlink()
@@ -305,6 +319,202 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             self.assertEqual(media[a:a+len(app)] == app, count == len(app))
             self.assertEqual(media[:a], before[:a])
             self.assertEqual(media[b:], before[b:])
+
+
+class ExecutionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.new = kit.verify(kit.KIT)
+        old = r.OUTPUT / p.BLANK
+        p.verify(old, p.BLANK, writes=True)
+        cls.old = portable.payloads(old, kit.portable_manifest(p.manifest(p.BLANK, writes=True)))
+
+    def setUp(self):
+        self.facts = dict(portable.REQUIRED, model="TULIP4_R11", identity="one")
+        self.options = dict(observe=lambda: (["TEST"], self.facts), port="TEST", model="TULIP4_R11")
+        self.conditions = dict(previous=self.old, backup=True, compatible=True, running=0)
+        self.seed(0)
+
+    def seed(self, slot):
+        self.media = portable.layout(self.old)
+        a, b = portable.SLOTS[0]
+        c, d = portable.SLOTS[1]
+        if slot:
+            self.media[c:d] = self.media[a:b]
+            self.media[a:b] = FF * (b-a)
+        pos = portable.REGIONS[p.OTA][0] + slot * 4096
+        seq = (1+slot).to_bytes(4, "little")
+        record = seq + FF*20 + (2).to_bytes(4, "little")
+        self.media[pos:pos+32] = record + portable.zlib.crc32(seq, 0xffffffff).to_bytes(4, "little")
+        self.media[0xa32000:0xa32004] = b"user"
+        self.media[0x9000:0x9004] = b"midi"
+        self.conditions["running"] = slot
+
+    def prepare(self, mode="update", **kwargs):
+        return portable.prepare_ram(mode, self.new, self.media, **self.options,
+                                    **dict(self.conditions, **kwargs))
+
+    def test_both_directions_preserve_everything_else(self):
+        for active in (0, 1):
+            self.seed(active)
+            a, b = portable.SLOTS[1-active]
+            before = bytes(self.media)
+            execute = self.prepare()
+            with self.assertRaises(ValueError):
+                execute()
+            with self.assertRaises(ValueError):
+                execute(requested=True, erase_user_data=True)
+            self.assertEqual(self.media, before)
+            ops = execute(requested=True)
+            self.assertTrue(ops and all(a <= x < y <= b for _, _, x, y in ops))
+            self.assertEqual(self.media[a:a+len(self.new[p.APP])], self.new[p.APP])
+            self.assertEqual(self.media[:a], before[:a])
+            self.assertEqual(self.media[b:], before[b:])
+            self.assertFalse(self.prepare()(requested=True))
+
+    def test_stale_and_changed_identity(self):
+        execute = self.prepare()
+        self.media[0xa32000] ^= 1
+        with self.assertRaisesRegex(ValueError, "stale"):
+            execute(requested=True)
+        self.media[0xa32000] ^= 1
+        self.facts["identity"] = "two"
+        with self.assertRaisesRegex(ValueError, "device changed"):
+            execute(requested=True)
+        del self.facts["security_flags"]
+        with self.assertRaises(ValueError):
+            self.prepare()
+
+    def test_update_blockers(self):
+        before = bytes(self.media)
+        for missing in (dict(backup=False), dict(compatible=False), dict(running=1), dict(previous=None)):
+            with self.assertRaises(ValueError):
+                self.prepare(**missing)
+        for pos in (0xd01c, 0xd018, 0x8000, 0x10000, 0x3a0000):
+            self.media[pos] ^= 1
+            with self.assertRaises(ValueError):
+                self.prepare()
+            self.media[pos] ^= 1
+        self.media[0xe000:0xe020] = self.media[0xd000:0xd020]
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            self.prepare()
+        self.media[0xe000:0xe020] = FF*32
+        self.assertEqual(before, self.media)
+
+    def test_repair_after_interrupted_staging(self):
+        a, b = portable.SLOTS[1]
+        before = bytes(self.media)
+        def interrupt(media, start, end, data):
+            media[start:start+4096] = data[:4096]
+            raise OSError("stopped")
+        with patch.object(portable, "apply_range", interrupt), self.assertRaises(OSError):
+            self.prepare()(requested=True)
+        with self.assertRaisesRegex(ValueError, "occupied"):
+            self.prepare()
+        with self.assertRaises(ValueError):
+            self.prepare("recover")
+        ops = self.prepare("recover", repair=True)(requested=True)
+        self.assertEqual(ops[0][2], a+4096)
+        self.assertEqual(before[:a], self.media[:a])
+        self.assertEqual(before[b:], self.media[b:])
+
+    def test_missing_application_and_corrupt_or_failed_boot(self):
+        a, b = portable.SLOTS[0]
+        c, d = portable.SLOTS[1]
+        self.media[c:d] = self.media[a:b]
+        self.media[a:b] = FF*(b-a)
+        before = bytes(self.media)
+        self.prepare("recover", repair=True)(requested=True)
+        self.assertEqual(before[b:], self.media[b:])
+        self.assertEqual(before[:a], self.media[:a])
+        self.media[a] ^= 1
+        with self.assertRaisesRegex(ValueError, "corrupt"):
+            self.prepare("recover", repair=True)
+        self.media[0xd018] = 4
+        with self.assertRaisesRegex(ValueError, "failed boot"):
+            self.prepare("recover", repair=True)
+
+    def test_transport_with_fake_flash_only(self):
+        flash = Flash()
+        flash.data[:] = self.media
+        inputs = dict(read=flash.read_flash, matches=lambda a,d: kit.matches(flash, a, d),
+                      fingerprint=lambda: kit.sha(flash.data),
+                      program=lambda a,b,d: kit.program_range(flash, a, b, d))
+        with patch.object(kit, "transfer", Flash.write):
+            execute = portable.prepare_execution("update", self.new, **inputs, **self.options,
+                                                 **self.conditions)
+            result = execute(requested=True)
+            self.assertEqual([(a, b) for _, _, a, b in result], flash.ops)
+            with self.assertRaisesRegex(ValueError, "stale"):
+                execute(requested=True)
+            before = list(flash.ops)
+            for bad in (("ota_1", "write", 0, 4096), ("ota_0", "write", 0x10000, 0x11000),
+                        ("ota_1", "erase", 0x3a0000, 0x3a1000)):
+                with patch.object(portable, "operations", return_value=(bad,)), self.assertRaises(ValueError):
+                    portable.prepare_execution("update", self.new, **inputs, **self.options,
+                                               **self.conditions)
+            self.assertEqual(before, flash.ops)
+
+    def test_manual_rom_only(self):
+        import serial
+        from esptool.targets import esp32s3
+
+        def inactive():
+            self.assertFalse(uart.rts or uart.dtr)
+
+        uart = Mock(open=Mock(side_effect=inactive))
+        rom = Mock(spec_set=["flush_input", "sync", "sync_stub_detected", "get_security_info",
+                             "get_secure_boot_enabled", "get_flash_encryption_enabled", "read_reg",
+                             "EFUSE_RD_REPEAT_DATA3_REG", "read_mac", "get_chip_description",
+                             "get_psram_cap", "get_crystal_freq", "flash_type",
+                             "_get_efuse_flash_voltage", "run_stub"])
+        rom.sync_stub_detected = False
+        rom.EFUSE_RD_REPEAT_DATA3_REG = 0
+        rom.get_security_info.return_value = dict(chip_id=9, flags=0, flash_crypt_cnt=0)
+        rom.get_secure_boot_enabled.return_value = rom.get_flash_encryption_enabled.return_value = False
+        rom.read_reg.return_value = 0
+        rom.read_mac.return_value = b"sample"
+        rom.get_chip_description.return_value = "ESP32-S3 (QFN56) (revision v0.2)"
+        rom.get_psram_cap.return_value = 3
+        rom.get_crystal_freq.return_value = 40
+        rom.flash_type.return_value = 1
+        rom._get_efuse_flash_voltage.return_value = "3.3V"
+        stub = Mock(spec_set=["IS_STUB", "read_mac", "read_flash", "flash_md5sum", "flash_id"])
+        stub.IS_STUB = True
+        stub.read_mac.return_value = b"sample"
+        stub.flash_id.return_value = 0x3980c2
+        stub.read_flash.side_effect = lambda a,n: self.media[a:a+n]
+        stub.flash_md5sum.side_effect = lambda a,n: hashlib.md5(self.media[a:a+n]).hexdigest()
+        rom.run_stub.return_value = stub
+        ports = [Mock(device="TEST")]
+        with patch.object(serial, "Serial", return_value=uart) as opening, \
+                patch("serial.tools.list_ports.comports", return_value=ports), \
+                patch.object(esp32s3, "ESP32S3ROM", return_value=rom):
+            args = ("TEST", "TULIP4_R11", True)
+            with self.assertRaises(ValueError):
+                portable.read_only(*args, False, False, None)
+            opening.assert_not_called()
+            portable.read_only(*args, True, False, None)
+            rom.run_stub.assert_not_called()
+            uart.close.assert_called_once()
+            for mode in ("inspect", "update", "recover"):
+                portable.read_only(*args, True, True, lambda *io: portable.diagnostic(mode, self.old, *io))
+            rom.get_security_info.return_value["flags"] = 1
+            with self.assertRaises(ValueError):
+                portable.read_only(*args, True, True, None)
+            self.assertEqual(rom.run_stub.call_count, 3)
+            self.assertEqual(uart.close.call_count, 5)
+
+    def test_diagnostics_never_write(self):
+        a = portable.SLOTS[0][0]
+        self.media[a:a+len(self.new[p.APP])] = self.new[p.APP]
+        before = bytes(self.media)
+        with patch.object(portable, "apply_range", side_effect=AssertionError("write")):
+            for mode in ("inspect", "update", "recover"):
+                portable.diagnostic(mode, self.new, lambda x,n: self.media[x:x+n],
+                                    lambda x,data: self.media[x:x+len(data)] == data, lambda: "one")
+            self.assertFalse(self.prepare()(requested=True))
+        self.assertEqual(before, self.media)
 
 
 if __name__ == "__main__":

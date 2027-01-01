@@ -62,21 +62,45 @@ The manifest binds the full revision and ELF digest. The application itself
 exposes a 12-character revision prefix. The checker fixes the table, boot
 chain and empty volume fingerprints independently of the manifest.
 
-**Simulation boundary.** The two synthetic cases are erased media and the
-same installed OTA0 image with sequence 1 VALID, empty OTA1, unchanged
-non-user regions and a disposable user volume. An interrupted or unknown
-layout fails closed. The preview groups adjacent changed sectors. No physical
-port selection or transfer is enabled. Future hardware use needs an explicit
-port, independent model and touch confirmation, stable identity and live
-geometry, ROM and security checks. Never infer R11 from the chip alone.
+### Execution and recovery
 
-**Update design.** Require verified backups, compatible volumes and a
-healthy, confirmed running slot consistent with both OTA records and CRCs.
-Reject pending trials, mismatched application or ambiguous selection.
-Keep the active slot and shared files intact. Stage and verify the other
-slot before changing selection. Retain the existing bootloader rollback
-policy. Confirm only after successful startup and data checks. The RAM test
-models staging only. No OTA selection, confirmation or rollback is executed.
+[Manual ROM inspection](INSTALL.md#read-only-inspection-on-windows) uses
+an explicit port and inactive control lines. The diagnostic callback can
+read ranges, compare device digests and recheck identity. It has no writer.
+Only the RAM tests connect a writer to the shared plans. They reject stale
+snapshots, changed identity and invalid destinations, require explicit
+execution and separate clean data loss acknowledgement, then check each
+range and the final contents. No automatic retry.
+
+**Observed on one development R11.** Manual ROM entry and temporary RAM
+reader approved. Chip rev 0.2, 32 MiB flash, 16 MiB PSRAM and security
+profile matched. GT911 rank 1 is historical. Loader and table matched.
+OTA0 VALID sequence 1 with correct CRC, second record empty, OTA0 matched
+the padded 7d826f2139ce application and OTA1 was blank. This establishes
+configured selection only. Update and recovery needed no changes. Clean
+installation would erase [0xd000,0xe000) and replace [0xa30000,0xa32000),
+losing user data. No flash writes or erases. No user dump retained.
+
+**Boundaries.** Clean supports verified blank media or that exact matching
+layout with a disposable user volume. For a different candidate, update
+requires the previously verified `--previous-kit`, independent evidence of
+`--running 0` or `--running 1`, `--backup-verified` and `--storage-compatible`.
+These are operator attestations covering this unit, both filesystems,
+preferences and old-version data compatibility. The tool cannot certify
+them. Do not supply them on uncertainty. Preserve the active image, any
+existing fallback, shared data, NVS and OTA records. Stage only into a blank
+inactive slot or recognize a complete match. With `--repair-app`, recovery
+can complete matching staged sectors or refill a missing selected app
+while retaining a verified fallback. Unknown corruption, bad CRCs, ambiguous
+slots and unconfirmed trials require manual review.
+
+**Selection remains disabled.** IDF rollback is enabled in the reviewed
+profile. A NEW trial becomes PENDING_VERIFY, and another reset without
+confirmation can abort it. The [native gate](../tulip/esp32s3/native_platform.c)
+has no call from normal startup. Require approved health confirmation and
+supported IDF selection before trials. Never synthesize live records. Test
+interrupted staging, failed first boot and same-unit restoration on a
+recoverable board before public use.
 
 **Recovery.** Treat a partial transfer, failed readback or failed first
 boot as unverified. Enter ROM with BOOT and EN and verify the intended kit
