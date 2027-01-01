@@ -1,0 +1,186 @@
+/* SPDX-License-Identifier: MIT */
+#include "module_v1.h"
+#include "panel.h"
+#define MODULA_SERVICE_CLIENT
+#include "services.h"
+
+enum { LIGHT, WARMTH, GRAIN, DRIFT, AIR, MEMORY, BLOOM, FADE, CONTROL_COUNT };
+static const char *const names[] = {
+    "LIGHT", "WARMTH", "GRAIN", "DRIFT", "AIR", "MEMORY", "BLOOM", "FADE"
+};
+static const uint8_t factory_sounds[][CONTROL_COUNT] = {
+    {42, 62, 22, 30, 72, 54, 50, 59}, /* Dream */
+    {73, 32, 44, 23, 90, 27, 29, 38}, /* Silver Air */
+    {26, 80, 14, 54, 58, 73, 74, 80}, /* Afterglow */
+};
+static const char *const factory_names[] = {"Dream", "Silver Air", "Afterglow"};
+typedef struct { uint8_t values[CONTROL_COUNT]; } noyu_state;
+static noyu_state *active;
+static const modula_host_v1 *owner;
+static const amy_voice_layout layout = {
+    .channel = 1, .voices = 6, .stride = 5, .offsets = {0, 1, 2},
+    .lowpass = AMY_WIRE_LPF, .auxiliary = true,
+    .smooth_ms = 100, .filter_smooth_ms = 120
+};
+
+static bool factory(unsigned slot, uint8_t *bytes) {
+    if (slot >= sizeof(factory_sounds) / sizeof(factory_sounds[0])) return false;
+    for (unsigned i = 0; i < CONTROL_COUNT; i++) bytes[i] = factory_sounds[slot][i];
+    return true;
+}
+static bool valid(const uint8_t *bytes) {
+    for (unsigned i = 0; i < CONTROL_COUNT; i++) if (bytes[i] > 100) return false;
+    return true;
+}
+
+/* Adapt DREAM's three tone layers and slow attack/release to the
+ * public voice editor. MEMORY controls the decaying body of the sound. */
+static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
+                       amy_voice_target targets[AMY_EDIT_SLOTS]) {
+    unsigned gain[] = {
+        464 - 2 * v[LIGHT],
+        96 + 28 * v[LIGHT] / 10,
+        8 + 2 * v[GRAIN]
+    };
+    unsigned cutoff = 460 + 24 * v[LIGHT] + 25 * (100 - v[WARMTH]);
+    unsigned spread = v[AIR] * 42 / 100;
+    unsigned attack = 85 + 15 * v[BLOOM];
+    unsigned decay = 900 + 14 * v[MEMORY];
+    unsigned sustain = 42 + v[MEMORY] / 2;
+    unsigned release = 180 + 25 * v[FADE];
+    unsigned duty = 44 - v[GRAIN] / 6;
+    patch->cents[0] = 0;
+    patch->cents[1] = 1 + v[DRIFT] / 5;
+    patch->auxiliary_gain = gain[2] / 1000.0f;
+    for (unsigned i = 0; i < AMY_EDIT_SLOTS; i++) {
+        targets[i] = (amy_voice_target) {
+            .wave = i ? AMY_WIRE_TRIANGLE : AMY_WIRE_SINE,
+            .cents = patch->cents[i], .gain = gain[i] / 1000.0f,
+            .hz = 440, .duty = duty / 100.0f,
+            .pan = (i ? 50 + spread : 50 - spread) / 100.0f,
+            .cutoff = cutoff, .q = 0.72f, .attack = attack + 70 * i,
+            .decay = decay, .sustain = sustain / 100.0f,
+            .release = release, .filter = true
+        };
+    }
+    int length = snprintf(patch->wire, sizeof(patch->wire),
+        "v0w0L4f440,1,0,0,0,.006,1a0.%03u,0,1,1Q.%02uG1F%uR.72A%u,1,%u,.%02u,%u,0Z"
+        "v1w4L4f440,1,0,0,0,-.009,1a0.%03u,0,1,1Q.%02uG1F%uR.72A%u,1,%u,.%02u,%u,0Z"
+        "v2w1f878,1,0,0,0,0,1a0.%03u,0,1,1G1F2400R.72d.36A810,1,1100,.60,1460,0Z"
+        "v3w5a.012,0,1,1G1F1500A600,1,800,.5,900,0Z"
+        "v4w0f.37a1,0,0,0Z",
+        gain[0], 50-spread, cutoff, attack, decay, sustain, release,
+        gain[1], 50+spread, cutoff, attack+70, decay, sustain, release, gain[2]);
+    return length > 0 && (size_t)length < sizeof(patch->wire);
+}
+
+static preset_result apply(const uint8_t *bytes) {
+    amy_voice_patch patch;
+    amy_voice_target targets[AMY_EDIT_SLOTS];
+    if (!active || !valid(bytes) || !make_patch(bytes, &patch, targets) ||
+        amy_voice_recall(&patch, targets) != AMY_EDIT_OK) return PRESET_FAILED;
+    for (unsigned i = 0; i < CONTROL_COUNT; i++) active->values[i] = bytes[i];
+    return PRESET_OK;
+}
+static preset_bank bank = {
+    .identity = MODULA_BANK_ID, .schema = 1, .size = CONTROL_COUNT,
+    .factory = factory, .valid = valid, .apply = apply, .selected = PRESET_NONE
+};
+#include "bank_ops.h"
+
+#ifdef MX_PANEL_CLIENT
+#include "panel_impl.h"
+#endif
+
+MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *storage,
+                                          uint32_t op, uint32_t id, uint32_t value) {
+    if (!host || host->abi != MODULA_ABI_V1 || host->bytes < sizeof(*host) ||
+        !host->services || host->services->bytes < sizeof(*services) || !host->note)
+        return -1;
+    if (op == MODULA_MODULE_PROBE) return sizeof(noyu_state);
+    if (op == MODULA_MODULE_BANK && !storage && host->preset && !active) {
+        services = host->services;
+        bank.store = host->storage;
+        *host->preset = &bank;
+        return 0;
+    }
+    if (!storage) return -1;
+    noyu_state *state = storage;
+    if (op == MODULA_MODULE_START) {
+        if (active) return -1;
+        amy_voice_patch patch;
+        amy_voice_target targets[AMY_EDIT_SLOTS];
+        services = host->services;
+        if (!factory(0, state->values) || !make_patch(state->values, &patch, targets) ||
+            !amy_voice_open(&layout, &patch)) {
+            services = NULL;
+            return -1;
+        }
+        active = state;
+        owner = host;
+        bank.store = host->storage;
+        bank.selected = 0;
+        return 0;
+    }
+    if (state != active || host != owner) return -1;
+    switch (op) {
+    case MODULA_MODULE_DESCRIBE:
+    case MODULA_MODULE_DETAIL: {
+        modula_detail_v1 *d = host->detail;
+        if (!d || (op == MODULA_MODULE_DETAIL && (!id || id > CONTROL_COUNT))) return -1;
+        d->identity = bank.identity;
+        d->schema = bank.schema;
+        d->count = CONTROL_COUNT;
+        if (op == MODULA_MODULE_DETAIL) {
+            d->low = 0;
+            d->high = 100;
+            d->initial = factory_sounds[0][id-1];
+            d->default_cc = 0;
+            strcpy(d->label, names[id-1]);
+        } else {
+            if (host->preset) *host->preset = &bank;
+#ifdef MX_PANEL_CLIENT
+            if (host->panel) *host->panel = &noyu_panel;
+#endif
+        }
+        return 0;
+    }
+    case MODULA_MODULE_READ:
+        return id && id <= CONTROL_COUNT ? state->values[id-1] : -1;
+    case MODULA_MODULE_PARAMETER: {
+        if (!id || id > CONTROL_COUNT || value > 100) return -1;
+        noyu_state next = *state;
+        next.values[id-1] = value;
+        return apply(next.values) == PRESET_OK ? 0 : -1;
+    }
+    case MODULA_MODULE_NOTE:
+        return id < 128 && value < 128 ? host->note(host->context, id, value) : -1;
+    case MODULA_MODULE_PROGRAM:
+        return preset_recall(&bank, id) == PRESET_OK ? 0 : -1;
+    case MODULA_MODULE_CAPTURE:
+        if (!host->sound || bank.selected >= PRESET_COUNT) return -1;
+        host->sound->identity = bank.identity;
+        host->sound->schema = bank.schema;
+        host->sound->program = bank.selected;
+        host->sound->size = bank.size;
+        for (unsigned i = 0; i < CONTROL_COUNT; i++) host->sound->bytes[i] = state->values[i];
+        return 0;
+    case MODULA_MODULE_RESTORE:
+        if (!host->sound || host->sound->identity != bank.identity ||
+            host->sound->schema != bank.schema || host->sound->size != bank.size ||
+            host->sound->program >= PRESET_COUNT || apply(host->sound->bytes) != PRESET_OK)
+            return -1;
+        bank.selected = host->sound->program;
+        return 0;
+    case MODULA_MODULE_STOP:
+        if (!amy_voice_close()) return -1;
+        active = NULL;
+        owner = NULL;
+        services = NULL;
+        bank.store = NULL;
+        bank.selected = PRESET_NONE;
+        return 0;
+    default:
+        return op >= MODULA_MODULE_FETCH ? bank_operation(host, op, id) : -1;
+    }
+}
