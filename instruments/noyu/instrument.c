@@ -73,14 +73,15 @@ static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
     }
 
     /* Algorithm 5 feeds the self-modulating operator 6 into carrier 5.
-     * The detuned ratios add sidebands. Two slow modulators move the
-     * layer's pitch, gain and pan without moving the dry tone. */
+     * LFO 4 moves pitch and pan on the FM layer. It also varies the
+     * rate and depth of LFO 6, which makes smooth dips in FM gain.
+     * The dry path sustains underneath. There is no random timer. */
     int length = snprintf(patch->wire, sizeof(patch->wire),
-        "v0w0L4f440,1,,,,.006,1a.%03uQ.%02uG1F%uR.72A%u,1,1200,.75,%u,0Z"
+        "v0w0f440,1a.%03uQ.%02uG1F%uR.72A%u,1,1200,.75,%u,0Z"
         "v1w%uL4f440,1,,,,-.009,1a.%03uQ.%02uG1F%uR.72d.%02uA%u,1,1200,.75,%u,0Z"
-        "v2w8o5O5,7b.78L4,6f440,1,,,,.030,1,,,.018a.%03u,,,,,.080G1F2400R.60Q.53,,,,,.32A520,1,900,.7,1250,0Z"
+        "v2w8o5O5,7b.78L4,6f440,1,,,,.023a.%03u,,,,,,,,,.24G1F2400R.60Q.53,,,,,.32A520,1,900,.7,1250,0Z"
         "v3w5a.008G1F1500Z"
-        "v4w0f.37a1,0,0Zv5w0I.731a.94,0,0Zv6w4f.61a1,0,0Zv7w0I1.49a.98,0,0Z",
+        "v4w0f.37a1,0,0Zv5w0I.731a.94,0,0Zv6w0L4f2,,,,,.23a.52,,,,,.085Zv7w0I1.49a.98,0,0Z",
         body, 50-spread, cutoff, attack, release,
         wave, color, 50+spread, cutoff, duty, attack+70, release, fm_gain);
     return length > 0 && (size_t)length < sizeof(patch->wire);

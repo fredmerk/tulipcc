@@ -26,12 +26,24 @@ the slow pitch LFO. AIR varies stereo spread. BLOOM and FADE set the
 attack and release of the main layers. A separate oscillator adds noise.
 
 YANCHA uses the former MEMORY parameter ID. Preset values and MIDI
-assignments at that ID control the FM layer. Version 4 uses AMY
-algorithm 5, with feedback 0.78 on a modulator feeding a detuned
-carrier. Two slow oscillators move the FM pitch, level and stereo
-position. Above 45 the FM mix increases faster. Above 70 the dry
-layers are gradually reduced to expose the movement. The Pulse
-softening and 2.4 kHz FM low-pass from version 3 are retained.
+assignments at that ID control the FM layer. AMY algorithm 5 uses
+feedback 0.78 on a modulator feeding a detuned carrier. Version 5
+tests grain-like gain dips on that layer. A 0.37 Hz LFO modulates the
+rate and depth of a second LFO centered at 2 Hz. The dry path sustains
+underneath, and the 2.4 kHz FM low-pass remains active. Above 45 the
+FM mix increases faster. Above 70 the dry layers recede to expose
+the movement. The dips come from smooth modulation and are not
+randomly scheduled cuts of the output.
+
+### Listening test
+
+Recall Afterglow and hold the same chord at YANCHA 0, 30, 60 and
+100. Listen for a quiet halo at 30, discrete pulses at 60 and stronger
+stereo grains at 100. Check that the note and release retain continuity
+and that the objectionable nasal harmonic stays under control.
+The Windows PCM test checked the FM carrier band around 390 Hz on
+MIDI note 60 and found a growing contribution at 30, 60 and 100,
+with gain modulation near 2 Hz. Sound and feel still require listening.
 
 Dream is the soft reference, Silver Air is bright with no FM layer by
 default, and Afterglow emphasizes that layer. MIDI and preset IDs are
@@ -57,15 +69,15 @@ Save user requires an empty slot from 065 to 128.
 
 If there is no staged package, use the existing local transfer tool:
 
-    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/yancha-v4-review/instrument.mxp
+    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/yancha-v5/instrument.mxp
 
 An empty catalog also requires separately staging NOJU into a different
 bank for comparison, using the same workflow and its trusted package.
 
 ## Independent build
 
-    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 4 --id noyu --name NO-YU --description 'Ambient Synthesizer'
-    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 4 --id noyu --name NO-YU --description 'Ambient Synthesizer'
+    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 5 --id noyu --name NO-YU --description 'Ambient Synthesizer'
+    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 5 --id noyu --name NO-YU --description 'Ambient Synthesizer'
 
 Use fresh output directories. The R11 build uses the existing Writes
 configuration. It has not been installed or exercised on hardware.
