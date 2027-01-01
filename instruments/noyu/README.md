@@ -34,7 +34,11 @@ FM layer by default, and Afterglow emphasizes that layer. Recall the
 factory sounds to hear the new settings even if a saved session loads.
 
 DREAM's stereo delay feedback and Freeze require access to the
-instrument audio stream. The FM feedback operates per voice. It
+instrument audio stream. The FM feedback operates per voice. Version 3
+softens the Pulse layer by using a wider duty cycle and less gain, and
+low-passes the FM output at 2.4 kHz. The adjustment addresses harsh
+note-tracking harmonics without changing any preset or MIDI IDs. The
+FM layer
 changes the harmonics during a note without carrying audio from one
 chord to the next. Output coloration remains in the laboratory.
 
@@ -57,15 +61,15 @@ Save user requires an empty slot from 065 to 128.
 
 If there is no staged package, use the existing local transfer tool:
 
-    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/yancha-win2/instrument.mxp
+    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/yancha-v3/instrument.mxp
 
 An empty catalog also requires separately staging NOJU into a different
 bank for comparison, using the same workflow and its trusted package.
 
 ## Independent build
 
-    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 2 --id noyu --name NO-YU --description 'Ambient Synthesizer'
-    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 2 --id noyu --name NO-YU --description 'Ambient Synthesizer'
+    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 3 --id noyu --name NO-YU --description 'Ambient Synthesizer'
+    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 3 --id noyu --name NO-YU --description 'Ambient Synthesizer'
 
 Use fresh output directories. The R11 build uses the existing Writes
 configuration. It has not been installed or exercised on hardware.

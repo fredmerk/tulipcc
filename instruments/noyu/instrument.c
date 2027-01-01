@@ -42,11 +42,12 @@ static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
     unsigned fm_gain = (yancha * (70 + yancha)) / 65;
     unsigned body = 470 - 26 * v[LIGHT] / 10 - fm_gain / 6;
     unsigned color = 38 + 48 * v[LIGHT] / 10 + grit;
+    if (grit >= 50) color = color * 84 / 100;
     unsigned cutoff = 300 + 20 * v[LIGHT] + 42 * (100 - v[WARMTH]);
     unsigned spread = v[AIR] * 42 / 100;
     unsigned attack = 85 + 15 * v[BLOOM];
     unsigned release = 180 + 25 * v[FADE];
-    unsigned duty = 49 - grit / 3;
+    unsigned duty = 49 - grit / 10;
     unsigned wave = grit < 50 ? AMY_WIRE_TRIANGLE : AMY_WIRE_PULSE;
 
     patch->cents[0] = 0;
@@ -69,7 +70,7 @@ static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
     int length = snprintf(patch->wire, sizeof(patch->wire),
         "v0w0L4f440,1,,,,.006,1a.%03u,0,1,1Q.%02uG1F%uR.72A%u,1,1200,.75,%u,0Z"
         "v1w%uL4f440,1,,,,-.009,1a.%03u,0,1,1Q.%02uG1F%uR.72d.%02uA%u,1,1200,.75,%u,0Z"
-        "v2w8o32O5b.78f440,1,,,,.012,1L4a.%03u,0,1,1Q.63A570,1,1200,.65,1250,0Z"
+        "v2w8o32O5b.78f440,1,,,,.012,1L4a.%03u,0,1,1G1F2400R.60Q.63A570,1,1200,.65,1250,0Z"
         "v3w5a.012,0,1,1G1F1500A600,1,800,.5,900,0Z"
         "v4w0f.37a1,0,0,0Zv5w0I2a.68,0,0,0Z",
         body, 50-spread, cutoff, attack, release,
