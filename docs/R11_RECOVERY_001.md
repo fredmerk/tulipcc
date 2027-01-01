@@ -40,3 +40,52 @@ All ranges below are hexadecimal bytes with exclusive ends. Stop on any mismatch
 **[Physical result on the development R11](https://github.com/fredmerk/tulipcc/issues/34#issuecomment-8227991095).** User slots 065–128 were empty after installation. The operator then saved presets and confirmed their settings after a cold boot. Both Hold STOP sequences completed cleanly. Readback confirmed OTA0 VALID (sequence 1, matching CRC) and erased OTA1 and drums. The cold-boot capture missed the ROM banner. The final restart captured one complete boot sequence.
 
 **Interrupted operation.** Stay in ROM or re-enter with BOOT and EN. Repeat identity, security and state checks. During Tulip restore, reconcile only the approved ranges against the originals. During clean installation, reject partial media, repeat the separate erase and blank proof, then install from the beginning. No fallback app exists. For a full return after blanking, first restore the coherent original flash through ROM, verifying data and slots before writing its bootloader last. If the touch profile still needs restoration, use the verified temporary grid on that original layout, repeat steps 2 and 3 before starting Tulip. An unknown touch block needs independent investigation. Never guess register values.
+
+## Current Writes kit
+
+For [the #13 clean procedure](INSTALL.md#private-clean-installation-on-the-development-unit-13)
+keep the historical trial above unchanged. Use the clean [#52 build](LICENSE_R11_001.md)
+from `.vscode/Build-Tulip.ps1 -Playable Writes` at 7d826f2139ce.
+The [installer](../tools/r11_install.py) checks the pinned application, ELF,
+sdkconfig, build profile and generated flash offsets. It retains the verified
+#34 loader after comparing the #52 loader outside the timestamp and checksum
+fields. Keep the #34 recovery directory available. A different build needs
+a new reviewed inventory.
+
+From the repository root with the IDF Python defined above, run
+`& $py -B tools/r11_install.py --prepare` and
+`& $py -B tools/test_r11_install.py`. The private directory is
+`tulip/esp32s3/build/install-7d826f2139ce`. Its manifest SHA-256 is
+`e9601eb13ab468dfe7586879e0f2112fc010eb4fdd4e5252af8f1db40bacfed6`.
+The manifest grants no deployment permission. Live operation additionally
+requires the private same-unit recovery pair, touch references, grid,
+prior identity records and, for RC2, the original application witness.
+
+The two inputs converge to one clean layout before startup. On blank media
+write the table, empty LittleFS structures, OTA0 and finally the loader.
+On this lab RC2 verify the prefix including OTA selection, active application,
+empty fallback, system and drums before replacing user storage and OTA0.
+Clear stale sectors including NVS, OTA records and the previous app tail.
+Leave matching regions intact. Recheck written bytes with padding and compare
+the complete layout by device-side block digests. Only then reset.
+Erased OTA records select OTA0 on first boot. No previous app survives.
+Supply initialized volumes because the native mount deliberately refuses
+unformatted storage. No Tulip files or MicroPython runtime are required.
+
+### #13 supervised result on 2027-01-01
+
+The identified development R11 matched the private RC2 preflight. One
+campaign, no full erase. Two compressed transfers replaced the first two
+VFS sectors and 204 OTA0 sectors including padding. Two explicit erases
+cleared the first OTA record sector and 117 stale app sectors. No other
+installer writes were needed. The loader, table, system volume and already
+blank NVS matched. Each transfer passed byte readback. Device-side digests
+matched the full expected layout before reset. No current dump was taken.
+The first 22 seconds showed one boot and one platform, storage, display,
+touch and audio ready marker. These counts exclude normal runtime storage
+operations. No change to GT911, eFuses or hardware security.
+
+The blank path, interrupted transfer, failed readback and startup verdict
+were tested offline. Reuse #34 for physical blank installation and Tulip
+return. Keep backed-up upgrade, interruption and failed-first-boot recovery
+with restored user data open for end-user qualification.

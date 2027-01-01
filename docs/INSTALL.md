@@ -72,6 +72,48 @@ Do not substitute another revision, partition layout or touch configuration.
    Tulip files, touch, sound and a cold restart. Neither fault recovery
    path has been physically qualified for general use.
 
+### Private clean installation on the development unit (#13)
+
+This supervised trial requires the known R11, rank 1 touch, the local
+recovery archives and the workspace IDF Python. It cannot convert an
+arbitrary Tulip. Only the owner of this development board waived retention
+of current data for this trial. The safeguards above still apply to users.
+
+1. From the repository root prepare the [pinned private kit](R11_RECOVERY_001.md#current-writes-kit)
+   or extract it to the indicated folder. Run the offline check.
+2. With stable power, finish pending saves and complete Hold STOP on RC2.
+   Connect the known CH340K bridge alone, close monitors and keep BOOT
+   released. The command enters ROM automatically on this unit.
+3. For a deliberately destructive clean install only, use the matching
+   starting state below. The explicit erase option discards all user data.
+
+```powershell
+$py = '.idf/tools/python_env/idf5.4_py3.11_env/Scripts/python.exe'
+& $py -B tools/r11_install.py
+if ($LASTEXITCODE) { throw 'Kit refused' }
+& $py -B tools/r11_install.py --clean rc2 --port COM7 --erase-user-data
+if ($LASTEXITCODE) { throw 'Stop and inspect before any retry' }
+```
+
+Use `--clean blank` instead of `--clean rc2` only for an already erased
+unit. The tool verifies blank media. It never erases an unknown layout
+to make it pass. Wait for verified readback and first boot. Check WRITES,
+7d826f2139ce, touch, MIDI and sound. Save a test sound and check recall
+after a clean stop and restart.
+
+**Updating an existing installation.** Never run either clean command.
+Retain compatible exports and independent recovery copies. The intended
+update writes only a verified inactive slot, preserves fallback and shared
+data, and confirms the trial only after health and storage checks. No
+end-user update command is qualified. Preserve data before any rollback.
+
+**If interrupted or unable to boot**, keep power stable and use BOOT and
+EN as above. Do not retry a partial layout as blank. A qualified operator
+must reconcile the ranges and preserve recoverable data before restoring
+a verified same-unit image or separately preparing verified blank media
+for a fresh install. See [recovery](R11_RECOVERY_001.md) for the separate
+Tulip and touch procedures. Neither clean command modifies GT911.
+
 ## Saved sounds on both systems
 
 MIDI programs 0-127 select positions 001-128. Startup remembers the last
