@@ -186,7 +186,7 @@ static void learn_dialog(void) {
         snprintf(line,sizeof(line),"CC already assigned to %s. Clear it first.",v.params[v.conflict-1].label);
     } else strcpy(line,v.result<0?"Capture or write failed. Mapping unchanged.":
         v.learn_result==1?"Mapping unchanged. No write.":
-        v.learn_result==2?"Mapping saved.":"RECORD saves only this assignment. CANCEL leaves Learn.");
+        v.learn_result==2?"Mapping saved. Use Save MIDI in PLAY to keep the input and channel.":"RECORD saves only this assignment. CANCEL leaves Learn.");
     if (!candidate_only) learn_status=header_label(box,"",20,74,&lv_font_montserrat_18,AMBER);
     lv_label_set_text(learn_status,line);
     if (candidate_only) return;

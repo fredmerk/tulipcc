@@ -57,7 +57,7 @@ returned identical heap readings. Lowest sampled PSRAM was 15797268
 bytes and the main task stack low-water mark was 10200 bytes.
 These are probe measurements only.
 
-## Subsequent offline work
+## Modular product qualification
 
 The [SDK and product workflow](../instruments/README.md) describes the
 separate Modular profiles. Their catalog, product packages, extended
@@ -77,9 +77,22 @@ saves and a generic offline MIDI learner. See the [issue report](https://github.
 for the exact candidate and target-specific qualification results. The package trust boundary assumes a trusted
 build and protected storage. Wi-Fi remains deferred under #55.
 
-Before integration, verify the final candidate on both targets with
-actual MIDI and audio. On a separately authorized R11 run, check first
-installation, Writes confirmation and recovery, switch with held notes
-and sustain, test fresh input, Noise, PANIC, maintenance silence,
-sound and session persistence across restart, and check available
-memory after returning to PLAY. Keep the known-good OTA image.
+The single product programming installed Writes Modular f5a9c052b9c8
+on OTA1. The stable image on OTA0 and both VALID records were checked
+after Hold STOP. Both installed packages matched the trusted builds.
+Two round trips between NOJU and NO-TP returned the same internal and
+executable memory readings per instrument. The board restarted on NOJU.
+
+The player learned CC20 through CC25 on USB. The stored NOJU record
+contained these assignments and the previously saved TRS channel 1
+route. Returning immediately to TRS made the newly learned controller
+unavailable. The follow-up host change keeps the Learn input and channel
+for the immediate return to the same instrument. It preserves the stored
+route unless Save MIDI is used. The regression test uses two simulated
+input identities and different channels, applies a fresh CC after exit,
+and verifies the saved route on reselection and restart.
+
+The follow-up has not been flashed. Before integration verify that
+controller handoff on R11, check the saved session after restart, and
+complete the outstanding listening and physical input checks in the
+issue report. Keep the known-good OTA image.

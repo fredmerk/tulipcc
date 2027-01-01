@@ -46,8 +46,10 @@ static bool close_ui(void) {
     if (mx_screen_ready()) mx_screen_unmount();
     return true;
 }
+static midi_settings live_route;
 static void route(midi_settings *s,bool restore) {
-    if (!restore) s->channel=1;
+    if (restore) live_route=*s;
+    else *s=live_route;
 }
 static bool command(unsigned cmd,unsigned a,unsigned b) {
     assert(mx_request(ui.epoch,cmd,a,b));
@@ -112,6 +114,33 @@ static void learn_test(void) {
     assert(command(MX_LEAVE,0,0) && ui.params[0].cc==-1);
     assert(command(MX_PICK,1,0) && ui.params[24].cc==29);
     puts("PASS silent MIDI Learn, reserved CC, conflicts, failed write, cancel, mapping-only and isolation");
+}
+static void learn_route_test(void) {
+    /* Two distinct driver identities. A temporary controller must work on
+     * immediate return without replacing the saved device or channel. */
+    live_route=(midi_settings){.channel=1,.id={'A'},.label="TRS"};
+    assert(command(MX_MIDI_SAVE,0,0));
+    unsigned count=writes;
+    live_route=(midi_settings){.channel=2,.id={'B'},.label="USB"};
+    assert(command(MX_MAINTAIN,2000,0) && !strcmp(ui.device,"USB") && ui.channel==2);
+    assert(command(MX_RECORD,1,0));
+    learn_cc(20,2,true);
+    assert(command(MX_RECORD,1,0) && ui.learn_result==2 && writes==count+1);
+    assert(command(MX_DISARM,0,0) && command(MX_LEAVE,0,0));
+    assert(ui.dirty && ui.channel==2 && !strcmp(ui.device,"USB") && live_route.id[0]=='B');
+    assert(ui.saved_channel==1 && !strcmp(ui.saved_device,"TRS") && ui.params[0].cc==20);
+    uint8_t pan[]={0xb1,20,127};
+    assert(mx_input(pan,sizeof(pan),live_route.channel));
+    mx_tick();
+    assert(mx_snapshot(&ui) && ui.params[0].value==ui.params[0].high);
+    assert(command(MX_MAINTAIN,2000,0) && command(MX_RECORD,1,0));
+    learn_cc(20,2,true);
+    assert(command(MX_RECORD,1,0) && ui.learn_result==1 && writes==count+1);
+    assert(command(MX_LEAVE,0,0) && live_route.id[0]=='B');
+    assert(command(MX_PICK,32,0) && live_route.id[0]!='B');
+    assert(command(MX_PICK,1,0) && live_route.id[0]=='A' && ui.channel==1 && !ui.dirty);
+    assert(writes==count+1);
+    puts("PASS Learn uses the live route on exit and keeps the saved route on reselection");
 }
 static void render(void) {
     assert(audio);
@@ -344,9 +373,11 @@ int wmain(int argc,wchar_t **argv) {
     assert(command(MX_LEAVE,0,0) && ui.bank==1);
     assert(command(MX_PARAMETER,25,1) && command(MX_MAINTAIN,2000,0));
     learn_test();
+    learn_route_test();
     assert(mx_shutdown());
     assert(mx_boot(disk,&d) && mx_snapshot(&ui) && ui.params[24].value==3);
-    assert(ui.params[24].cc==29);
+    assert(ui.params[24].cc==29 && ui.params[0].cc==20);
+    assert(ui.channel==1 && live_route.id[0]=='A');
     graphical();
     assert(mx_shutdown());
     CloseHandle(d.wake);

@@ -20,6 +20,14 @@ static mx_mapping mapping, defaults, baseline, transaction;
 static modula_sound_v1 baseline_sound;
 static bool baseline_valid;
 static midi_settings route_sample;
+/* A successful Learn may use a different controller than Save MIDI.
+ * Keep that controller for one return to the same instrument only. */
+static midi_settings learn_route;
+static uint32_t learn_identity;
+static bool same_route(const midi_settings *a,const midi_settings *b) {
+    return a->channel==b->channel && a->r11_source==b->r11_source &&
+        !memcmp(a->id,b->id,sizeof(a->id));
+}
 static modula_sound_v1 sound;
 static modula_detail_v1 detail;
 static modula_entry_v1 entry;
@@ -281,10 +289,13 @@ static mx_start start(void *ctx, unsigned bank, unsigned program) {
             && b->valid(baseline_sound.bytes);
         if (program==MX_LOCAL && b->selected!=0 && !recall(NULL,0)) goto stop;
     }
+    bool audition=learn_identity && learn_identity==item->identity &&
+        sw.bank==bank && program==MX_LOCAL && !same_route(&mapping.route,&learn_route);
+    if (audition) mapping.route=learn_route;
     describe_route();
     if (program != MX_LOCAL && !recall(NULL,program)) goto stop;
     if (!refresh() || sound.identity != item->identity || sound.schema!=item->schema) goto stop;
-    view.dirty = program != MX_LOCAL;
+    view.dirty = audition || program != MX_LOCAL;
     uint8_t last[9] = {'M','X','L','1',bank};
     record_put32(last+5,item->identity);
     uint8_t old[10];
@@ -308,6 +319,7 @@ bool mx_boot(const preset_store *store, const mx_device *platform) {
     disk = store;
     host.storage = disk;
     device = platform;
+    learn_identity=0;
     mx_scan(disk,view.items);
     sw = (mx_switch){.mode=MX_MAINTENANCE,.ops=&ops,.epoch=1};
     uint8_t last[10];
@@ -386,14 +398,16 @@ static bool learn(unsigned id,bool clear) {
     if (!clear && !cc) { view.learn_result=1; return true; }
     transaction=baseline;
     if (!assign(&transaction,id,cc)) return false;
-    if (!memcmp(transaction.controls,baseline.controls,sizeof(baseline.controls))) {
-        view.learn_result=1;
-        return true;
+    if (memcmp(transaction.controls,baseline.controls,sizeof(baseline.controls))) {
+        if (!mx_save_session(disk,&transaction,&baseline_sound)) return false;
+        baseline=transaction;
+        view.learn_result=2;
+        learn_list();
+    } else view.learn_result=1;
+    if (!clear) {
+        learn_identity=baseline_sound.identity;
+        learn_route=mapping.route;
     }
-    if (!mx_save_session(disk,&transaction,&baseline_sound)) return false;
-    baseline=transaction;
-    view.learn_result=2;
-    learn_list();
     return true;
 }
 bool mx_shutdown(void) {
@@ -483,7 +497,10 @@ static bool execute(unsigned cmd,unsigned a,unsigned b) {
         if (cmd==MX_CANCEL || cmd==MX_LEAVE) {
             mx_stage(NULL);
             view.staged=(mx_item){0};
-            return cmd==MX_CANCEL || mx_exit(&sw);
+            if (cmd==MX_CANCEL) return true;
+            bool resumed=mx_exit(&sw);
+            learn_identity=0;
+            return resumed;
         }
         if (!a || a>32) return false;
         if (cmd==MX_EXPORT || cmd==MX_IMPORT) {
@@ -522,7 +539,10 @@ static bool execute(unsigned cmd,unsigned a,unsigned b) {
         if (!mx_commit(a,cmd==MX_INSTALL ? &view.staged : NULL)) return false;
         mx_stage(NULL);
         view.staged=(mx_item){0};
-        if (a==sw.bank) view.learnable=false;
+        if (a==sw.bank) {
+            view.learnable=false;
+            learn_identity=0;
+        }
         mx_scan(disk,view.items);
         return cmd==MX_REMOVE ? !view.items[a-1].identity : !!view.items[a-1].identity;
     }
@@ -598,9 +618,7 @@ void mx_tick(void) {
     if (mx_playing() && (++ticks % 32)==0) {
         route_sample=(midi_settings){0};
         device->route(&route_sample,false);
-        if (route_sample.channel!=mapping.route.channel ||
-            route_sample.r11_source!=mapping.route.r11_source ||
-            memcmp(route_sample.id,mapping.route.id,sizeof(route_sample.id))) {
+        if (!same_route(&route_sample,&mapping.route)) {
             mapping.route=route_sample;
             describe_route();
             view.dirty=true;

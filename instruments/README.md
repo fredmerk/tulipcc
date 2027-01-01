@@ -129,7 +129,11 @@ CC0/32, 64, 6/38, 96..101 and 120..127 are reserved. Capture ignores
 notes and programs. Cancellation, input loss and exit discard the
 candidate. The owner uses the last saved session or validated startup
 defaults as the base for the update. It never copies an unsaved sound
-into this transaction. A separate Save MIDI commits the current session.
+into this transaction. After confirming a valid CC, EXIT MAINTENANCE
+keeps the input and channel used for Learn for the immediate return to
+that instrument. This lets you try the mapping on the same controller.
+Use MIDI > Save MIDI in PLAY to retain that route on reselection or
+restart. Otherwise the previously saved route or startup default returns.
 
 ## Development SDK and regression tests
 
