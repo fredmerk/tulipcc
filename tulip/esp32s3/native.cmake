@@ -165,6 +165,17 @@ if(MODULA_PLAYABLE)
        OR CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG OR NOT CONFIG_ESP_CONSOLE_UART_DEFAULT)
         message(FATAL_ERROR "Playable requires independent UART, internal USB PHY and normal Direct PSRAM audio")
     endif()
+    if(MODULA_MODULE_PROBE)
+        if(NOT MODULA_PLAYABLE STREQUAL "WRITES")
+            message(FATAL_ERROR "Module probe requires Writes")
+        endif()
+        target_link_libraries(${COMPONENT_LIB} PRIVATE idf::mbedtls)
+        target_include_directories(${COMPONENT_LIB} PRIVATE ${ROOT_DIR}/instruments/sdk)
+        target_sources(${COMPONENT_LIB} PRIVATE ${ROOT_DIR}/instruments/sdk/r11_loader.c
+                       ${PORT_DIR}/native_module_probe.c)
+        set_property(SOURCE ${PORT_DIR}/native_module_probe.c APPEND PROPERTY COMPILE_DEFINITIONS TULIP)
+        set_property(SOURCE ${PORT_DIR}/native_main.c APPEND PROPERTY COMPILE_DEFINITIONS MODULA_PROBE_BOOT)
+    endif()
     set(PLAY_SOURCES
         ${PORT_DIR}/native_play.c
         ${PORT_DIR}/native_usb_midi.c

@@ -8,7 +8,7 @@ import re
 import tempfile
 import os
 
-from build_instrument import MAX_CODE
+from build_instrument import MAX_IMAGE, validate_image
 
 
 def bounded(path, limit):
@@ -48,7 +48,7 @@ def install(package, catalog, target, bank):
         raise ValueError("incompatible manifest")
     windows = target == "windows-x86_64"
     filename = "module.dll" if windows else "module.bin"
-    data = bounded(package / filename, 1024 * 1024 if windows else MAX_CODE)
+    data = bounded(package / filename, 1024 * 1024 if windows else MAX_IMAGE)
     entry = meta["entry"]
     if (type(meta["bytes"]) is not int or meta["bytes"] != len(data) or
             meta["sha256"] != hashlib.sha256(data).hexdigest()):
@@ -62,6 +62,8 @@ def install(package, catalog, target, bank):
     elif (type(entry) is not int or entry < 0 or entry % 4 or
           len(data) % 4 or entry + 4 > len(data)):
         raise ValueError("invalid Xtensa entry")
+    if not windows:
+        validate_image(data, entry)
     catalog.mkdir(parents=True, exist_ok=True)
     destination = catalog / f"{bank:02}"
     if destination.exists():

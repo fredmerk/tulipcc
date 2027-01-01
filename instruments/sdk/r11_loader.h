@@ -6,7 +6,7 @@
 #include "module_v1.h"
 
 typedef struct {
-    void *allocation;
+    void *allocation, *data;
     modula_entry_v1 entry;
 } modula_r11_image;
 

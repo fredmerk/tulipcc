@@ -297,6 +297,13 @@ static esp_err_t start_native(void) {
                             "vfs", &user_mounted);
     }
     if (err == ESP_OK) {
+#ifdef MODULA_PROBE_BOOT
+        extern bool native_module_probe(void);
+        if (!native_module_probe()) {
+            puts("MX failed, retaining dependencies. Reset for rollback.");
+            return ESP_FAIL;
+        }
+#endif
 #ifdef MODULA_PLAYABLE
         play_init();
 #endif

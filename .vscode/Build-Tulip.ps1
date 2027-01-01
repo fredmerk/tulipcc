@@ -1,6 +1,7 @@
 param(
     [switch]$PrepareOnly,
     [switch]$Flash,
+    [switch]$ModuleProbe,
     [switch]$Native = $true,
     [ValidateSet('Volatile','Writes')]
     [string]$Playable,
@@ -42,10 +43,16 @@ $qualification = if ($NativeQualification) { 'ON' } else { 'OFF' }
 $buildDir = if ($Playable) { "build/play-$($mode.ToLowerInvariant())" } elseif ($NativeValidation) { 'build/native-validation' } else { 'build/native' }
 $workload = $ValidationWorkload.ToUpperInvariant()
 if ($SoundTrial) { $buildDir = 'build/noju-sound-001' }
+$probe = 'OFF'
+if ($ModuleProbe) {
+    if ($Playable -ne 'Writes') { throw 'ModuleProbe requires -Playable Writes.' }
+    $probe = 'ON'
+    $buildDir = 'build/module-probe'
+}
 $scanout = $NativeScanout.ToUpperInvariant()
 & $tulipPython (Join-Path $env:IDF_PATH 'tools\idf.py') `
     -B $buildDir -DMODULA_NATIVE=ON "-DMODULA_PLAYABLE=$mode" "-DMODULA_NATIVE_AUDIO=$audio" `
     "-DMODULA_NATIVE_VALIDATION=$validation" "-DMODULA_NATIVE_VALIDATION_WORKLOAD=$workload" `
     "-DMODULA_NATIVE_SCANOUT=$scanout" "-DMODULA_NATIVE_QUALIFICATION=$qualification" `
-    "-DNOJU_SOUND_TRIAL=$SoundTrial" -DMICROPY_BOARD=TULIP4_R11 build
+    "-DMODULA_MODULE_PROBE=$probe" "-DNOJU_SOUND_TRIAL=$SoundTrial" -DMICROPY_BOARD=TULIP4_R11 build
 exit $LASTEXITCODE

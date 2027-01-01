@@ -1,10 +1,9 @@
 # MODULAR-001 development SDK
 
-This directory contains an offline loader and package milestone for #26.
-The Windows test uses the accepted host object files and AMY in a separate
-executable. The R11 path builds native files and compiles the loader with
-the accepted Writes settings. The normal Modula executables still use the
-static registry. Use this workflow for SDK development only.
+The SDK builds independent NOJU, NO-TP and NO-TX modules. Ordinary
+PLAY still uses the static registry. The Windows tests run against a
+separate executable linked from the Release objects. The opt-in R11
+diagnostic runs before normal PLAY startup.
 
 ## Reproduce on Windows
 
@@ -20,47 +19,77 @@ python -B tools/build_instrument.py tulip4-r11 instruments/template/instrument.c
 python -B tools/install_instrument.py windows-x86_64 tulip/esp32s3/build/no-tp-win tulip/esp32s3/build/instrument-catalog 32
 ```
 
-Copy the template and give it a stable ID and display name with
-`--id` and `--name`. The smoke test builds its executable first,
-then independently builds the template and a copy with
-`TEMPLATE_TRANSPOSE` enabled. The copy demonstrates the extra
-`MODULA_MODULE_PARAMETER` operation and transposes Note On and Note Off.
-The Level action receives a bounded integer in thousandths. Test
-changes through the serialized control owner. The smoke test sends
-note and velocity values directly and checks AMY PCM.
+Use a new output directory per build. Copy the template, choose a unique
+preset identity and change the package ID and name with --id and --name.
+[NO-TX](transpose/instrument.c) enables the transposition example.
+[NOJU](noju/instrument.c) builds the same musical code as the static
+registry. The Windows test links the host before building DLLs. Its
+temporary catalog accepts vacant banks 01 through 32. The installer
+checks ABI, target, size and digest before publishing a staged directory.
+Only install trusted code. A digest alone cannot establish origin.
+Windows can execute DLL code before the entry point is checked.
 
-[The SDK header](sdk/module_v1.h) defines the trial calling convention.
-State belongs to the host and is zeroed before start. Modules use only
-the passed services. Stop must succeed before unload. Package sizes,
-target, ABI and digest are checked before publishing a numbered catalog
-directory. The current CLI imports trusted packages into absent banks.
-Compatibility and integrity checks do not authenticate native code.
-Use this path on binaries you built or trust. A Windows DLL can execute
-code during OS loading before the entry point is checked.
+## Serialized owner and ABI
 
-## R11 feasibility and remaining work
+[The entry point](sdk/module_v1.h) receives the host table, aligned
+zeroed state, operation and two values. Probe ABI and size first.
+Keep the host and services alive from START through STOP. Keep code
+and dependencies on a failed STOP. Run outside the audio callback.
+[Services](sdk/services.h) bind the public AMY voice editor, preset
+library and C functions. Use GCC and matching headers on both sides.
 
-The pinned ESP32-S3 toolchain emits windowed Xtensa code and can call
-through a host service table. The linker script and builder accept an
-image containing code and PC-relative references within that image.
-They reject embedded absolute relocations and module-owned data
-sections. The loader copies aligned words to bounded executable
-internal RAM and synchronizes instruction fetch on the calling core.
-This compiles with the existing Writes target options. Allocation and
-execution on the board, cache behavior across ownership changes and
-contiguous memory headroom still need physical evidence.
+NOTE takes key and velocity, zero releases. LEVEL uses thousandths
+for the example. PARAMETER takes semitones 0 through 12 on NO-TX,
+or a NOJU parameter ID and value on NOJU. PROGRAM and SAVE use
+zero-based slots. CAPTURE and RESTORE exchange preset bytes through
+host scratch. [Save MIDI](sdk/session.c) stores a versioned snapshot
+of those bytes, preset reference, CC mapping and the MIDI settings
+record. Only explicit save writes it. Validate restored sound with the
+module before enabling the route.
 
-The current NOJU object contains text and literals, read-only tables,
-mutable state and 22 external symbols. It cannot use this code-only
-format directly. In particular, compiling with `-fPIC` still produced
-absolute relocations to read-only data. The next design must accommodate
-bounded code and data, bind preset and AMY services by versioned
-interfaces, and preserve the existing control and storage semantics.
-A small table of build-time-resolved fixups and explicit host imports
-is a candidate. R11 staging and recovery must be demonstrated separately.
+The [switch owner](sdk/switch.h) requires a verified catalog and
+serialized callbacks. Admit CC0=0 then CC32=0..31 on the same source
+and channel followed by Program Change. Standalone PC recalls live.
+Local selection supplies bank 1..32 and MX_LOCAL. Producers must
+stamp input with the admission epoch and discard stale events.
+A two-second gear release arms confirmation. A fresh affirmative
+action must call mx_confirm. Quiesce must finish pending writes and
+confirm musical input and audio have stopped before release. Tests
+exercise these callbacks without device drivers. A retained dependency
+blocks further activation.
 
-Product NOJU migration, generic presets and saved sessions, the bank
-picker and MIDI routing, maintenance UI, and PLAY transition exclusion
-are open. The smoke test exercises manual sequential switching and
-retention on failed stop. It does not exercise those product paths.
-Network transport remains independent and deferred under #55.
+## Xtensa MX01
+
+The linker places code and literals at zero and constants, initialized
+data and BSS at 0x100000. The packer accepts resolved local slot
+operations and expansion markers plus aligned R_XTENSA_32 sites.
+The little-endian 24-byte header contains MX01, code, initialized and
+zero-fill byte counts, entry offset and fixup count. Code and initialized
+bytes precede sorted 32-bit offsets into their concatenation. A pointer
+below the code size is code-relative. Data uses the 0x100000 base.
+The loader validates before allocating. It copies words to internal IRAM
+and data to byte-addressable RAM, aligns code separately from the IDF
+allocation handle, zeros BSS and executes memw and isync. Only the
+pinned CPU0 owner may execute or release images. Code and data each
+allow 64 KiB subject to actual contiguous memory.
+
+## Development boot probe
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .vscode/Build-Tulip.ps1 -Playable Writes -ModuleProbe
+
+The build writes to tulip/esp32s3/build/module-probe. The default IDF
+flash recipe is outside the approved OTA scope. The probe waits 1.5
+seconds at boot for MX26GO. The [helper](../tools/module_probe.py)
+uses an already identified 115200 link and three approved images in TP,
+TX, JU order. It answers requests of up to 64 bytes. The host pins all
+three hashes for this experiment. Changed images need an updated
+allowlist. Unknown or partial files fail closed. After LittleFS readback,
+two passes use separate AMY cores, synthetic input and PCM checks.
+Failure parks the owner before startup confirmation. Success proceeds
+to normal startup and the unchanged Writes confirmation checks.
+MX PASS alone cannot confirm OTA.
+
+Physical transport, IRAM execution, memory margins and timing remain
+unverified. Product selector, UI, driver fences, persistent catalog,
+offline bank transfer and session integration remain open. The probe
+allowlist cannot serve as general installation. Wi-Fi remains deferred.

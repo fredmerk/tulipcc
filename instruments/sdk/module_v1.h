@@ -15,8 +15,20 @@ enum {
     MODULA_MODULE_NOTE = 3,
     MODULA_MODULE_STOP = 4,
     MODULA_MODULE_PARAMETER = 5,
+    MODULA_MODULE_PROGRAM = 6,
+    MODULA_MODULE_READ = 7,
+    MODULA_MODULE_SAVE = 8,
+    MODULA_MODULE_CAPTURE = 9,
+    MODULA_MODULE_RESTORE = 10,
     MODULA_WAVE_SINE = 0
 };
+
+typedef struct {
+    uint32_t identity;
+    uint16_t schema;
+    uint8_t size, program;
+    uint8_t bytes[65];
+} modula_sound_v1;
 
 typedef struct {
     uint32_t abi, bytes;
@@ -25,9 +37,12 @@ typedef struct {
     int32_t (*set_level)(void *context, uint32_t level);
     int32_t (*note)(void *context, uint32_t key, uint32_t velocity);
     int32_t (*close)(void *context);
+    const struct modula_services_v1 *services;
+    const void *storage; /* Optional preset_store for this instrument. */
+    modula_sound_v1 *sound; /* Owner scratch for capture and restore only. */
 } modula_host_v1;
 
-/* PROBE returns the required state bytes. Other operations return zero on
+/* PROBE returns state bytes and READ returns a value. Other calls return zero on
  * success and negative on failure. NOTE velocity zero means release. On a
  * failed STOP the host retains code and state. No callback owns its arguments. */
 typedef int32_t (*modula_entry_v1)(const modula_host_v1 *, void *, uint32_t, uint32_t, uint32_t);
