@@ -114,6 +114,26 @@ BIN grew by 320 bytes with unchanged IRAM, DRAM data and BSS section sizes.
 The actual kit pair passed a RAM trial and continuation after one staged
 sector. These checks do not establish real boot, sound or data retention.
 
+**Physical stop on 2027-01-01 (#13). Do not use the generic writer
+until reviewed.** Fred identified WRITES 7d826f2139ce before ROM and
+waived current backup for this development unit only. A private host copy
+checked the approved identity and kit pair without claiming a backup.
+ROM identity, security, geometry, boot chain and OTA0 bytes including
+padding passed. The preview matched the bounds above. The single attempt
+stopped in esptool 4.14.0 before flash erase or payload transfer. No retry,
+selection or application restart. Post-stop reads confirmed the loader and
+table, original padded OTA0, unchanged VALID seq 1 and erased second record,
+and a fully blank OTA1. The board remained in download mode. Candidate boot,
+automatic confirmation, persistence and musical checks remain untested.
+
+The generic transport passed a resident stub to esptool.main without the
+private installer's pre-transfer sync and identity check. run_stub tried to
+reload it and mem_begin rejected overlapping RAM. The mocked main missed
+this path. Windows then reported a locked temporary file during cleanup.
+Before another authorized attempt, review synchronization on the same
+handle and test real esptool dispatch with simulated transport, including
+cleanup and preservation of the first error.
+
 The #52 image has no startup confirmation or updater. IDF 5.4.1
 `otatool.py` changes sequence and CRC but leaves a blank state UNDEFINED,
 which bypasses trial monitoring. For this first transition only, the host

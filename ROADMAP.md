@@ -20,7 +20,9 @@ was accepted on one development unit. [Portable verification and clean
 previews](docs/INSTALL.md#check-a-portable-kit-without-a-board) run offline.
 [Read-only inspection](docs/R11_RECOVERY_001.md#execution-and-recovery) matched the development unit. The private Writes candidate now checks startup before confirming an OTA
 trial. The first OTA0 to OTA1 selection has been checked against pinned IDF
-code in RAM. The explicit programming path has run only with test doubles.
+code in RAM. The first [physical attempt](docs/R11_RECOVERY_001.md#first-ota-trial)
+stopped before flash transfer on a resident esptool stub. Keep the generic
+writer on hold for transport review and a newly authorized trial.
 Generic hardware installation, backed-up updates and recovery after
 interruption or failed first boot still require qualification.
 
