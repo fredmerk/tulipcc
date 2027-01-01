@@ -4,21 +4,21 @@
 #define MODULA_SERVICE_CLIENT
 #include "services.h"
 
-enum { LIGHT, WARMTH, GRAIN, DRIFT, AIR, MEMORY, BLOOM, FADE, CONTROL_COUNT };
+enum { LIGHT, WARMTH, GRAIN, DRIFT, AIR, YANCHA, BLOOM, FADE, CONTROL_COUNT };
 static const char *const names[] = {
-    "LIGHT", "WARMTH", "GRAIN", "DRIFT", "AIR", "MEMORY", "BLOOM", "FADE"
+    "LIGHT", "WARMTH", "GRAIN", "DRIFT", "AIR", "YANCHA", "BLOOM", "FADE"
 };
 static const uint8_t factory_sounds[][CONTROL_COUNT] = {
-    {42, 62, 22, 30, 72, 54, 50, 59}, /* Dream */
-    {73, 32, 44, 23, 90, 27, 29, 38}, /* Silver Air */
-    {26, 80, 14, 54, 58, 73, 74, 80}, /* Afterglow */
+    {14, 78, 16, 24, 55, 12, 53, 64}, /* Dream */
+    {90, 5, 56, 19, 94, 0, 15, 36}, /* Silver Air */
+    {46, 69, 86, 61, 73, 76, 68, 86}, /* Afterglow */
 };
 static const char *const factory_names[] = {"Dream", "Silver Air", "Afterglow"};
 typedef struct { uint8_t values[CONTROL_COUNT]; } noyu_state;
 static noyu_state *active;
 static const modula_host_v1 *owner;
 static const amy_voice_layout layout = {
-    .channel = 1, .voices = 6, .stride = 5, .offsets = {0, 1, 2},
+    .channel = 1, .voices = 6, .stride = 6, .offsets = {0, 1, 2},
     .lowpass = AMY_WIRE_LPF, .auxiliary = true,
     .smooth_ms = 100, .filter_smooth_ms = 120
 };
@@ -33,44 +33,47 @@ static bool valid(const uint8_t *bytes) {
     return true;
 }
 
-/* Adapt DREAM's three tone layers and slow attack/release to the
- * public voice editor. MEMORY controls the decaying body of the sound. */
+/* Keep the operator feedback fixed and fade in its output through the
+ * gain-only lane. The dry voices keep their pitch and articulation. */
 static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
                        amy_voice_target targets[AMY_EDIT_SLOTS]) {
-    unsigned gain[] = {
-        464 - 2 * v[LIGHT],
-        96 + 28 * v[LIGHT] / 10,
-        8 + 2 * v[GRAIN]
-    };
-    unsigned cutoff = 460 + 24 * v[LIGHT] + 25 * (100 - v[WARMTH]);
+    unsigned grit = v[GRAIN];
+    unsigned yancha = v[YANCHA];
+    unsigned fm_gain = (yancha * (70 + yancha)) / 65;
+    unsigned body = 470 - 26 * v[LIGHT] / 10 - fm_gain / 6;
+    unsigned color = 38 + 48 * v[LIGHT] / 10 + grit;
+    unsigned cutoff = 300 + 20 * v[LIGHT] + 42 * (100 - v[WARMTH]);
     unsigned spread = v[AIR] * 42 / 100;
     unsigned attack = 85 + 15 * v[BLOOM];
-    unsigned decay = 900 + 14 * v[MEMORY];
-    unsigned sustain = 42 + v[MEMORY] / 2;
     unsigned release = 180 + 25 * v[FADE];
-    unsigned duty = 44 - v[GRAIN] / 6;
+    unsigned duty = 49 - grit / 3;
+    unsigned wave = grit < 50 ? AMY_WIRE_TRIANGLE : AMY_WIRE_PULSE;
+
     patch->cents[0] = 0;
     patch->cents[1] = 1 + v[DRIFT] / 5;
-    patch->auxiliary_gain = gain[2] / 1000.0f;
+    patch->auxiliary_gain = fm_gain / 1000.0f;
     for (unsigned i = 0; i < AMY_EDIT_SLOTS; i++) {
         targets[i] = (amy_voice_target) {
-            .wave = i ? AMY_WIRE_TRIANGLE : AMY_WIRE_SINE,
-            .cents = patch->cents[i], .gain = gain[i] / 1000.0f,
+            .wave = i ? wave : AMY_WIRE_SINE,
+            .cents = patch->cents[i], .gain = (i ? color : body) / 1000.0f,
             .hz = 440, .duty = duty / 100.0f,
             .pan = (i ? 50 + spread : 50 - spread) / 100.0f,
             .cutoff = cutoff, .q = 0.72f, .attack = attack + 70 * i,
-            .decay = decay, .sustain = sustain / 100.0f,
+            .decay = 1200, .sustain = 0.75f,
             .release = release, .filter = true
         };
     }
+
+    /* DX7 algorithm 32 feeds operator 6 back into its own phase.
+     * The single octave operator and its parent remain inside the voice. */
     int length = snprintf(patch->wire, sizeof(patch->wire),
-        "v0w0L4f440,1,0,0,0,.006,1a0.%03u,0,1,1Q.%02uG1F%uR.72A%u,1,%u,.%02u,%u,0Z"
-        "v1w4L4f440,1,0,0,0,-.009,1a0.%03u,0,1,1Q.%02uG1F%uR.72A%u,1,%u,.%02u,%u,0Z"
-        "v2w1f878,1,0,0,0,0,1a0.%03u,0,1,1G1F2400R.72d.36A810,1,1100,.60,1460,0Z"
+        "v0w0L4f440,1,,,,.006,1a.%03u,0,1,1Q.%02uG1F%uR.72A%u,1,1200,.75,%u,0Z"
+        "v1w%uL4f440,1,,,,-.009,1a.%03u,0,1,1Q.%02uG1F%uR.72d.%02uA%u,1,1200,.75,%u,0Z"
+        "v2w8o32O5b.78f440,1,,,,.012,1L4a.%03u,0,1,1Q.63A570,1,1200,.65,1250,0Z"
         "v3w5a.012,0,1,1G1F1500A600,1,800,.5,900,0Z"
-        "v4w0f.37a1,0,0,0Z",
-        gain[0], 50-spread, cutoff, attack, decay, sustain, release,
-        gain[1], 50+spread, cutoff, attack+70, decay, sustain, release, gain[2]);
+        "v4w0f.37a1,0,0,0Zv5w0I2a.68,0,0,0Z",
+        body, 50-spread, cutoff, attack, release,
+        wave, color, 50+spread, cutoff, duty, attack+70, release, fm_gain);
     return length > 0 && (size_t)length < sizeof(patch->wire);
 }
 

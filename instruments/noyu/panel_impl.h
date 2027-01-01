@@ -2,7 +2,7 @@
 #include "widgets.h"
 
 enum { GRID = 7, SELECT_SLOT = 256, NEXT_SLOT, RECALL_SLOT, SAVE_SLOT };
-static const char *const choices = "LIGHT\nWARMTH\nGRAIN\nDRIFT\nAIR\nMEMORY\nBLOOM\nFADE";
+static const char *const choices = "LIGHT\nWARMTH\nGRAIN\nDRIFT\nAIR\nYANCHA\nBLOOM\nFADE";
 typedef struct {
     uint8_t mask, values[CONTROL_COUNT], operation, slot;
 } noyu_gesture;
