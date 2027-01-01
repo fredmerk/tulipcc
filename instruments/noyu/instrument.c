@@ -14,7 +14,11 @@ static const uint8_t factory_sounds[][CONTROL_COUNT] = {
     {46, 69, 86, 61, 73, 76, 68, 86}, /* Afterglow */
 };
 static const char *const factory_names[] = {"Dream", "Silver Air", "Afterglow"};
-typedef struct { uint8_t values[CONTROL_COUNT]; } noyu_state;
+enum { PRESET_NAME = 12, RECORD_SIZE = CONTROL_COUNT + PRESET_NAME };
+typedef struct {
+    uint8_t values[CONTROL_COUNT];
+    char name[PRESET_NAME + 1];
+} noyu_state;
 static noyu_state *active;
 static const modula_host_v1 *owner;
 static const amy_voice_layout layout = {
@@ -23,14 +27,55 @@ static const amy_voice_layout layout = {
     .smooth_ms = 100, .filter_smooth_ms = 120
 };
 
+static bool named(const char *name) {
+    if (!*name || *name == ' ') return false;
+    for (unsigned i = 0; i <= PRESET_NAME; i++) {
+        unsigned char c = name[i];
+        if (!c) return name[i-1] != ' ';
+        if (c < ' ' || c > '~' || c == '*') return false;
+    }
+    return false;
+}
+
+static void write_name(uint8_t *bytes, const char *name) {
+    unsigned i = 0;
+    for (; i < PRESET_NAME && name[i]; i++) bytes[CONTROL_COUNT+i] = name[i];
+    for (; i < PRESET_NAME; i++) bytes[CONTROL_COUNT+i] = 0;
+}
+
+static void read_name(char name[PRESET_NAME + 1], const uint8_t *bytes) {
+    for (unsigned i = 0; i < PRESET_NAME; i++) name[i] = bytes[CONTROL_COUNT+i];
+    name[PRESET_NAME] = 0;
+}
+
 static bool factory(unsigned slot, uint8_t *bytes) {
     if (slot >= sizeof(factory_sounds) / sizeof(factory_sounds[0])) return false;
     for (unsigned i = 0; i < CONTROL_COUNT; i++) bytes[i] = factory_sounds[slot][i];
+    write_name(bytes, factory_names[slot]);
     return true;
 }
 static bool valid(const uint8_t *bytes) {
     for (unsigned i = 0; i < CONTROL_COUNT; i++) if (bytes[i] > 100) return false;
+    char name[PRESET_NAME + 1];
+    read_name(name, bytes);
+    if (!named(name)) return false;
+    for (unsigned i = strlen(name); i < PRESET_NAME; i++)
+        if (bytes[CONTROL_COUNT+i]) return false;
     return true;
+}
+static bool upgrade(unsigned slot, uint8_t *bytes) {
+    char name[PRESET_NAME + 1];
+    if (slot < sizeof(factory_names) / sizeof(factory_names[0]))
+        write_name(bytes, factory_names[slot]);
+    else {
+        snprintf(name, sizeof(name), "User %03u", slot+1);
+        write_name(bytes, name);
+    }
+    return valid(bytes);
+}
+static void capture_sound(uint8_t *bytes, const char *name) {
+    for (unsigned i = 0; i < CONTROL_COUNT; i++) bytes[i] = active->values[i];
+    write_name(bytes, name);
 }
 
 /* Keep the operator feedback fixed and fade in its output through the
@@ -87,17 +132,24 @@ static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
     return length > 0 && (size_t)length < sizeof(patch->wire);
 }
 
-static preset_result apply(const uint8_t *bytes) {
+static preset_result apply_values(const uint8_t *bytes) {
     amy_voice_patch patch;
     amy_voice_target targets[AMY_EDIT_SLOTS];
-    if (!active || !valid(bytes) || !make_patch(bytes, &patch, targets) ||
+    if (!active || !make_patch(bytes, &patch, targets) ||
         amy_voice_recall(&patch, targets) != AMY_EDIT_OK) return PRESET_FAILED;
     for (unsigned i = 0; i < CONTROL_COUNT; i++) active->values[i] = bytes[i];
     return PRESET_OK;
 }
+static preset_result apply(const uint8_t *bytes) {
+    if (!valid(bytes)) return PRESET_INVALID;
+    preset_result result = apply_values(bytes);
+    if (result == PRESET_OK) read_name(active->name, bytes);
+    return result;
+}
 static preset_bank bank = {
-    .identity = MODULA_BANK_ID, .schema = 1, .size = CONTROL_COUNT,
-    .factory = factory, .valid = valid, .apply = apply, .selected = PRESET_NONE
+    .identity = MODULA_BANK_ID, .schema = 1, .size = RECORD_SIZE,
+    .factory = factory, .valid = valid, .apply = apply, .selected = PRESET_NONE,
+    .legacy_schema = 1, .legacy_size = CONTROL_COUNT, .upgrade = upgrade
 };
 #include "bank_ops.h"
 
@@ -124,11 +176,14 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         amy_voice_patch patch;
         amy_voice_target targets[AMY_EDIT_SLOTS];
         services = host->services;
-        if (!factory(0, state->values) || !make_patch(state->values, &patch, targets) ||
+        uint8_t initial[RECORD_SIZE];
+        if (!factory(0, initial) || !make_patch(initial, &patch, targets) ||
             !amy_voice_open(&layout, &patch)) {
             services = NULL;
             return -1;
         }
+        for (unsigned i = 0; i < CONTROL_COUNT; i++) state->values[i] = initial[i];
+        read_name(state->name, initial);
         active = state;
         owner = host;
         bank.store = host->storage;
@@ -164,7 +219,7 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         if (!id || id > CONTROL_COUNT || value > 100) return -1;
         noyu_state next = *state;
         next.values[id-1] = value;
-        return apply(next.values) == PRESET_OK ? 0 : -1;
+        return apply_values(next.values) == PRESET_OK ? 0 : -1;
     }
     case MODULA_MODULE_NOTE:
         return id < 128 && value < 128 ? host->note(host->context, id, value) : -1;
@@ -176,15 +231,20 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         host->sound->schema = bank.schema;
         host->sound->program = bank.selected;
         host->sound->size = bank.size;
-        for (unsigned i = 0; i < CONTROL_COUNT; i++) host->sound->bytes[i] = state->values[i];
+        capture_sound(host->sound->bytes, state->name);
         return 0;
-    case MODULA_MODULE_RESTORE:
-        if (!host->sound || host->sound->identity != bank.identity ||
-            host->sound->schema != bank.schema || host->sound->size != bank.size ||
-            host->sound->program >= PRESET_COUNT || apply(host->sound->bytes) != PRESET_OK)
-            return -1;
-        bank.selected = host->sound->program;
+    case MODULA_MODULE_RESTORE: {
+        const modula_sound_v1 *snapshot = host->sound;
+        if (!snapshot || snapshot->identity != bank.identity || snapshot->schema != bank.schema ||
+            snapshot->program >= PRESET_COUNT) return -1;
+        if (snapshot->size == CONTROL_COUNT) {
+            uint8_t legacy[RECORD_SIZE];
+            for (unsigned i = 0; i < CONTROL_COUNT; i++) legacy[i] = snapshot->bytes[i];
+            if (!upgrade(snapshot->program, legacy) || apply(legacy) != PRESET_OK) return -1;
+        } else if (snapshot->size != bank.size || apply(snapshot->bytes) != PRESET_OK) return -1;
+        bank.selected = snapshot->program;
         return 0;
+    }
     case MODULA_MODULE_STOP:
         if (!amy_voice_close()) return -1;
         active = NULL;

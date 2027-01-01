@@ -63,21 +63,34 @@ output before tapping Install. To update NO-YU, select its existing bank.
 Exit Maintenance, tap the instrument
 name and select NO-YU. Choose the MIDI input and channel in the header.
 The XY grid uses seven positions per axis with two independent
-selectors. The three factory buttons recall Dream, Silver Air and
-Afterglow. The slot controls select a destination for Recall or Save.
-Save user requires an empty slot from 065 to 128.
+selectors. The top bar follows NOJU's preset workflow. Use minus and
+plus to move to adjacent slots, or open the sound name to find a
+preset by number or part of its name. Revert to saved reloads the
+sound from its preset. A star marks unsaved changes. The Save icon
+opens the user destination and a 1?12 character name field, with
+confirmation before overwriting an occupied slot. Factory sounds are
+001 Dream, 002 Silver Air and 003 Afterglow. Factory space is
+001?064, and user sounds are 065?128.
+
+Older eight-byte presets and saved MIDI sessions are read with
+generated names while retaining their control values and assignments.
+Explicit Save writes the new named record. Old sound archives use a
+different record length. Recall the old sound and make a new export
+from version 6 if needed. Existing Windows catalog conversion and
+repeated saves to an old slot were exercised. The R11 is a fresh
+target for NO-YU and was built offline only.
 
 If there is no staged package, use the existing local transfer tool:
 
-    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/yancha-v5/instrument.mxp
+    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/named-v6/instrument.mxp
 
 An empty catalog also requires separately staging NOJU into a different
 bank for comparison, using the same workflow and its trusted package.
 
 ## Independent build
 
-    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 5 --id noyu --name NO-YU --description 'Ambient Synthesizer'
-    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 5 --id noyu --name NO-YU --description 'Ambient Synthesizer'
+    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 6 --id noyu --name NO-YU --description 'Ambient Synthesizer'
+    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 6 --id noyu --name NO-YU --description 'Ambient Synthesizer'
 
 Use fresh output directories. The R11 build uses the existing Writes
 configuration. It has not been installed or exercised on hardware.
