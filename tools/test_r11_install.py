@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Disposable #13 kit and in-memory flash only. No serial connection."""
+import contextlib
+import io
 import hashlib
 import json
 import subprocess
@@ -327,6 +329,157 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             self.assertEqual(media[b:], before[b:])
 
 
+class ResidentStub(kit.ESP32S3StubLoader):
+    """Real esptool sync, run_stub, CLI and compressed writes over fake replies."""
+
+    def get_chip_description(self):
+        return "ESP32-S3"
+
+    def get_chip_features(self):
+        return []
+
+    def get_chip_revision(self):
+        return 2
+
+    def get_crystal_freq(self):
+        return 40
+
+    def get_usb_mode(self):
+        return None
+
+    def uses_usb_otg(self):
+        return False
+
+    def get_secure_boot_enabled(self):
+        return False
+
+    def get_encrypted_download_disabled(self):
+        return False
+
+    def read_mac(self, mac_type="BASE_MAC"):
+        return self._port.identity if mac_type == "BASE_MAC" else None
+
+    def flash_id(self):
+        return 0x3980c2
+
+    def read_spiflash_sfdp(self, address, bits):
+        return 0xc2
+
+    def run_spiflash_command(self, command):
+        assert command in (0x66, 0x99)  # SPI flash reset, not a board reset.
+
+    def flash_set_parameters(self, size):
+        assert size == portable.SIZE
+
+    def command(self, op=None, data=b"", *args, **kwargs):
+        u = self._port
+        if op == self.ESP_SYNC:
+            u.syncs += 1
+            if u.failure == "timeout":
+                raise kit.esptool.FatalError("sync lost")
+            return 0, b""
+        if op is None:
+            return int(u.failure == "rom"), b""
+        raise AssertionError(f"unexpected command {op}")
+
+    def check_command(self, description, op, data, *args, **kwargs):
+        u = self._port
+        assert self.WRITE_FLASH_ATTEMPTS == kit.esptool.loader.WRITE_BLOCK_ATTEMPTS == 1
+        if op == self.ESP_FLASH_DEFL_BEGIN:
+            u.size, _, _, u.start = portable.struct.unpack_from("<IIII", data)
+            u.starts.append(u.start)
+            u.blocks = bytearray()
+        elif op == self.ESP_FLASH_DEFL_DATA:
+            u.sent += 1
+            if u.failure == "block":
+                raise kit.esptool.FatalError("block failure")
+            if u.failure == "serial":
+                from serial import SerialException
+                raise SerialException("serial failure")
+            u.blocks.extend(data[16:])
+        elif op == self.ESP_FLASH_DEFL_END:
+            assert data == b"\x01\0\0\0"
+            content = portable.zlib.decompress(u.blocks)
+            assert len(content) == u.size
+            u.media[u.start:u.start+u.size] = content
+        elif op == self.ESP_SPI_FLASH_MD5:
+            pos, size = portable.struct.unpack_from("<II", data)
+            return hashlib.md5(u.media[pos:pos+size]).digest()
+        else:
+            raise AssertionError(description)
+
+
+ResidentStub.STUB_CLASS = ResidentStub
+
+
+class DispatchTests(unittest.TestCase):
+    def setUp(self):
+        self.assertEqual(kit.esptool.__version__, "4.14.0")
+        self.uart = Mock(spec_set=["port", "is_open", "dtr", "rts", "flushInput", "media",
+                                   "identity", "syncs", "failure", "starts", "sent", "blocks",
+                                   "size", "start"], port="TEST", is_open=True, dtr=False, rts=False,
+                         identity=b"sample", syncs=0, failure=None, starts=[], sent=0)
+        rom = Mock(secure_download_mode=False, _port=self.uart, _trace_enabled=False, cache={})
+        rom.uses_usb_otg.return_value = False
+        self.stub = ResidentStub(rom)
+
+    def test_old_dispatch_and_cleanup(self):
+        # Previously no sync followed the preflight. Exercise the actual
+        # overlap check and Windows cleanup before operation_func is entered.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp):
+            with self.assertRaisesRegex(kit.esptool.FatalError, "overlapping address"):
+                portable.transfer(self.stub, 0x3a0000, FF*4096)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            with contextlib.redirect_stderr(io.StringIO()) as diagnostic, \
+                    patch.object(Path, "unlink", side_effect=PermissionError("locked")), \
+                    self.assertRaisesRegex(kit.esptool.FatalError, "overlapping address") as error:
+                portable.transfer(self.stub, 0x3a0000, FF*4096)
+            self.assertIn("locked", error.exception.__notes__[0])
+            self.assertIn("cleanup failed", diagnostic.getvalue())
+        self.assertFalse(self.uart.starts)
+
+    def test_writer_guard(self):
+        u = self.uart
+        for failure in ("timeout", "rom", "identity", "closed", "port"):
+            u.failure = failure
+            u.is_open = failure != "closed"
+            u.identity = b"second" if failure == "identity" else b"sample"
+            with self.assertRaises((ValueError, kit.esptool.FatalError)):
+                portable.sync_writer(self.stub, object() if failure == "port" else u, b"sample")
+        self.assertFalse(u.starts)
+
+    def test_dispatch(self):
+        new = kit.verify(kit.KIT)
+        source = r.OUTPUT / p.BLANK
+        old = portable.payloads(source, kit.portable_manifest(p.manifest(p.BLANK, writes=True)))
+        u = self.uart
+
+        def program(a, b, data):
+            portable.sync_writer(self.stub, u, b"sample")
+            portable.transfer(self.stub, a, data)
+
+        for failure in ("serial", "block", None):
+            u.failure, u.starts, u.sent, u.syncs = failure, [], 0, 0
+            u.media = portable.layout(old)
+            u.media[0xd000:0xd020] = portable.active_record()
+            execute = portable.prepare_execution(
+                "update", new, previous=old, running=0, trial=True, backup=True, compatible=True,
+                port=u.port, model="TULIP4_R11", program=program,
+                observe=lambda: ([u.port], dict(portable.REQUIRED, model="TULIP4_R11", identity=u.identity)),
+                read=lambda a,n: u.media[a:a+n], matches=lambda a,d: u.media[a:a+len(d)] == d,
+                fingerprint=lambda: portable.sha(u.media))
+            if failure:
+                with self.assertRaisesRegex((OSError, kit.esptool.FatalError), failure+" failure"):
+                    execute(requested=True)
+                self.assertEqual((u.starts, u.sent), ([0x3a0000], 1))
+                self.assertEqual(u.media[0xe000:0xf000], FF*4096)
+            else:
+                execute(requested=True)
+                self.assertEqual((u.starts, u.syncs), ([0x3a0000, 0xe000], 2))
+                self.assertEqual(u.media[0xe000:0xf000], portable.TRIAL)
+            self.assertNotIn("WRITE_FLASH_ATTEMPTS", vars(ResidentStub))
+
+
 class ExecutionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -532,8 +685,9 @@ class ExecutionTests(unittest.TestCase):
         rom.get_crystal_freq.return_value = 40
         rom.flash_type.return_value = 1
         rom._get_efuse_flash_voltage.return_value = "3.3V"
-        stub = Mock(spec_set=["WRITE_FLASH_ATTEMPTS", "flash_set_parameters", "_port", "IS_STUB", "read_mac", "read_flash", "flash_md5sum", "flash_id"])
-        stub.IS_STUB = True
+        stub = Mock(spec_set=["sync", "sync_stub_detected", "STUB_CLASS", "WRITE_FLASH_ATTEMPTS", "flash_set_parameters", "_port", "IS_STUB", "read_mac", "read_flash", "flash_md5sum", "flash_id"])
+        stub.STUB_CLASS = kit.ESP32S3StubLoader
+        stub.sync_stub_detected = stub.IS_STUB = True
         stub.read_mac.return_value = b"sample"
         stub.flash_id.return_value = 0x3980c2
         stub.read_flash.side_effect = lambda a,n: self.media[a:a+n]
@@ -571,11 +725,16 @@ class ExecutionTests(unittest.TestCase):
             request = ("update", self.new, dict(self.conditions, trial=True), False)
             with patch.object(kit.esptool, "main", side_effect=write):
                 portable._session(*args, True, True, None, b"sample", request)
+            self.assertEqual(stub.sync.call_count, len(calls))
             self.assertEqual(calls[-1], 0xe000)
             self.assertEqual(self.media[0xe000:0xf000], portable.TRIAL)
             self.seed(0)
-            with patch.object(kit.esptool, "main", side_effect=OSError) as failed, self.assertRaises(OSError):
+            uart.close.side_effect = OSError("port close")
+            with patch.object(kit.esptool, "main", side_effect=OSError("initial")) as failed, \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(OSError, "initial") as error:
                 portable._session(*args, True, True, None, b"sample", request)
+            self.assertIn("port close", error.exception.__notes__[0])
+            uart.close.side_effect = None
             failed.assert_called_once()
             self.assertEqual(self.media[0xe000:0xf000], FF*4096)
             rom.get_security_info.return_value["flags"] = 1

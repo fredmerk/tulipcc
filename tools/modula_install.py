@@ -2,14 +2,15 @@
 """Modula TULIP4_R11 kit checks, manual ROM inspection and explicit programming."""
 import argparse
 import contextlib
-import io
-import tempfile
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
 import struct
 import sys
+import tempfile
+import traceback
 import zlib
 from types import MappingProxyType
 
@@ -297,16 +298,55 @@ def ota_records(raw):
     return records, max(valid)[1] if valid else None
 
 
+def sync_writer(stub, uart, identity):
+    # no_reset_no_sync skips connection. main() still calls run_stub(), which
+    # needs fresh stub sync replies to reuse the resident code without upload.
+    check(stub.IS_STUB and stub._port is uart and uart.is_open and
+          not uart.dtr and not uart.rts, "lost programming link")
+    stub.sync()
+    check(stub.sync_stub_detected and bytes(stub.read_mac()) == identity,
+          "lost programming stub or target")
+
+
+@contextlib.contextmanager
+def transfer_file(data):
+    # IDF Python 3.11 on Windows. Early errors in esptool.main (before its
+    # operation finally) can retain the open input through traceback frames.
+    stream = tempfile.NamedTemporaryFile(suffix=".bin", delete=False)
+    path = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        yield path
+    except BaseException as primary:
+        try:
+            # 4.14.0 opens addr_filename in argparse. Close only this input
+            # if startup failed before esptool reached its own close loop.
+            for frame, _ in traceback.walk_tb(primary.__traceback__):
+                if frame.f_globals.get("__name__") == "esptool" and frame.f_code.co_name == "main":
+                    args = frame.f_locals.get("args")
+                    for _, handle in getattr(args, "addr_filename", ()):
+                        if handle.name == str(path) and not handle.closed:
+                            handle.close()
+            path.unlink(missing_ok=True)
+        except Exception as cleanup:
+            primary.add_note(f"Temporary transfer file cleanup failed: {cleanup}")
+            print(f"Transfer cleanup failed: {cleanup}", file=sys.stderr)
+        raise
+    else:
+        path.unlink(missing_ok=True)
+
+
 def transfer(stub, start, data):
     import esptool
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "span.bin"
-        path.write_bytes(data)
+    with transfer_file(data) as path:
         out = io.StringIO()
-        # esptool 4.14.0 retries individual blocks independently of images.
-        # Limit both in this single-session CLI and restore the library default.
+        # run_stub returns a new wrapper on the same UART. Instance limits
+        # alone do not constrain that wrapper's image-level retries.
+        cls = stub.STUB_CLASS
+        previous = vars(cls).get("WRITE_FLASH_ATTEMPTS")
         attempts = esptool.loader.WRITE_BLOCK_ATTEMPTS
-        esptool.loader.WRITE_BLOCK_ATTEMPTS = 1
+        cls.WRITE_FLASH_ATTEMPTS = esptool.loader.WRITE_BLOCK_ATTEMPTS = 1
         try:
             with contextlib.redirect_stdout(out):
                 esptool.main(["--chip", "esp32s3", "--port", stub._port.port, "--baud", "115200",
@@ -316,6 +356,10 @@ def transfer(stub, start, data):
                               hex(start), str(path)], esp=stub)
         finally:
             esptool.loader.WRITE_BLOCK_ATTEMPTS = attempts
+            if previous is None:
+                del cls.WRITE_FLASH_ATTEMPTS
+            else:
+                cls.WRITE_FLASH_ATTEMPTS = previous
         check("Hash of data verified." in out.getvalue() and
               "Staying in flasher stub." in out.getvalue(), "transfer incomplete")
 
@@ -403,6 +447,7 @@ def _session(port, model, rank1, ready, ram, visit, expected_id, write_request):
             def program(a, b, data):
                 check(0 <= a < b <= SIZE and a % SECTOR == b % SECTOR == 0 and
                       len(data) == b-a, "invalid programming range")
+                sync_writer(stub, uart, identity)
                 stub.WRITE_FLASH_ATTEMPTS = 1
                 if data.count(255) == len(data):
                     stub.erase_region(a, len(data))
@@ -423,7 +468,14 @@ def _session(port, model, rank1, ready, ram, visit, expected_id, write_request):
             print("Verified. No reset requested.")
         stable()
     finally:
-        uart.close()
+        primary = sys.exc_info()[1]
+        try:
+            uart.close()
+        except OSError as cleanup:
+            if primary is None:
+                raise
+            primary.add_note(f"Serial close failed: {cleanup}")
+            print(f"Serial close failed: {cleanup}", file=sys.stderr)
 
 
 def inspect_device(read, matches, images):
