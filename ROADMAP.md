@@ -6,7 +6,7 @@ One product, one permanent main branch, short-lived task branches and reviewed i
 
 TULIP4_R11 (ESP32-S3) is the product and real-time design reference. Native Windows x86-64 is a supported release target and the rapid development simulator. **Both require acceptance.** This roadmap owns scope and dependencies. GitHub issues specify execution. [GOVERNANCE-001](docs/GOVERNANCE_001_RESULTS.md) is the documentation review before further musical features.
 
-Use standard C, existing bounded services and serialized ownership. Both native targets boot without embedded MicroPython or TinyCC. Host CPython remains build and test tooling. Instruments define musical policy and use the [public AMY boundary](docs/INSTRUMENTS.md). Keep driver waits, storage and unbounded work out of rendering.
+Use standard C, existing bounded services and serialized ownership. Both native targets boot without embedded MicroPython or TinyCC. Host CPython remains build and test tooling. Instruments define musical policy and use the [public AMY boundary](docs/INSTRUMENTS.md). Keep driver waits, storage and unbounded work out of rendering. The [private contract](#private-100-contract) governs private acceptance and takes precedence over the earlier qualification plans below.
 
 **1.0.0 feature freeze, 29 December 2026.** [Decision](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191622460) for both targets. The [001–128 UI change](https://github.com/fredmerk/tulipcc/issues/30#issuecomment-8191731893) and [#35][audit-music] are accepted changes. Continue fixes, stabilization, qualification, installation, recovery, tests, documentation and packaging. Scope additions require owner approval.
 
@@ -27,28 +27,41 @@ on channel 1. The unit-specific backup waiver gives no general data retention ev
 Generic hardware installation, backed-up updates and recovery after
 interruption or failed first boot still require qualification.
 
-### 1.0.0 decision after OTA1
+### Private 1.0.0 contract
 
-- Credit the known board's standalone install, return to Tulip and nominal
-  update, NOJU play and the [RC2 results](docs/RELEASE_RC2_001_RESULTS.md)
-  (Full 24/24 and timed sessions on both targets). Keep #40 accepted within
-  its limits. Apply the [selection rule](docs/WINDOWS.md#validation-profiles)
-  to the remaining evidence. No routine repeat of endurance or broad QA.
-- Ask Fred to confirm supported Windows endpoints, R11 USB/TRS devices
-  and representative upgrade and recovery configurations first. Retain
-  existing requirements until any narrowing receives explicit review.
-- Close functional B3C including the isolated short note review, then B4
-  transport under load and B5 combined startup, faults and safe shutdown.
-  Keep production audio gated. Reconcile preset failure, pending UI, bank
-  isolation and combined-load evidence against the checklist on both targets.
-  Qualify remaining supported Windows device transitions.
-- Keep #13 open for generic installation, backed-up migration and physical
-  recovery. Group outstanding hardware checks on a recoverable candidate
-  where compatible. Keep interruption and failed first boot distinct.
-- Verify reproducible final artifacts, compatibility and remaining evidence
-  before human sign-off. Distribution stays suspended. Ask Fred which source
-  and binary formats to ship before resolving package-specific gaps under
-  #54 below. No format is dropped by this review.
+Fred approved this scope on 2027-01-01. One active NOJU on both targets.
+Private acceptance and public distribution are separate decisions.
+
+- **Reference systems.** Development TULIP4_R11 with its rank 1 display
+  and touch, one TRS or USB KeyStep input at a time. Native Windows x86-64
+  on the [documented setup](docs/RELEASE_RC2_001_RESULTS.md#devices-and-scope)
+  with Discrete 4 playback, Live closed and one KeyStep. Startup probes
+  for alternate endpoints do not establish sustained use.
+- **Functional checks in order.** B3C audio continuity and software timing,
+  B4 input ownership, loss and release under play, B5 supervised standalone
+  startup, persistent presets and MIDI preferences, fault containment and
+  clean Hold STOP. Reuse [fault simulations](docs/R11_RUNTIME_001_RESULTS.md),
+  [RC2](docs/RELEASE_RC2_001_RESULTS.md) including Full 24/24 and both
+  timed sessions, #40, #36 and [OTA1](docs/R11_RECOVERY_001.md#supervised-ota1-result).
+  Investigate concrete recurrence or critical defects. Apply the
+  [selection rule](docs/WINDOWS.md#validation-profiles).
+- **Production.** Use Windows Release and R11 Writes with normal native
+  audio, Direct PSRAM, supervision and rollback. No validation workload.
+  Require verified recovery means on this unit, compatible records, clean
+  pinned builds, identities and hashes, candidate checks and final human
+  review. For this one authorised update only, Fred waives current user
+  data retention. This supplies no backup evidence and changes no installer
+  rule. Protect calibration, hardware data, eFuses and the valid fallback.
+- **Deferred.** Keep #13 open for generic installation, exhaustive legacy
+  migration, interrupted programming, forced boot failure and further
+  physical rollback and Tulip restoration. Additional peripherals, complex
+  multi-input switching, unavailable Windows configurations, public packages
+  and redistribution clearance are outside private acceptance. External
+  measurements remain P3. Preserve recovery mechanisms and applicable licence
+  obligations. Public distribution remains suspended under #54.
+
+The milestones and audit tables below retain historical evidence and the
+broader public review scope. They add no private gates beyond this contract.
 
 ### LICENSE-SIMPLIFY-001
 
@@ -134,7 +147,7 @@ No change to the freeze, #26 schedule or release authorization.
 
 **[Fred approved internal RC2 preparation](https://github.com/fredmerk/tulipcc/issues/37#issuecomment-8253822728) for [#38](https://github.com/fredmerk/tulipcc/issues/38).** Limit qualification to the known TULIP4_R11 with its display, touch, TRS and USB KeyStep, and documented native Windows x86-64 audio/MIDI configurations. Record actual devices and drivers. Keep the feature freeze and #26 in 1.0.1. The audit below used clean f6f17a1f0541 (0.0.0-dev). RC2 is an internal lot name. Public 1.0.0 remains blocked on both targets.
 
-Early functional B4/B5 exercises are approved within this scope during qualification. B3C remains incomplete. Review the remaining functional risks below within the supported configuration. Keep #13 open for recovery and #32 as RC1 evidence. [#29 closed on RC2 Writes](https://github.com/fredmerk/tulipcc/issues/29#issuecomment-8257198100) after a physical TRS stop with USB-KEY empty. No hardware activation follows from this decision.
+Historical #42 assessment before the private scope decision. Early functional B4/B5 exercises are approved within this scope during qualification. B3C remains incomplete. Review the remaining functional risks below within the supported configuration. Keep #13 open for recovery and #32 as RC1 evidence. [#29 closed on RC2 Writes](https://github.com/fredmerk/tulipcc/issues/29#issuecomment-8257198100) after a physical TRS stop with USB-KEY empty. No hardware activation follows from this decision.
 
 [RC2 evidence](docs/RELEASE_RC2_001_RESULTS.md) includes Full 24/24, 73 minutes on the known R11 and at least 60 minutes of Windows play with Live closed. Reuse them. **Historical Windows incident** [#39](docs/RELEASE_RC2_001_RESULTS.md#audio-interruption-before-timed-play) records lost audio followed by an AMY event pool abort during a separate run involving Live. [WINDOWS-AUDIO-001](docs/WINDOWS_AUDIO_001_RESULTS.md) demonstrates the stalled-render mechanism and tests a controlled exit. Fred lifted this blocker in #40 with the physical cause and real restart unverified. The successful session qualifies only the observed configuration. Keep Xtensa incidents as debt only with reproducible clean builds. Investigate recurrence or inconsistent outputs before proceeding. Preserve compatible backups, check both artifacts and retain all public gates below.
 
@@ -178,9 +191,9 @@ The #13 [first trial](docs/R11_RECOVERY_001.md#first-ota-trial) needs separate
 selection approval and a current verified backup. It is outside the following
 same-slot procedure.
 
-Only for an authorized app update on the unchanged known R11 ([#34][audit-cold], [#35][audit-write]). Finish writes, perform Hold STOP and maintain stable power and cables. Confirm identity, flash geometry, security state, independent ROM access, verified backups and recovery tools. Compare boot prefix and table with the reference and validate both OTA records, CRCs, state and selection each time. The last verified selection after #13 is **OTA1**. Recheck both slots and the running application before any change. Preserve OTA0 as fallback.
+For an authorised app update on the known R11, finish writes, Hold STOP and maintain stable power. Verify identity, geometry, security, independent ROM recovery, backup status and tools. Check loader, table, both full OTA records, running app and both slots. Preserve the confirmed running slot as fallback. Apply the [private contract](#private-100-contract) to this operation.
 
-Verify the exact build, target, profile, image integrity, hash, size and sector-rounded erase bounds inside the selected partition. Write only the application. Preserve the other slot, NVS, files, preferences, OTA metadata and GT911. Verify transfer, read back the entire written range including FF padding and recheck the unchanged boot/table/OTA prefix before any separately authorized start. No routine new 32 MiB backup or full reread. Stop on any divergence and return to detailed preflight. Exclude initial installation, recovery, hardware or layout changes and end-user procedures.
+Verify target, profile, revision, image integrity, hash and sector bounds. Write only the inactive application. Read back all written bytes including padding and recheck the fallback and boot chain before selecting the trial through its own OTA sector. Preserve the other record, NVS, files, preferences and GT911. Verify selection and automatic confirmation after authorised startup. Stop on any divergence. Exclude initial installation and layout changes.
 
 [audit-rc]: https://github.com/fredmerk/tulipcc/issues/32#issuecomment-8194382548
 [audit-owner]: https://github.com/fredmerk/tulipcc/issues/32#issuecomment-8195871881
@@ -199,20 +212,20 @@ Verify the exact build, target, profile, image integrity, hash, size and sector-
 
 Owner decision, 2026-12-29. The product reference is a stage instrument, not a feature demonstration: audio and MIDI take priority over display, touch, preset operations and storage. A delayed non-musical operation is acceptable when its state is visible and musical behavior remains correct. A crash, stuck note, lost musical input within the supported workload, false Save acknowledgement or audible interruption attributable to a secondary operation is a release blocker. Do not add features merely to complete the roadmap.
 
-The following three objectives are sequential. Only Objective 1 is active. The detailed release gates below remain authoritative; this section groups them into product decisions, not a replacement qualification plan. An issue or a passing offline test does not authorize the next objective, hardware activation, integration or release.
+Only Objective 1 is active. Apply the [private contract](#private-100-contract) first. Hardware activation, integration and distribution require separate approval.
 
 #### Objective 1 — Modula 1.0.0: a trustworthy NOJU instrument (active)
 
 **Scope:** Retain the accepted preset behavior from [#30](https://github.com/fredmerk/tulipcc/issues/30), including the separately approved Writes path, and complete the existing 1.0.0 release contract on native Windows and TULIP4_R11. Do not add another instrument or begin the modularity review now.
 
-Acceptance checklist:
+Product checklist and broader public evidence, subject to the [private contract](#private-100-contract) for this candidate.
 
 - [ ] **Presets — functional contract:** selection, live recall, Program Change, edit indication, Save, Reset and restart behave as documented. Factory 001–064 stays read-only and User 065–128 writable. Local selection and MIDI Program Change show the requested EMPTY or INVALID position, play original Init and preserve the remembered selection. Reject malformed requests without changing sound. Reset strictly reloads the acknowledged sound. Startup has separate recovery rules. No false success, silent data loss or partial publication on rejected/interrupted operations.
 - [ ] **Presets — predictable UX:** while a load is pending, disable/grey the relevant controls as specified in #30; ignore rather than accumulate repeated LVGL preset-navigation events during the load. Acknowledged selection, visible pending state and actual audible sound remain consistent. Preserve the accepted MIDI Program Change and live musical continuity contracts; do not conflate the UI event policy with a change to MIDI ingress semantics.
 - [ ] **Presets — reusable service:** the shared host owns navigation/selection coordination, persistence, record identity and structural validation; the instrument owns its musical payload, schema and validation. Demonstrate via an existing host fixture or minimal test descriptor with a different ID/schema that the same service works without NOJU-specific logic or duplicated persistence. Reject incompatible records and isolate banks. Document the instrument-facing contract. No second musical instrument or new framework is required for this proof.
 - [ ] **Audio/MIDI priority:** matched combined-load measurements cover held chords, sustain, fresh notes and releases, Program Change, touch and slow/failed storage. Meet existing target-specific deadlines and documented operating envelope; no attributable audible gap, stuck note, unexpected retrigger, unacknowledged loss or render-path blocking I/O. Record worst observed time against the block period, queue peaks/loss, memory and before/after evidence. PANIC remains immediately available.
 - [x] **Timed musical sessions:** [RC2 evidence](docs/RELEASE_RC2_001_RESULTS.md) covers at least 60 minutes per target with live changes, controls, MIDI, Save and restart. Require no crashes, stuck notes, unintended sound changes or unusable UI on supported configurations. The separate Windows abort was addressed and accepted in #40. Retain formal physical qualification.
-- [ ] **Release gate:** the [selected evidence](docs/WINDOWS.md#validation-profiles) and formal M4 prerequisites are satisfied, including B3C → B4 → B5, #13 standalone installation/recovery, supported Windows endpoints, both clean builds, compatibility, provenance/licensing and explicit owner sign-off. No unresolved release-blocking defects. Reuse applicable evidence; do not rerun unchanged campaigns without justification.
+- [ ] **Private acceptance** requires the [private contract](#private-100-contract) and final human review. Public gates remain separate.
 
 **Exit:** owner accepts the documented candidate on both targets and separately authorizes VERSION/tag/distribution as appropriate. Preserve the accepted 1.0.0 reference. Clear blockers only; defer non-blocking enhancements and speculative optimizations.
 
@@ -264,19 +277,19 @@ Run the same musical checks on Windows with mouse, audio and physical MIDI, then
 ### Release dependencies
 
 1. Keep offline preparation separate from hardware activation. Close **B3C → B4 → B5** in order. B3C uses functional R11 evidence and software timing only. B4 adds supported USB and MIDI ownership. B5 combines normal startup, supervision, failure recovery and confirmed shutdown. Verify the integrated UI fault response before production audio. The [supervised R11 path](#supervised-r11-play) may exercise limited integration earlier without closing any milestone. Flashing and activation each require separate explicit approval.
-2. [R11-NATIVE-001 #13](https://github.com/fredmerk/tulipcc/issues/13) remains a **release prerequisite**. The [installation audit](docs/R11_NATIVE_001_RESULTS.md) was accepted in #13. [Offline package evidence](docs/R11_NATIVE_002_RESULTS.md) was integrated in #22. Credit [#34][audit-restore] for the tested unit. Require release evidence for standalone installation without a preinstalled Tulip app or filesystem image, as well as backed-up upgrades, failed boot, interrupted installation, data recovery and rollback on approved configurations. Include the persistent GT911 configuration in the Tulip recovery plan. Restoring the ESP flash alone does not restore the controller.
-3. Complete the [detailed release gates](#required-milestones-and-dependencies), including Windows endpoint and driver tests, both target artifacts, pre-tag stabilization, compatibility evidence and licensing. The [current inventory passes](docs/B3C_RESUME_001_RESULTS.md#offline-verification). Preserve historical PNG failures and unresolved Xtensa incidents. No issue assignment authorizes hardware, release or deployment.
+2. For [#13](https://github.com/fredmerk/tulipcc/issues/13) retain verified standalone operation and recovery means under the [private contract](#private-100-contract). Public qualification includes failed boot, interrupted installation, migration and physical rollback. Preserve independent GT911 recovery.
+3. Apply the [detailed release gates](#required-milestones-and-dependencies) within the approved scope. Preserve historical PNG findings and Xtensa incident evidence.
 4. [Owner decisions for 1.0.0](https://github.com/fredmerk/tulipcc/issues/14#issuecomment-8126692203) require an immediately accessible, transport-independent PANIC and 16 original factory sounds in slots 0–15. Reserve 16–63 for future factory sounds. PANIC fences older input, clears held notes and sustain, silences voices including tails, preserves the preset, channel and assignment, and accepts a fresh note immediately. Additional instruments, legacy ports and optional acceleration are outside the release minimum.
 
 ### Supervised R11 play
 
-[Issue #28 audit](docs/R11_PLAYABLE_001_RESULTS.md) led to the [#29 offline candidate](docs/R11_PLAYABLE_002_RESULTS.md) for the known development R11. The experiment combines limited B4 input and B5 supervision before formal B3C acceptance. The [#30 experiment](docs/R11_PLAYABLE_003_RESULTS.md) adds MIDI TRS and READY/LOADING navigation. Drop ordinary touch input at the source while loading and wait for release before rearming. Preserve PANIC and Hold STOP. Supervised Writes has run on the development unit with direct GT911 coordinates at 1024 × 600, rank 1. [#30][audit-presets] is accepted. [#29](https://github.com/fredmerk/tulipcc/issues/29#issuecomment-8257198100) is complete. Keep production audio off and external services inactive by default. Only the #13 Writes candidate enables startup confirmation.
+[Issue #28 audit](docs/R11_PLAYABLE_001_RESULTS.md) led to the [#29 offline candidate](docs/R11_PLAYABLE_002_RESULTS.md) for the known development R11. The experiment combines limited B4 input and B5 supervision before formal B3C acceptance. The [#30 experiment](docs/R11_PLAYABLE_003_RESULTS.md) adds MIDI TRS and READY/LOADING navigation. Drop ordinary touch input at the source while loading and wait for release before rearming. Preserve PANIC and Hold STOP. Supervised Writes has run on the development unit with direct GT911 coordinates at 1024 × 600, rank 1. [#30][audit-presets] is accepted. [#29](https://github.com/fredmerk/tulipcc/issues/29#issuecomment-8257198100) is complete. The private production configuration retains Writes startup confirmation. The default development build keeps audio off.
 
-1. Review the offline evidence for the shared NOJU owner, Direct PSRAM display, MIDI admission, PANIC, local stop, recovery and blocked Save. Reuse the RC2 Writes evidence for #29. Keep Writes limited to explicitly approved, backed-up trials.
-2. Admit one input only. Follow [#36][audit-pref] for remembered input, late USB attachment and explicit Unassigned. Credit the RC2 TRS Hold STOP with USB-KEY empty. Require verified power and independent ROM recovery, loss fencing, safe silence, confirmed release or retention, and protection of Tulip and user files. Qualify flash interference and interrupted writes before production. A volatile bring-up cannot count as a successful Save trial.
-3. Review the exact candidate and recovery evidence before any device work. Require separate permission for hardware access, app write and runtime activation including the intended writes and restarts. Only after the essential preflight may the owner play freely without a PC, UART script or periodic readings. Stop on unsafe behavior. Review observations as development evidence only.
+1. Reuse RC2 Writes, the shared owner, UI, storage and fault evidence within the [private contract](#private-100-contract).
+2. Admit one input only. Follow [#36][audit-pref] for remembered input, late USB attachment and explicit Unassigned. Credit the RC2 TRS Hold STOP with USB-KEY empty. Require verified power and independent ROM recovery, loss fencing, safe silence, confirmed release or retention, and protection of Tulip and user files. Retain physical interruption qualification for public review. A volatile bring-up cannot count as a successful Save trial.
+3. Review the exact candidate and recovery evidence before any device work. Require separate permission for hardware access, app write and runtime activation including the intended writes and restarts. Only after the essential preflight may the owner play freely without a PC, UART script or periodic readings. Stop on unsafe behavior. Record the exact scope of observations.
 
-Keep formal acceptance in order. B3C requires functional board checks and software traces, B4 full transport qualification and B5 normal combined operation. Preserve verified backups and independent recovery for the lab. [#13](https://github.com/fredmerk/tulipcc/issues/13) remains a separate release prerequisite. Neither [#22 package](docs/R11_NATIVE_002_RESULTS.md) is a playable image. [#27](https://github.com/fredmerk/tulipcc/pull/27) remains independent and [#26](https://github.com/fredmerk/tulipcc/issues/26) deferred.
+Apply B3C, B4 and B5 in order within the [private contract](#private-100-contract). Keep #26 deferred.
 
 ### Evidence and workflow
 
@@ -414,7 +427,7 @@ Complete with human acceptance. Native Windows x86-64 and ESP32-S3 TULIP4_R11 bu
 
 ## M4 — Modula 1.0.0 (native Windows and TULIP4_R11)
 
-Release one product version for both targets. Apply the [playable contract](#playable-behavior-required-on-both-targets) to NOJU using the static module API, serialized control ownership and responsive LVGL interface. The following milestones retain detailed acceptance evidence and outstanding checks.
+Apply the [playable contract](#playable-behavior-required-on-both-targets) on both targets. The detailed list below records the broader public requirements and supporting evidence. For private acceptance use only the [private contract](#private-100-contract).
 
 ### Required milestones and dependencies
 

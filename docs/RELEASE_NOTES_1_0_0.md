@@ -1,6 +1,6 @@
 # Modula 1.0.0 | draft release notes
 
-Private preparation only. Both packages identify as **0.0.0-dev** with the exact build revision in manifest.json. No stable version or public download has been issued.
+Private 1.0.0 candidate under the [approved scope](../ROADMAP.md#private-100-contract). Earlier preview manifests identify 0.0.0-dev. No public download or tag.
 
 - Play NOJU with the accepted FAST24 (09 B) sound, live Noise from 0 to
   5%, sustain, live controls, preset search, Program Change and PANIC.

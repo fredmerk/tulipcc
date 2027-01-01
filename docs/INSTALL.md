@@ -1,6 +1,6 @@
 # Modula for musicians | installation and recovery
 
-**Private preview, 0.0.0-dev. Distribution is on hold.** These steps describe
+**Private 1.0.0 candidate. Distribution is on hold.** See the [approved scope](../ROADMAP.md#private-100-contract). These steps describe
 the intended packages. Check the published SHA-256 for your exact ZIP before
 use (`Get-FileHash .\file.zip -Algorithm SHA256` in PowerShell). Extract into
 a new folder. Compare the file sizes and hashes against manifest.json.

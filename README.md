@@ -133,7 +133,7 @@ Stock boards may differ. Hardware qualification is ongoing and the default devel
 
 ### Installation and risks
 
-Current app-only board tests use a prepared lab device. [Standalone installation](https://github.com/fredmerk/tulipcc/issues/13) and verified recovery remain required before release.
+[Private 1.0.0](ROADMAP.md#private-100-contract) covers the prepared development unit. [Generic installation and recovery](https://github.com/fredmerk/tulipcc/issues/13) remain open for public qualification.
 
 Firmware flashing can erase user data or leave the device unable to boot.
 Development flashing requires a verified backup, a compatible R11 and a
