@@ -220,7 +220,7 @@ the cause of the reported compiler crashes.
 
 ## R11 hardware qualification and activation
 
-[Supervised NOJU development accepted](B3C_RESUME_001_RESULTS.md#supervised-r11-session-2026-12-28). Compare the quiet Init note against a level reference before considering gain changes. Preserve the one busy edit, retry and capture gap. Use one synchronized campaign on the installed firmware for the redraw, PANIC and timing checks below, including the observed 223.864/104.855/2.092 ms handler/flush/writeback peaks. Include scratch and fault windows only with specific approval.
+[Supervised NOJU development accepted](B3C_RESUME_001_RESULTS.md#supervised-r11-session-2026-12-28). Compare the quiet Init note against a level reference before considering gain changes. Preserve the one busy edit, retry and capture gap. Use on-board traces and operator observations for redraw, PANIC and software timing checks, including the observed 223.864/104.855/2.092 ms handler/flush/writeback peaks. Include scratch and fault windows only with specific approval.
 
 The tested Direct PSRAM R11 configuration has conditional development
 acceptance. Stage 2D background-only bounce is the validated development
@@ -228,11 +228,11 @@ fallback and the native scanout default. The following items remain open.
 
 | Deferred item | Remaining evidence or decision |
 | --- | --- |
-| Physical LCD and I2S continuity | Check physical output through sustained and stress loads, including approved flash activity. Verify decoded I2S clocks, samples and post-fault silence, and LCD line/frame continuity and physical touch-to-visible response. Callback counts, listening and software timing are development evidence. |
-| Interrupt timing and display tails | Establish absolute interrupt service latency and actual interrupt masking duration. Explain or bound the 670.946 ms LVGL handler, 101.570 ms flush and 95.224 ms cache API peaks. The 670.946 ms peak shares a reporting window with the first scratch operation. Exact overlap is unknown. The latter two lifetime maxima appeared in separate report windows more than four minutes after the last scratch operation. |
-| Isolated Reference short note | Retain the report as unresolved. The later observed workloads with active notes had no reported recurrence. A future synchronized note and wire capture can support disposition. |
-| **Major: runtime UI faults and owner response** | [#23 offline evidence](R11_RUNTIME_001_RESULTS.md) covers first-fault notification, cooperative audio stop, release and retention. Qualify actual panel and touch shutdown, I2S silence, failed release and late callbacks on the production path before activation. |
-| Full qualification and production audio activation | Agree on the supported R11 operating envelope and close its physical, fault-handling and timing gates. Obtain separate approval for activation. Keep production audio OFF and keep MIDI, USB host, AMY file hooks and OTA confirmation inactive in the meantime. |
+| **P3 — optional external measurements** | Unmeasured, low priority. No 1.0.0 gate or prerequisite for B3C → B4 → B5, activation review or distribution. If useful later, use an oscilloscope, logic analyzer or optical setup to characterize I2S clocks, samples and residual output after faults, LCD line/frame continuity, touch-to-visible and input-to-sound latency, interrupt masking and absolute interrupt latency. No measurement campaign scheduled. |
+| Software timing and display tails | Review the impact of the 670.946 ms LVGL handler, 101.570 ms flush and 95.224 ms cache API peaks. The 670.946 ms peak shares a reporting window with the first scratch operation. Exact overlap is unknown. The latter two lifetime maxima appeared in separate report windows more than four minutes after the last scratch operation. |
+| Isolated Reference short note | Retain the report as unresolved. The later observed workloads with active notes had no reported recurrence. Review listening and software evidence. A wire capture is optional. |
+| **Major: runtime UI faults and owner response** | [#23 offline evidence](R11_RUNTIME_001_RESULTS.md) covers first-fault notification, cooperative audio stop, release and retention. Qualify actual panel and touch shutdown, audible silence and software stop state, failed release and late callbacks on the production path before activation. |
+| Full qualification and production audio activation | Agree on the supported R11 operating envelope and close its functional hardware, fault-handling and software timing gates. Obtain separate approval for activation. Keep production audio OFF and keep MIDI, USB host, AMY file hooks and OTA confirmation inactive in the meantime. |
 
 [B3C validation and consolidation](M1_012B3C2C_VALIDATION.md#conditional-development-acceptance-and-consolidation-review)
 
