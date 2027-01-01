@@ -72,7 +72,11 @@ def startup(work):
     for case in ("success psram nvs-full nvs-version system-missing user-corrupt "
                  "ui-failure-retained ui-failure-released ui-runtime").split():
         subprocess.run([exe, "startup", case], check=True)
-    for case in "service-failure new invalid aborted slot-mismatch boot-missing mark-failure valid".split():
+    for mode, count in (("missing", 8), ("writes", 6)):
+        for index in range(count):
+            subprocess.run([exe, mode, str(index)], check=True)
+    for case in ("service-failure new invalid aborted undefined slot-mismatch valid-mismatch "
+                 "boot-missing mark-failure valid state-missing state-error running-missing").split():
         subprocess.run([exe, case], check=True)
 
 

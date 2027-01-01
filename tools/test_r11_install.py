@@ -206,6 +206,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             self.run_cli("update", "--preview", "ota0", "--previous-kit", str(folder),
                          "--erase-user-data", success=False)
 
+    def test_execution_guard(self):
+        for mode in ("verify", "inspect", "install", "update", "recover"):
+            for option in ("--dry-run", "--execute", "--select-trial"):
+                self.run_cli(mode, option, success=False)
+        self.run_cli("install", "--preview", "blank", "--erase-user-data", "--execute", success=False)
+
     def test_invalid_manifest(self):
         self.addCleanup(self.path.write_bytes, self.raw)
         self.path.unlink()
@@ -378,6 +384,9 @@ class ExecutionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stale"):
             execute(requested=True)
         self.media[0xa32000] ^= 1
+        with self.assertRaisesRegex(ValueError, "stale"):
+            execute(requested=True)
+        execute = self.prepare()
         self.facts["identity"] = "two"
         with self.assertRaisesRegex(ValueError, "device changed"):
             execute(requested=True)
@@ -455,6 +464,50 @@ class ExecutionTests(unittest.TestCase):
                                                **self.conditions)
             self.assertEqual(before, flash.ops)
 
+    def test_first_trial(self):
+        before = bytes(self.media)
+        ops = self.prepare(trial=True)(requested=True)
+        self.assertEqual(ops[-1], (p.OTA, "write", 0xe000, 0xf000))
+        self.assertEqual(self.media[0xe000:0xf000], portable.TRIAL)
+        self.assertEqual(self.media[:0xe000], before[:0xe000])
+        self.assertEqual(self.media[0xf000:0x3a0000], before[0xf000:0x3a0000])
+        self.assertEqual(self.media[0x730000:], before[0x730000:])
+        with self.assertRaises(ValueError):
+            self.prepare(trial=True)
+        self.seed(1)
+        with self.assertRaises(ValueError):
+            self.prepare(trial=True)
+        self.seed(0)
+        self.media[0x10000] ^= 1
+        with self.assertRaises(ValueError):
+            self.prepare(trial=True)
+
+    def test_trial_commit_barrier(self):
+        # Completed stage, no new app transfers. Even a false positive digest
+        # cannot authorize selection with a failed byte comparison.
+        self.prepare()(requested=True)
+        def matches(pos, data):
+            return self.media[pos:pos+len(data)] == data
+
+        program = Mock()
+        for bad in (0x3a0000, 0x3a0000+len(self.new[p.APP])-1, 0x10000, 0xd000):
+            def read(pos, count):
+                data = self.media[pos:pos+count]
+                if corrupt and pos <= bad < pos+count:
+                    data[bad-pos] ^= 1
+                return data
+
+            corrupt = False
+            execute = portable.prepare_execution("update", self.new, read=read, matches=matches,
+                                                 fingerprint=lambda: 1, program=program, trial=True,
+                                                 **self.options, **self.conditions)
+            corrupt = True
+            with self.assertRaisesRegex(ValueError, "readback"):
+                execute(requested=True)
+            program.assert_not_called()
+        ops = self.prepare(trial=True)(requested=True)
+        self.assertEqual(len(ops), 1)
+
     def test_manual_rom_only(self):
         import serial
         from esptool.targets import esp32s3
@@ -463,12 +516,12 @@ class ExecutionTests(unittest.TestCase):
             self.assertFalse(uart.rts or uart.dtr)
 
         uart = Mock(open=Mock(side_effect=inactive))
-        rom = Mock(spec_set=["flush_input", "sync", "sync_stub_detected", "get_security_info",
+        rom = Mock(spec_set=["secure_download_mode", "flush_input", "sync", "sync_stub_detected", "get_security_info",
                              "get_secure_boot_enabled", "get_flash_encryption_enabled", "read_reg",
                              "EFUSE_RD_REPEAT_DATA3_REG", "read_mac", "get_chip_description",
                              "get_psram_cap", "get_crystal_freq", "flash_type",
                              "_get_efuse_flash_voltage", "run_stub"])
-        rom.sync_stub_detected = False
+        rom.secure_download_mode = rom.sync_stub_detected = False
         rom.EFUSE_RD_REPEAT_DATA3_REG = 0
         rom.get_security_info.return_value = dict(chip_id=9, flags=0, flash_crypt_cnt=0)
         rom.get_secure_boot_enabled.return_value = rom.get_flash_encryption_enabled.return_value = False
@@ -479,7 +532,7 @@ class ExecutionTests(unittest.TestCase):
         rom.get_crystal_freq.return_value = 40
         rom.flash_type.return_value = 1
         rom._get_efuse_flash_voltage.return_value = "3.3V"
-        stub = Mock(spec_set=["IS_STUB", "read_mac", "read_flash", "flash_md5sum", "flash_id"])
+        stub = Mock(spec_set=["WRITE_FLASH_ATTEMPTS", "flash_set_parameters", "_port", "IS_STUB", "read_mac", "read_flash", "flash_md5sum", "flash_id"])
         stub.IS_STUB = True
         stub.read_mac.return_value = b"sample"
         stub.flash_id.return_value = 0x3980c2
@@ -499,11 +552,37 @@ class ExecutionTests(unittest.TestCase):
             uart.close.assert_called_once()
             for mode in ("inspect", "update", "recover"):
                 portable.read_only(*args, True, True, lambda *io: portable.diagnostic(mode, self.old, *io))
+            calls = []
+            stub._port = uart
+            def write(argv, esp):
+                self.assertIs(esp, stub)
+                self.assertEqual(esp.WRITE_FLASH_ATTEMPTS, 1)
+                self.assertEqual(kit.esptool.loader.WRITE_BLOCK_ATTEMPTS, 1)
+                self.assertEqual(argv[:-2], ["--chip", "esp32s3", "--port", "TEST", "--baud", "115200",
+                                             "--before", "no_reset_no_sync", "--after", "no_reset_stub",
+                                             "write_flash", "--flash_mode", "keep", "--flash_freq", "keep",
+                                             "--flash_size", "keep", "--compress", "--no-progress"])
+                pos = int(argv[-2], 16)
+                data = Path(argv[-1]).read_bytes()
+                calls.append(pos)
+                self.media[pos:pos+len(data)] = data
+                print("Hash of data verified. Staying in flasher stub.")
+
+            request = ("update", self.new, dict(self.conditions, trial=True), False)
+            with patch.object(kit.esptool, "main", side_effect=write):
+                portable._session(*args, True, True, None, b"sample", request)
+            self.assertEqual(calls[-1], 0xe000)
+            self.assertEqual(self.media[0xe000:0xf000], portable.TRIAL)
+            self.seed(0)
+            with patch.object(kit.esptool, "main", side_effect=OSError) as failed, self.assertRaises(OSError):
+                portable._session(*args, True, True, None, b"sample", request)
+            failed.assert_called_once()
+            self.assertEqual(self.media[0xe000:0xf000], FF*4096)
             rom.get_security_info.return_value["flags"] = 1
             with self.assertRaises(ValueError):
                 portable.read_only(*args, True, True, None)
-            self.assertEqual(rom.run_stub.call_count, 3)
-            self.assertEqual(uart.close.call_count, 5)
+            self.assertEqual(rom.run_stub.call_count, 5)
+            self.assertEqual(uart.close.call_count, 7)
 
     def test_diagnostics_never_write(self):
         a = portable.SLOTS[0][0]

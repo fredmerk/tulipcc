@@ -50,7 +50,7 @@ static void owner_midi_finish_settings(void) { midi_preferences_complete(&prefer
  * the host driver, engine, worker or LVGL with the mailbox locked. */
 static play_command command;
 enum { UNASSIGNED = -1, USB_PORT = 0, TRS_PORT = 1 };
-static bool running, stopping, stop_failed, present, trs_ready, host_started, ingress;
+static bool running, stopping, usb_failed, stop_failed, present, trs_ready, host_started, ingress;
 static uint32_t trs_token; // Main task only. The USB task sees only command.token.
 static uint8_t channel, desired;
 static uint32_t scan = 1;
@@ -96,6 +96,7 @@ play_command play_usb_command(void) {
 
 void play_usb_present(bool connected, bool failed) {
     mailbox_enter();
+    if (failed) usb_failed = true;
     if (connected && !present && running && !stopping && preferred_source == MIDI_R11_USB &&
         status.requested_port == UNASSIGNED && status.result != MODULA_MIDI_CHANGE_PENDING) {
         status.requested_port = USB_PORT;
@@ -372,6 +373,17 @@ static bool discard_input(void) {
     clear_sources();
     return true;
 }
+
+#ifdef MODULA_PLAY_WRITES
+// Startup owner only, before the first service pass. A missing external
+// keyboard or a preserved unreadable preference is not a service failure.
+bool play_services_ready(void) {
+    mailbox_enter();
+    bool ready = running && !stopping && trs_ready && host_started && !usb_failed;
+    mailbox_leave();
+    return ready && attached && worker_active;
+}
+#endif
 
 bool play_start(void) {
     if (!owner_started(host_started)) {

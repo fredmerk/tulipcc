@@ -371,6 +371,23 @@ int main(int argc, char **argv) {
     assert(argc >= 2);
     const char *scenario = argv[1];
 #ifdef MODULA_TEST_NATIVE_STARTUP
+    if (strcmp(scenario, "writes") == 0) {
+        extern esp_err_t native_accept_writes(bool, esp_err_t, bool);
+        assert(argc == 3);
+        int fault = atoi(argv[2]);
+        init_success();
+        report_all();
+        if (fault == 4) mark_result = ESP_FAIL;
+        if (fault == 5) image_state = ESP_OTA_IMG_VALID;
+        esp_err_t expected = fault == 2 ? ESP_ERR_NO_MEM :
+                             fault == 0 || fault == 5 ? ESP_OK : ESP_FAIL;
+        assert(native_accept_writes(fault != 1, fault == 2 ? ESP_ERR_NO_MEM : ESP_OK,
+                                    fault != 3) == expected);
+        assert(native_accept_writes(true, ESP_OK, true) == expected);
+        assert(mark_calls == (fault == 0 || fault == 4));
+        if (expected != ESP_OK) expect_failure(expected);
+        return 0;
+    }
     if (strcmp(scenario, "startup") == 0) {
         assert(argc == 3);
         test_startup(argv[2]);
@@ -425,10 +442,14 @@ int main(int argc, char **argv) {
         test_ota(ESP_OK, 0, 0, 0);
     } else if (strcmp(scenario, "valid") == 0) {
         image_state = ESP_OTA_IMG_VALID;
-        test_ota(ESP_OK, 1, 0, 0);
+        test_ota(ESP_OK, 1, 1, 0);
+    } else if (strcmp(scenario, "valid-mismatch") == 0) {
+        image_state = ESP_OTA_IMG_VALID;
+        boot = &other_slot;
+        test_ota(ESP_ERR_INVALID_STATE, 1, 1, 0);
     } else if (strcmp(scenario, "undefined") == 0) {
         image_state = ESP_OTA_IMG_UNDEFINED;
-        test_ota(ESP_OK, 1, 0, 0);
+        test_ota(ESP_ERR_INVALID_STATE, 1, 0, 0);
     } else if (strcmp(scenario, "state-missing") == 0) {
         state_result = ESP_ERR_NOT_FOUND;
         test_ota(state_result, 1, 0, 0);

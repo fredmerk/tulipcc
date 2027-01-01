@@ -103,8 +103,7 @@ static esp_err_t confirm_pending_image(void) {
     esp_ota_img_states_t state;
     esp_err_t err = esp_ota_get_state_partition(running, &state);
     if (err != ESP_OK) return err;
-    if (state == ESP_OTA_IMG_VALID || state == ESP_OTA_IMG_UNDEFINED) return ESP_OK;
-    if (state != ESP_OTA_IMG_PENDING_VERIFY) return ESP_ERR_INVALID_STATE;
+    if (state != ESP_OTA_IMG_VALID && state != ESP_OTA_IMG_PENDING_VERIFY) return ESP_ERR_INVALID_STATE;
 
     // IDF 5.4.1 updates the active otadata entry when marking an image valid.
     // Require the configured boot slot to be the one whose code is running.
@@ -112,7 +111,7 @@ static esp_err_t confirm_pending_image(void) {
     if (!boot || boot->type != running->type || boot->subtype != running->subtype ||
         boot->address != running->address || boot->size != running->size ||
         boot->flash_chip != running->flash_chip) return ESP_ERR_INVALID_STATE;
-    return esp_ota_mark_app_valid_cancel_rollback();
+    return state == ESP_OTA_IMG_VALID ? ESP_OK : esp_ota_mark_app_valid_cancel_rollback();
 }
 
 esp_err_t modula_platform_confirm_boot(void) {

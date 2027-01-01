@@ -24,6 +24,9 @@ void play_init(void);
 void play_panic(void);
 bool play_create_ui(void);
 bool play_start(void);
+#ifdef MODULA_PLAY_WRITES
+bool play_services_ready(void);
+#endif
 bool play_service(void);
 bool play_control_pending(void);
 #ifdef NOJU_SOUND_TRIAL

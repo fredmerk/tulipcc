@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT
-"""Modula TULIP4_R11 kit checks, manual ROM inspection and read-only previews."""
+"""Modula TULIP4_R11 kit checks, manual ROM inspection and explicit programming."""
 import argparse
+import contextlib
+import io
+import tempfile
 import hashlib
 import json
 from pathlib import Path
@@ -169,7 +172,7 @@ def layout(images):
 
 
 def active_record(sequence=1):
-    # Synthetic IDF VALID record for RAM examples only.
+    # Canonical IDF VALID record for fixtures and exact precondition checks.
     seq = struct.pack("<I", sequence)
     return seq + FF * 20 + struct.pack("<II", 2, zlib.crc32(seq, 0xffffffff))
 
@@ -180,14 +183,30 @@ def apply_range(media, start, end, data):
         media[start:end] = data
 
 
+# Output of IDF 5.4.1 esp_rewrite_ota_data(OTA_1), only for seq 1 VALID
+# and an erased second sector. See test_r11_ota.py for the SDK cross-check.
+TRIAL_SOURCE = "7778d20f35415c672863b8f28c98e7d847858f63a0fcfd3ea64738f3d991040b"
+TRIAL_TARGET = None  # Pinned after the clean candidate build.
+TRIAL = (bytes.fromhex("02000000") + FF*20 + bytes.fromhex("00000000 7437f655")).ljust(SECTOR, FF)
+
+
+def verify_bytes(read, start, data):
+    for offset in range(0, len(data), 0x40000):
+        part = data[offset:offset+0x40000]
+        check(read(start+offset, len(part)) == part, "readback failed, do not boot")
+
+
 def prepare_execution(mode, images, *, observe, port, model, read, matches, fingerprint,
                       program, **conditions):
-    """Freeze one checked plan. Only simulated writers are connected in this release."""
+    """Freeze one checked plan. Writers receive only the approved transfers."""
     ports, facts = observe()
     identity = facts.get("identity")
     target(ports, port, model, facts, identity)
     snapshot = fingerprint()
     regions, ops = plan(mode, images, read, matches, **conditions)
+    trial = conditions.get("trial", False)
+    if trial:
+        verify_bytes(read, SLOTS[0][0], conditions["previous"][APP])
     transfers = []
     for name, action, a, b in ops:
         bounds = REGIONS.get(name)
@@ -202,26 +221,41 @@ def prepare_execution(mode, images, *, observe, port, model, read, matches, fing
         check(payload is not None and len(payload) == b-a and
               action == ("erase" if payload.count(255) == len(payload) else "write"), "invalid operation")
         transfers.append((a, b, payload))
-    describe(mode, ops)
+    describe(mode, ops, trial)
     consumed = False
 
     def execute(*, requested=False, erase_user_data=False):
         nonlocal consumed
         check(requested is True, "explicit execution required")
         check(erase_user_data is (mode == "install"), "wrong data loss confirmation")
-        check(not consumed and fingerprint() == snapshot, "stale plan")
+        check(not consumed, "stale plan")
         consumed = True
+        ports, facts = observe()
+        target(ports, port, model, facts, identity)
+        check(fingerprint() == snapshot, "stale plan")
         for a, b, payload in transfers:
             ports, facts = observe()
             target(ports, port, model, facts, identity)
             program(a, b, payload)
-            for pos in range(a, b, 0x40000):
-                part = payload[pos-a:pos-a+0x40000]
-                check(read(pos, len(part)) == part, "readback failed, do not boot")
+            verify_bytes(read, a, payload)
         for _, start, data in regions:
             check(matches(start, data), "final region mismatch")
         if mode == "install":
             check(matches(0, layout(images)), "final media mismatch")
+        if trial:
+            # Recheck the complete staged image (including skipped sectors),
+            # old image and boot chain immediately before the commit point.
+            for start, data in ((SLOTS[1][0], images[APP]), (SLOTS[0][0], conditions["previous"][APP]),
+                                (0, images[LOADER]), (REGIONS[TABLE][0], images[TABLE])):
+                verify_bytes(read, start, data)
+            base = REGIONS[OTA][0]
+            old = active_record().ljust(SECTOR, FF)
+            verify_bytes(read, base, old + FF*SECTOR)
+            ports, facts = observe()
+            target(ports, port, model, facts, identity)
+            program(base+SECTOR, base+2*SECTOR, TRIAL)
+            verify_bytes(read, base, old + TRIAL)
+            return ops + ((OTA, "write", base+SECTOR, base+2*SECTOR),)
         return ops
 
     return execute
@@ -263,7 +297,34 @@ def ota_records(raw):
     return records, max(valid)[1] if valid else None
 
 
+def transfer(stub, start, data):
+    import esptool
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "span.bin"
+        path.write_bytes(data)
+        out = io.StringIO()
+        # esptool 4.14.0 retries individual blocks independently of images.
+        # Limit both in this single-session CLI and restore the library default.
+        attempts = esptool.loader.WRITE_BLOCK_ATTEMPTS
+        esptool.loader.WRITE_BLOCK_ATTEMPTS = 1
+        try:
+            with contextlib.redirect_stdout(out):
+                esptool.main(["--chip", "esp32s3", "--port", stub._port.port, "--baud", "115200",
+                              "--before", "no_reset_no_sync", "--after", "no_reset_stub",
+                              "write_flash", "--flash_mode", "keep", "--flash_freq", "keep",
+                              "--flash_size", "keep", "--compress", "--no-progress",
+                              hex(start), str(path)], esp=stub)
+        finally:
+            esptool.loader.WRITE_BLOCK_ATTEMPTS = attempts
+        check("Hash of data verified." in out.getvalue() and
+              "Staying in flasher stub." in out.getvalue(), "transfer incomplete")
+
+
 def read_only(port, model, rank1, ready, ram, visit, expected_id=None):
+    return _session(port, model, rank1, ready, ram, visit, expected_id, None)
+
+
+def _session(port, model, rank1, ready, ram, visit, expected_id, write_request):
     """One manual ROM session. Never connect with automatic reset or expose the loader."""
     check(sys.platform == "win32", "ROM inspection qualified on Windows only")
     check(ready and model == PROFILE["target"] and rank1, "confirm ROM, R11 and rank 1 touch")
@@ -272,6 +333,9 @@ def read_only(port, model, rank1, ready, ram, visit, expected_id=None):
     from serial.tools.list_ports import comports
     from esptool.targets.esp32s3 import ESP32S3ROM
     check(esptool.__version__ == "4.14.0", "inspection requires esptool 4.14.0")
+    check(not any(esptool.loader.cfg.get(k) for k in
+                  ("custom_reset_sequence", "custom_reset_sequence_after", "custom_hard_reset_sequence")),
+          "custom reset")
     ports = [d.device for d in comports()]
     check(port and ports.count(port) == 1, "missing or ambiguous port")
     uart = serial.Serial(None, 115200, timeout=1, exclusive=True)
@@ -285,7 +349,7 @@ def read_only(port, model, rank1, ready, ram, visit, expected_id=None):
         rom.sync()
         check(not rom.sync_stub_detected, "expected fresh manual ROM entry")
         info = rom.get_security_info(cache=False)
-        check(info["chip_id"] == 9 and info["flags"] == info["flash_crypt_cnt"] == 0 and
+        check(not rom.secure_download_mode and info["chip_id"] == 9 and info["flags"] == info["flash_crypt_cnt"] == 0 and
               not rom.get_secure_boot_enabled() and not rom.get_flash_encryption_enabled() and
               ((rom.read_reg(rom.EFUSE_RD_REPEAT_DATA3_REG) >> 14) & 65535) == 0,
               "unsupported chip or security profile")
@@ -324,7 +388,39 @@ def read_only(port, model, rank1, ready, ram, visit, expected_id=None):
             return True
 
         stable()
-        visit(read, matches, stable)
+        if write_request is None:
+            visit(read, matches, stable)
+        else:
+            check(expected_id == identity, "explicit device identity required")
+            stub.flash_set_parameters(SIZE)
+
+            def observe():
+                return [d.device for d in comports()], dict(REQUIRED, model=model, identity=stable())
+
+            def fingerprint():
+                return tuple(stub.flash_md5sum(a, 0x100000) for a in range(0, SIZE, 0x100000))
+
+            def program(a, b, data):
+                check(0 <= a < b <= SIZE and a % SECTOR == b % SECTOR == 0 and
+                      len(data) == b-a, "invalid programming range")
+                stub.WRITE_FLASH_ATTEMPTS = 1
+                if data.count(255) == len(data):
+                    stub.erase_region(a, len(data))
+                else:
+                    transfer(stub, a, data)
+
+            mode, images, conditions, erase = write_request
+            if mode == "recover":
+                # Never write a selected slot in a live repair. Missing active
+                # applications require supervised reconciliation in ROM.
+                _, selected = ota_records(read(REGIONS[OTA][0], 8192))
+                check(selected == conditions["running"] and selected in (0, 1) and
+                      matches(SLOTS[selected][0], conditions["previous"][APP]), "no verified fallback")
+            execute = prepare_execution(mode, images, observe=observe, port=port, model=model,
+                                        read=read, matches=matches, fingerprint=fingerprint,
+                                        program=program, **conditions)
+            execute(requested=True, erase_user_data=erase)
+            print("Verified. No reset requested.")
         stable()
     finally:
         uart.close()
@@ -378,8 +474,8 @@ def operations(matches, regions):
     return tuple(ops)
 
 
-def describe(mode, ops):
-    print(mode, "preview only" if ops else "no operation (0 sectors, 0 bytes)")
+def describe(mode, ops, trial=False):
+    print(mode, "plan" if ops or trial else "no operation (0 sectors, 0 bytes)")
     for name, action, a, b in ops:
         count = (b-a)//SECTOR
         print(name, action, f"[{a:#x},{b:#x})", count, "sectors to erase,",
@@ -387,17 +483,20 @@ def describe(mode, ops):
               b-a if action == "write" else 0, "bytes to program")
     if mode == "install":
         print("Clean install would discard user sounds and preferences. No fallback.")
+    elif trial:
+        print("After full verification only: NEW [0xe000,0xf000) 1 sector, 4096 bytes. Preserve OTA0 and storage.")
     else:
         print("Storage, settings and OTA records preserved. No selection or automatic rollback.")
     print("All unlisted sectors preserved.")
 
 
 def plan(mode, images, read, matches, *, previous=None, backup=False, compatible=False,
-         running=None, repair=False):
+         running=None, repair=False, trial=False):
     """Read-only planning. Same comparisons for memory and ROM, no file or port access."""
     check(mode in ("install", "update", "recover"), "unknown operation")
     check(isinstance(images, MappingProxyType) and
           (previous is None or isinstance(previous, MappingProxyType)), "use verified images")
+    check(not trial or (mode == "update" and running == 0), "trial requires OTA0 update")
     table = read(REGIONS[TABLE][0], SECTOR)
     if table == FF * SECTOR:
         check(mode == "install" and matches(0, FF * SIZE), "unknown initial state or nonblank media")
@@ -411,6 +510,9 @@ def plan(mode, images, read, matches, *, previous=None, backup=False, compatible
     c, d = SLOTS[other]
     candidate = images[APP]
     same = matches(a, candidate)
+    if trial:
+        check(not same and records == [(1, 0), None], "trial requires original VALID OTA0 only")
+        check(read(REGIONS[OTA][0], 8192) == active_record().ljust(8192, FF), "unexpected OTA data")
     if mode != "install" and same:
         print("Selected OTA", slot, "already contains candidate. Check startup separately.")
         return [], ()
@@ -426,7 +528,7 @@ def plan(mode, images, read, matches, *, previous=None, backup=False, compatible
         if mode == "update":
             check(previous and matches(a, previous[APP]) and type(running) is int and running == slot, "unverified running image")
             check(sum(v is not None for v in records) == 1, "preserve existing fallback")
-            check(matches(c, FF * (d-c)) or matches(c, candidate), "inactive slot occupied: inspect recovery")
+            check(matches(c, FF * (d-c)) or matches(c, candidate.ljust(d-c, FF)), "inactive slot occupied: inspect recovery")
             regions = [(f"ota_{other}", c, candidate)]
         else:
             check(repair is True, "require separate authorization for application repair")
@@ -455,7 +557,7 @@ def diagnostic(mode, images, read, matches, stable, **conditions):
     else:
         _, ops = plan(mode, images, read, matches, **conditions)
         stable()
-        describe(mode, ops)
+        describe(mode, ops, conditions.get("trial", False))
 
 
 def main():
@@ -469,15 +571,36 @@ def main():
     cli.add_argument("--running", type=int, choices=[0, 1], help="independently confirmed running slot")
     cli.add_argument("--backup-verified", action="store_true", help="current same-board backup verified")
     cli.add_argument("--storage-compatible", action="store_true", help="volumes and rollback data reviewed")
-    cli.add_argument("--repair-app", action="store_true", help="preview app-only repair")
-    cli.add_argument("--erase-user-data", action="store_true", help="acknowledge simulated data loss")
+    cli.add_argument("--repair-app", action="store_true", help="authorize app-only repair")
+    cli.add_argument("--erase-user-data", action="store_true", help="acknowledge clean install data loss")
     cli.add_argument("--port", help="explicit local serial port for manual ROM inspection")
     cli.add_argument("--model", choices=["TULIP4_R11"])
     cli.add_argument("--rank1", action="store_true", help="confirm known GT911 rank 1")
     cli.add_argument("--rom-ready", action="store_true", help="confirm manual ROM entry")
     cli.add_argument("--ram-reader", action="store_true", help="authorize temporary esptool stub")
     cli.add_argument("--dry-run", action="store_true", help="physical comparisons only")
+    cli.add_argument("--execute", action="store_true", help="program the checked plan once")
+    cli.add_argument("--device-id", help="expected board MAC, twelve hex digits")
+    cli.add_argument("--previous-sha256", help="independent source manifest SHA-256")
+    cli.add_argument("--select-trial", action="store_true", help="first OTA0 to OTA1 transition only")
     args = cli.parse_args()
+    if args.select_trial and args.mode != "update":
+        cli.error("trial requires update")
+    if args.execute:
+        if args.select_trial and (args.previous_sha256 != TRIAL_SOURCE or
+                                  not TRIAL_TARGET or args.manifest_sha256 != TRIAL_TARGET):
+            cli.error("unreviewed trial pair")
+        if (args.mode not in ("install", "update", "recover") or args.preview or args.dry_run or
+                not args.ram_reader or not args.manifest_sha256 or
+                not re.fullmatch("[0-9a-fA-F]{12}", args.device_id or "") or
+                args.erase_user_data != (args.mode == "install")):
+            cli.error("explicit programming requires target, kit digest and matching data loss consent")
+        if args.mode != "install" and not (args.previous_kit and args.previous_sha256 and
+                args.backup_verified and args.storage_compatible and args.running in (0, 1) and
+                (args.mode != "recover" or args.repair_app)):
+            cli.error("require verified source, running slot, backup, compatibility and repair consent")
+    elif args.device_id or args.previous_sha256:
+        cli.error("device and source pins require --execute")
     physical = args.port is not None or args.model or args.rank1 or args.rom_ready or args.ram_reader
     migration = args.previous_kit or args.running is not None or args.backup_verified or args.storage_compatible
     if (migration and args.mode not in ("update", "recover")) or (args.repair_app and args.mode != "recover"):
@@ -495,16 +618,16 @@ def main():
               or not args.previous_kit or args.erase_user_data or args.running is not None):
             cli.error("RAM staging requires ota0 or ota1, --previous-kit and no erase")
     else:
-        if not (args.port and args.model and args.rom_ready and args.rank1) or args.erase_user_data:
-            cli.error("read only: require --port, --model, --rank1 and --rom-ready")
+        if not (args.port and args.model and args.rom_ready and args.rank1) or (args.erase_user_data and not args.execute):
+            cli.error("ROM: require --port, --model, --rank1 and --rom-ready")
         if args.dry_run and not args.ram_reader:
             cli.error("flash comparisons need --ram-reader")
-        if args.mode != "inspect" and not args.dry_run:
-            cli.error("hardware programming disabled. Only --dry-run with --ram-reader is available")
+        if args.mode != "inspect" and not (args.dry_run or args.execute):
+            cli.error("choose --dry-run with --ram-reader or explicit programming")
     images = verify(args.kit, args.manifest_sha256)
-    previous = verify(args.previous_kit) if args.previous_kit else None
+    previous = verify(args.previous_kit, args.previous_sha256) if args.previous_kit else None
     conditions = dict(previous=previous, running=args.running, backup=args.backup_verified,
-                      compatible=args.storage_compatible, repair=args.repair_app)
+                      compatible=args.storage_compatible, repair=args.repair_app, trial=args.select_trial)
     if physical:
         def visit(*access):
             diagnostic(args.mode, images, *access, **conditions)
@@ -513,11 +636,15 @@ def main():
                     diagnostic(op, images, *access, **conditions)
 
         try:
-            read_only(args.port, args.model, args.rank1, args.rom_ready, args.ram_reader, visit)
+            if args.execute:
+                _session(args.port, args.model, args.rank1, args.rom_ready, True, None,
+                         bytes.fromhex(args.device_id), (args.mode, images, conditions, args.erase_user_data))
+            else:
+                read_only(args.port, args.model, args.rank1, args.rom_ready, args.ram_reader, visit)
         except (ImportError, OSError, ValueError):
             raise
         except Exception as exc:
-            raise ValueError("inspection stopped: " + type(exc).__name__) from exc
+            raise ValueError("ROM operation stopped, inspect before boot: " + type(exc).__name__) from exc
     elif args.preview:
         facts = dict(REQUIRED, model=PROFILE["target"], identity="simulation")
         print("Synthetic target and media:", args.preview)
@@ -536,7 +663,8 @@ def main():
             execute = prepare_ram(args.mode, images, media, observe=lambda: (["RAM"], facts),
                                   port="RAM", model=PROFILE["target"], **conditions)
             execute(requested=True)
-            print("RAM verified. No OTA switch. No hardware access.")
+            print("RAM verified. Trial simulated. No hardware access." if args.select_trial else
+                  "RAM verified. No OTA switch. No hardware access.")
             return
         if args.preview == "blank":
             media = bytearray(FF * SIZE)

@@ -3,7 +3,6 @@
 import argparse
 import contextlib
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
@@ -222,19 +221,7 @@ def changes(stub, source, images):
             yield from clear(stub, name, a+end, b)
 
 
-def transfer(stub, start, data):
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "span.bin"
-        path.write_bytes(data)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            esptool.main(["--chip", "esp32s3", "--port", stub._port.port, "--baud", "115200",
-                          "--before", "no_reset_no_sync", "--after", "no_reset_stub",
-                          "write_flash", "--flash_mode", "keep", "--flash_freq", "keep",
-                          "--flash_size", "keep", "--compress", "--no-progress",
-                          hex(start), str(path)], esp=stub)
-        check("Hash of data verified." in out.getvalue() and
-              "Staying in flasher stub." in out.getvalue(), "transfer incomplete")
+transfer = portable.transfer
 
 
 def program_range(stub, pos, end, data):

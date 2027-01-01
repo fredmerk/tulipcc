@@ -24,6 +24,16 @@ extern const preset_store native_preset_store;
 #include "native_qualification.h"
 #endif
 
+#if defined(MODULA_PLAY_WRITES) || defined(MODULA_TEST_NATIVE_STARTUP)
+// Only the initial startup owner crosses this boundary, never audio recovery.
+esp_err_t native_accept_writes(bool control, esp_err_t ui, bool audio) {
+    if (ui != ESP_OK) return modula_platform_report_startup(MODULA_STARTUP_DISPLAY, ui);
+    if (!audio) return modula_platform_report_startup(MODULA_STARTUP_AUDIO, ESP_FAIL);
+    if (!control) return modula_platform_report_startup(MODULA_STARTUP_APPLICATION, ESP_FAIL);
+    return modula_platform_confirm_boot();
+}
+#endif
+
 TaskHandle_t display_handle;
 
 /* The compositor's pointer state is zero-initialized until the native USB
@@ -106,6 +116,16 @@ static void report_exit(const char *reason, amy_err_t recovery) {
 static void own_audio(void) {
     amy_err_t recovery = AMY_OK;
     bool active = play_start();
+#ifdef MODULA_PLAY_WRITES
+    esp_err_t accepted = native_accept_writes(active && play_services_ready(),
+                                              native_ui_fault(),
+                                              native_audio_get_state() == NATIVE_AUDIO_RUNNING &&
+                                              native_audio_first_fault() == AMY_OK);
+    if (accepted != ESP_OK) {
+        printf("Writes startup rejected (%d)\n", accepted);
+        active = false; // Existing silence fence, drain and reverse-order shutdown.
+    }
+#endif
     bool terminal = false;
     while (active && native_ui_fault() == ESP_OK && !play_stopping()) {
         if (native_audio_get_state() != NATIVE_AUDIO_RUNNING) {
