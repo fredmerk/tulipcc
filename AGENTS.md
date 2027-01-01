@@ -18,7 +18,7 @@ agreement before any substantial new series of investigations.
 
 Before developing a feature or instrument, inspect the established Modula libraries, public interfaces, architecture documents and tests. Reuse synthesis, presets, MIDI, storage, module lifecycle and parameter validation. Prefer appropriate standard C functions and bounded memory. Keep blocking I/O and unbounded allocation out of audio paths. Avoid duplicate implementations and never access private AMY structures from an instrument. Extend a shared interface only for a concrete unmet requirement and document and test the change.
 
-Use NOJU as a reference. Each instrument defines its own musical design and layout. See the [instrument developer guide](docs/INSTRUMENTS.md).
+Use NOJU as a reference. Each instrument defines its own musical design and layout. See the [instrument developer guide](docs/INSTRUMENTS.md). Start independent module experiments from the [SDK and NO-TP template](instruments/README.md). Reuse the host services and keep each target build separate.
 
 ## Delivery
 

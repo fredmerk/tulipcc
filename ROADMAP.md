@@ -212,9 +212,9 @@ Verify target, profile, revision, image integrity, hash and sector bounds. Write
 
 Owner decision, 2026-12-29. The product reference is a stage instrument, not a feature demonstration: audio and MIDI take priority over display, touch, preset operations and storage. A delayed non-musical operation is acceptable when its state is visible and musical behavior remains correct. A crash, stuck note, lost musical input within the supported workload, false Save acknowledgement or audible interruption attributable to a secondary operation is a release blocker. Do not add features merely to complete the roadmap.
 
-Only Objective 1 is active. Apply the [private contract](#private-100-contract) first. Hardware activation, integration and distribution require separate approval.
+The private 1.0.0 reference is accepted. Objective 2 is active. Apply the [private contract](#private-100-contract) first. Hardware activation, integration and distribution require separate approval.
 
-#### Objective 1 — Modula 1.0.0: a trustworthy NOJU instrument (active)
+#### Objective 1 — Modula 1.0.0: a trustworthy NOJU instrument (private 1.0.0 accepted)
 
 **Scope:** Retain the accepted preset behavior from [#30](https://github.com/fredmerk/tulipcc/issues/30), including the separately approved Writes path, and complete the existing 1.0.0 release contract on native Windows and TULIP4_R11. Do not add another instrument or begin the modularity review now.
 
@@ -229,25 +229,24 @@ Product checklist and broader public evidence, subject to the [private contract]
 
 **Exit:** owner accepts the documented candidate on both targets and separately authorizes VERSION/tag/distribution as appropriate. Preserve the accepted 1.0.0 reference. Clear blockers only; defer non-blocking enhancements and speculative optimizations.
 
-#### Objective 2 — Robust internal instrument modularity (1.0.1, #26; deferred)
+#### Objective 2 ? Independent instruments (1.0.1, #26; active)
 
-**Scope:** Make internal modularity dependable, since it is the core of Modula. Start after Objective 1 acceptance and explicit owner scheduling with a bounded review of the existing static C registry, module lifecycle and shared services. Prefer statically linked instruments built together with Modula on R11 and Windows. One active instrument, sequential stop-before-load, existing AMY/MIDI and services. No separate instrument build, runtime installation, dynamic loader or standalone SDK is required. No broad framework rewrite or simultaneous instruments.
+The [owner contract for MODULAR-001](https://github.com/fredmerk/tulipcc/issues/26)
+defines independent native builds and installation on Windows and R11,
+versioned host services, NOJU migration and the reusable NO-TP template.
+Use one active instrument and the same exclusive maintenance boundary for
+internal switching and deliberate offline maintenance. Reuse the current
+AMY, MIDI, preset and storage owners. User saves remain explicit.
+The Wi-Fi transport in #55 is deferred and does not gate this work.
 
-**Forward compatibility:** keep instrument logic independent of host internals through a small documented interface, stable instrument identities, explicit lifecycle/resource ownership and versioned preset schemas. Avoid dependencies that would unnecessarily prevent a future standalone SDK; do not freeze a binary ABI, choose a plugin format, add indirection or implement a speculative loader. Document concrete constraints and revisit them when a real external SDK requirement exists. [#26](https://github.com/fredmerk/tulipcc/issues/26) remains deferred as a separate later feasibility review for independent builds, runtime installation and exclusive maintenance/web workflows; it is not an entry or exit gate for Objectives 2 or 3.
-
-Acceptance checklist:
-
-- [ ] **Contract:** document the existing minimal descriptor and source-level instrument API (identity, applicable compatibility, resource requirements, initialization, activation, stop/quiescence, release, parameter/preset interface and failure reporting). Extend only for demonstrated needs. Verify incompatible metadata/schema rejection where applicable, bounded ownership and no private AMY access; no external binary ABI is required.
-- [ ] **Lifecycle:** prove cold start, activate, switch, deactivate, restart and repeated switching using NOJU plus a minimal non-musical test module where needed; exercise rejected/failed activation, pending callbacks, MIDI input and sustain, timeout/failed release and safe recovery. No stale event replay, stuck notes, double release, use-after-release, leaked resources or false readiness. Retain resources if release cannot be confirmed; restore a known valid selection where safe, otherwise explicit silence.
-- [ ] **Reuse and isolation:** reuse the Objective 1 generic preset and MIDI services, isolate banks by stable instrument identity, reject mismatched schemas, preserve saved data and preferences through transitions. Verify that one instrument cannot alter another instrument's stored bank.
-- [ ] **Bounded resources and performance:** run at least 100 deterministic automated switch cycles with representative failure cases separately; record memory/resource counters and timing, and demonstrate no growth attributable to lifecycle leaks. On both targets, measure normal playback and controlled transition behavior against 1.0.0, with no regression of accepted audio/MIDI deadlines or playing behavior. A deliberate instrument switch may interrupt sound; it must do so predictably and safely.
-- [ ] **Developer workflow:** document a short in-tree C instrument template, the static registry and existing Modula build/test instructions on Windows and R11. A minimal fixture can be registered and built together with the product without duplicating shared services or altering unrelated host internals. Run applicable regression checks on both targets and perform authorized physical lifecycle checks on R11.
-
-**Exit:** owner approves the bounded internal modularity approach before implementation, then separately accepts the evidence before starting Objective 3. A standalone SDK, independent instrument builds, web installation, dynamic executable loading and optional engine features remain out of scope. Schedule only concrete requirements explicitly accepted by the owner.
+The [SDK development workflow](instruments/README.md) records the loader
+milestone and its unverified paths. Product acceptance requires the
+contract above on both targets, followed by human review. Preserve the
+private 1.0.0 reference and independent recovery.
 
 #### Objective 3 — NONA: validate internal modularity through a real second instrument (deferred)
 
-**Scope:** Build NONA, an original string-machine-inspired instrument, with its own synthesis and UI through the accepted internal instrument interfaces, registered statically and built with Modula. Define its musical controls, sound and resource envelope in one later task. Reuse AMY, MIDI, preset services, lifecycle and validation; establish the first repeatable instrument-development workflow rather than a new host architecture.
+**Scope:** Build NONA, an original string-machine-inspired instrument, with its own synthesis and UI through the accepted independent instrument SDK. Define its musical controls, sound and resource envelope in one later task. Reuse AMY, MIDI, preset services, lifecycle and validation; establish the first repeatable instrument-development workflow rather than a new host architecture.
 
 Acceptance checklist:
 
@@ -289,7 +288,7 @@ Run the same musical checks on Windows with mouse, audio and physical MIDI, then
 2. Admit one input only. Follow [#36][audit-pref] for remembered input, late USB attachment and explicit Unassigned. Credit the RC2 TRS Hold STOP with USB-KEY empty. Require verified power and independent ROM recovery, loss fencing, safe silence, confirmed release or retention, and protection of Tulip and user files. Retain physical interruption qualification for public review. A volatile bring-up cannot count as a successful Save trial.
 3. Review the exact candidate and recovery evidence before any device work. Require separate permission for hardware access, app write and runtime activation including the intended writes and restarts. Only after the essential preflight may the owner play freely without a PC, UART script or periodic readings. Stop on unsafe behavior. Record the exact scope of observations.
 
-Apply B3C, B4 and B5 in order within the [private contract](#private-100-contract). Keep #26 deferred.
+Apply B3C, B4 and B5 in order within the [private contract](#private-100-contract).
 
 ### Evidence and workflow
 
@@ -456,7 +455,7 @@ No oscilloscope, logic analyzer, optical probe or equivalent external timing set
 
 ## M5 — Ambient machine
 
-After both 1.0.0 targets are accepted, follow the [sequential product objectives](#sequential-product-objectives): first qualify internal static instrument modularity, then validate it with NONA. An autonomous instrument SDK remains optional later work under #26. Other instruments (FM, sampler, granular, MIDI controller), broader ESP32-S3 hardware support, local web interface, modulation and effects remain backlog ideas to prioritize separately after those gates. Extend the module API only for concrete requirements.
+After both 1.0.0 targets are accepted, follow the [sequential product objectives](#sequential-product-objectives): first qualify independent instrument modularity under #26, then validate it with NONA. Other instruments (FM, sampler, granular, MIDI controller), broader ESP32-S3 hardware support, local web interface, modulation and effects remain backlog ideas to prioritize separately after those gates. Extend the module API only for concrete requirements.
 
 - **Deferred — Versioned component interfaces and compatibility handshake.** Review at the next module API architecture milestone, before introducing multiple instrument implementations. Track the product version, each component's version and the interface version it implements separately. Reuse the existing module descriptor and lifecycle for a minimal pre-activation check of interface compatibility and required capabilities. Apply the principle to instruments, hardware backends and graphical interfaces. Reject incompatible components explicitly before activation.
 
