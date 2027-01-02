@@ -84,13 +84,13 @@ Older eight-byte presets and saved MIDI sessions are read with
 generated names while retaining their control values and assignments.
 Explicit Save writes the new named record. Old sound archives use a
 different record length. Recall the old sound and make a new export
-from version 6 if needed. Existing Windows catalog conversion and
-repeated saves to an old slot were exercised. The R11 is a fresh
-target for NO-YU and was built offline only.
+from version 6 or later if needed. The version 6 tests exercised Windows
+catalog conversion and repeated saves to an old slot. Its R11 build
+was checked offline.
 
 If there is no staged package, use the existing local transfer tool:
 
-    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/named-v6/instrument.mxp
+    python -B tools/module_transfer.py --directory tulip/windows/build-standard/modular/data tulip/esp32s3/build/noyu/windows-review/instrument.mxp
 
 An empty catalog also requires separately staging NOJU into a different
 bank for comparison, using the same workflow and its trusted package.
