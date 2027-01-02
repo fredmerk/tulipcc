@@ -9,6 +9,7 @@ typedef struct {
     uint32_t transpose;
 } template_state;
 
+/* Borrowed activation state. The host supplies and retains it until STOP. */
 static template_state *current;
 static const modula_host_v1 *owner;
 
@@ -118,6 +119,8 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
     }
 #endif
     if (operation == MODULA_MODULE_CAPTURE) {
+        /* Copy the musical state into host scratch. Storage is a separate
+         * preset-service operation, outside the voice renderer. */
         if (!host->sound) return -1;
         host->sound->identity = bank.identity;
         host->sound->schema = bank.schema;

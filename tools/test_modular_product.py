@@ -11,16 +11,16 @@ from build_instrument import ROOT, build
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)
     exe, env = compile_host(directory, True)
-    if len(sys.argv) == 4 and sys.argv[1] in ("--menus", "--noyu"):
+    if len(sys.argv) == 4 and sys.argv[1] in ("--menus", "--noyu", "--noyu-fonts"):
         packages = [Path(arg).resolve() for arg in sys.argv[2:]]
         for package in packages:
             if validate(package.read_bytes(), b"MXW1") != "mxp":
                 raise ValueError("expected Windows product package")
-        mode = ["--noyu"] if sys.argv[1] == "--noyu" else []
+        mode = [] if sys.argv[1] == "--menus" else [sys.argv[1]]
         subprocess.run([exe, *packages, *mode], env=env, cwd=directory, check=True)
         raise SystemExit(0)
     if len(sys.argv) != 1:
-        raise SystemExit("optional arguments: --menus NOJU.mxp NO-TP.mxp or --noyu NOJU.mxp NO-YU.mxp")
+        raise SystemExit("use --menus NOJU.mxp NO-TP.mxp or --noyu / --noyu-fonts NOJU.mxp NO-YU.mxp")
     paths = []
     for src, identity, name in (("noju", "noju", "NOJU"), ("template", "template", "NO-TP"),
                                 ("transpose", "template-transpose", "NO-TX")):

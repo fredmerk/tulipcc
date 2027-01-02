@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "widgets.h"
 #include "indev/lv_indev_private.h"
+#include "../resources/fonts/segment_font.h"
+#include "../resources/fonts/modula_segment7_18.h"
+#include "../resources/fonts/modula_segment14_15.h"
 
 enum {
     PAD_X = 254, PAD_Y = 82, PAD_W = 516, PAD_H = 436, PAD_MARGIN = 12,
@@ -311,6 +314,8 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     (void)gate;
     if (!api || api->bytes != sizeof(*api)) return false;
     widgets = api;
+    modula_segment_font_bind(&modula_segment7_18, &lv_font_montserrat_18);
+    modula_segment_font_bind(&modula_segment14_15, &lv_font_montserrat_18);
     panel_root = root;
     pending = (noyu_gesture){0};
     sent_sequence = 0;
@@ -340,7 +345,7 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
         fills[i] = stroke(key, FILL_INSET, FILL_INSET, 1, KEY_H-2*FILL_INSET-2, CARD);
         lv_obj_t *name = header_label(key, names[i], 15, 38, &lv_font_montserrat_18, INK);
         lv_obj_set_style_text_letter_space(name, 2, 0);
-        meters[i] = header_label(key, "", 159, 39, &lv_font_montserrat_18, INK);
+        meters[i] = header_label(key, "", 159, 39, &modula_segment7_18, INK);
         lv_obj_set_width(meters[i], 46);
         lv_obj_set_style_text_align(meters[i], LV_TEXT_ALIGN_RIGHT, 0);
         badges[i] = header_label(key, "", 133, 41, &lv_font_montserrat_12, MIST);
@@ -362,7 +367,9 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     preset_button(root,LV_SYMBOL_MINUS,122,12,40,preset_entry_action,0);
     presets.selector = preset_button(root,"001  Dream",166,12,236,preset_entry_action,2);
     lv_obj_set_style_bg_color(presets.selector, lv_color_hex(AMBER), 0);
-    lv_obj_set_style_text_color(lv_obj_get_child(presets.selector,0), lv_color_hex(BACKGROUND), 0);
+    lv_obj_t *preset_name = lv_obj_get_child(presets.selector,0);
+    lv_obj_set_style_text_font(preset_name, &modula_segment14_15, 0);
+    lv_obj_set_style_text_color(preset_name, lv_color_hex(BACKGROUND), 0);
     preset_button(root,LV_SYMBOL_PLUS,406,12,40,preset_entry_action,1);
     presets.save = preset_button(root,LV_SYMBOL_SAVE,454,12,46,preset_entry_action,3);
     modes[0] = preset_button(root, "HOLD", 392, 555, 115, select_mode, 0);
@@ -373,6 +380,8 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
 }
 
 static void sync_panel(const mx_readout *record) {
+    /* Keep a local preview for controls still under touch or awaiting an ack.
+     * Other values follow the owner, including MIDI and recalled presets. */
     noyu_readout view;
     memcpy(&view,record->data,sizeof(view));
     sync_presets(view.users,view.cursor,view.sound.name,view.saving,view.edited,view.empty);
@@ -418,6 +427,8 @@ static bool take_panel(mx_gesture *record) {
 }
 
 static void read_panel(mx_readout *record, preset_session *cache, unsigned master) {
+    /* The control owner copies cached preset metadata and the acknowledged
+     * sound by value. LVGL never receives pointers to playing state. */
     (void)master;
     preset_cache = cache;
     noyu_readout view = {

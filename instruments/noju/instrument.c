@@ -46,6 +46,7 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         return -1;
     if (operation == MODULA_MODULE_PROBE) return 1;
 #ifdef MODULA_PRODUCT
+    /* Maintenance can borrow the bank without opening a voice or a panel. */
     if (operation == MODULA_MODULE_BANK && !storage && host->preset && !services) {
         services=host->services;
         bank.store=host->storage;
@@ -111,6 +112,8 @@ MODULA_EXPORT int32_t modula_instrument_v1(const modula_host_v1 *host, void *sto
         if (value > 127 || arg > 127) return -1;
         return host->note(host->context, value, arg);
     case MODULA_MODULE_STOP:
+        /* Detach the preset session before releasing the shared voice. The host
+         * retains this module if either owner cannot confirm release. */
 #ifdef MX_PANEL_CLIENT
         if (!modula_noju_session(NULL)) return -1;
 #endif

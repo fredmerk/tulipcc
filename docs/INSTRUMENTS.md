@@ -1,6 +1,22 @@
 # Adding a native instrument
 
-For independent modules in #26, follow the [product SDK, template and installation workflow](../instruments/README.md). Adding a compatible package needs no host registry change. The steps below describe the static 1.0.0 reference.
+## Independent instruments
+
+Start with the smallest example that fits the instrument. Use the [Modular SDK build and installation workflow](../instruments/README.md) to package it independently for Windows x86-64 and TULIP4_R11. A compatible package needs no change to the host registry.
+
+| Example | Use it for |
+| --- | --- |
+| [Template / NO-TP](../instruments/template/README.md) | A working sine voice, one parameter and the host's parameter surface |
+| [NOJU](../instruments/noju/README.md) | A conventional synth, shared synthesis and preset services, named sounds and MIDI |
+| [NO-YU](../instruments/noyu/README.md) | Original sound design, a custom panel, XY and assignable touch controls |
+
+1. Choose a unique package ID, a display mark and a version. Keep the ID stable through updates. Define stable one-based parameter IDs, ranges, defaults and a preset schema. Put only persistent musical values in the record. Preserve the existing slot convention and validate legacy records before applying them.
+2. Implement the [module entry contract](../instruments/sdk/module_v1.h). `PROBE` declares the state size. The host owns the state storage and service tables. `START` opens resources, `DESCRIBE` and `DETAIL` supply the bank, optional panel and parameter metadata, and `STOP` releases the resources before the loader can reclaim code or state. A failed stop retains the module. `BANK` also supports maintenance with no active voice. Keep note, parameter and preset operations on the serialized control owner and use the [public services](../instruments/sdk/services.h).
+3. Let the host route MIDI and own the live CC mappings. `PARAMETER` and `READ` are the entry points for typed values. For a custom panel, `take` produces requests, `apply` runs on the control owner, and `read` and `sync` publish the accepted state back to LVGL. MIDI and touch converge on the same validated sound state. Retain a local preview only while an edit is pending or a gesture owns the control.
+4. Keep rendering independent of files, UI callbacks and unbounded allocation. Use cached presets for live recall and the host worker for asynchronous Save. Close drivers and voices through their owners. Keep panel objects and callbacks under the supplied root. A borrowed pointer or callback must not outlive module activation. See the [panel contract](../instruments/sdk/panel.h) and preserve the [common header](#common-modula-header).
+5. Build each target separately and install the package through maintenance. Verify the digest from the trusted build against the instrument's display. Select checks with [the Git-based profile rule](WINDOWS.md#validation-profiles). A panel or asset change needs its own build and rendering checks. Reuse earlier sound and lifecycle evidence when those inputs match.
+
+## Static 1.0.0 reference
 
 Start with the [execution model](architecture/EXECUTION_MODEL.md) and [NOJU boundary](NOJU_ARCH_001_RESULTS.md). Follow the [static lifecycle and failure rules](MODULA_MODULES.md). Design for R11 timing and bounded memory using standard C and existing services. Both native targets require product acceptance. Keep musical policy in the instrument and voice allocation and all private synthesis state inside AMY.
 
@@ -31,3 +47,7 @@ Every instrument, including one with a custom panel, uses the [platform header](
 For an independent package, set its display mark and accent through the [SDK build options](../instruments/README.md#build-or-update-an-instrument-independently). The Modular host uses the last two display-name characters for the suffix. The existing NOJU package invokes the same platform component through the widget table. For a static instrument, use the registry descriptor's `mark` member, following [NOJU_MARK](../tulip/shared/modula/noju_presets.h). The suffix is two uppercase ASCII letters or digits, and the accent is 24-bit RGB. Use an accent that contrasts with the warm backing after RGB332 conversion at low brightness.
 
 NO-DX (DX7), NO-NA (string machine) and NO-55 (DR-55) illustrate naming only. The mark has no role in instrument IDs, versioning, bank paths, slot numbers or historical attribution. Keep the instrument independent of transport fences and emergency stop details.
+
+## Optional graphical resources
+
+The [Modula Segment subsets](../instruments/resources/fonts/README.md) provide an optional numeric font and a short alphanumeric font. Include them only in instruments that use them. Bind the decoder through an existing `fmt_txt` font in the widget table and keep the descriptors alive with the panel. Use the regular font for missing glyphs and the platform font for the common header. Keep the font's provenance and license with the resource and limit new subsets to the labels and sizes they need.

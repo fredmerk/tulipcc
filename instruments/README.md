@@ -26,7 +26,7 @@ tulip/esp32s3/build/modular-product. These commands do not flash a board.
         python -B tools/build_instrument.py $target instruments/transpose/instrument.c "$out/$target/tx" --product --id template-transpose --name NO-TX --description 'Transpose'
     }
 
-Copy [NO-TP](template/instrument.c) for a new ID. The builder defines
+Follow the [NO-TP template notes](template/README.md) for a new ID. The builder defines
 MODULA_BANK_ID from the first four SHA-256 bytes of the ASCII ID in
 little-endian order, preserving the three existing IDs explicitly.
 Check uniqueness across your catalog. Reusing an ID also reuses its data.
@@ -34,8 +34,9 @@ Keep the ID stable, increment --version and supply --schema matching
 the bank. Customize the mark with --name, --accent RRGGBB and --icon
 (16 hexadecimal digits for eight rows, most significant pixel first).
 [NO-TX](transpose/instrument.c) adds transposition without changing the
-host. [NOJU](noju/instrument.c) compiles the original sound implementation
-and schema into the module. See the [instrument guide](../docs/INSTRUMENTS.md).
+host. [NOJU](noju/README.md) compiles the original sound implementation and
+schema into the module. [NO-YU](noyu/README.md) shows a custom performance panel.
+See the [instrument guide](../docs/INSTRUMENTS.md) for the common contracts.
 
 The product file instrument.mxp has a 104-byte little-endian header
 (MXW1 or MXR1, ID, entry offset, payload length, 16-byte name,

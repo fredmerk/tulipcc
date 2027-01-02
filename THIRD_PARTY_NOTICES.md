@@ -11,6 +11,15 @@ LICENSE and all applicable component credits and terms below. Third-party
 artwork, recordings and banks require their own rights review. Redistribution
 of these review packages remains suspended.
 
+## Optional instrument typography
+
+NO-YU includes the Modula Segment bitmap subsets derived from Keshikan's
+[DSEG v0.46](https://github.com/keshikan/DSEG/releases/tag/v0.46) Classic
+Regular fonts, copyright (c) 2017, Keshikan. These subsets retain SIL OFL
+1.1 and use derivative names that respect the reserved name DSEG. Keep the
+[copyright notice and full license](instruments/resources/fonts/DSEG-LICENSE.txt)
+with the font data. [Pinned inputs and conversion](instruments/resources/fonts/README.md).
+
 ## Modula native distribution review
 
 Private inventory. The preview archives carry the following texts.

@@ -142,6 +142,8 @@ static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
 }
 
 static preset_result apply_values(const uint8_t *bytes) {
+    /* MIDI, presets and the panel all commit through this control-owner path.
+     * Publish values only after the public voice service accepts the target. */
     amy_voice_patch patch;
     amy_voice_target targets[AMY_EDIT_SLOTS];
     if (!active || !make_patch(bytes, &patch, targets) ||

@@ -69,6 +69,8 @@ static void surface_saved(const preset_job *job) {
 }
 
 static mx_action apply_surface(const mx_gesture *g,preset_session *cache,int *master) {
+    /* Rejected stale generations leave the active sound intact. Recall is
+     * explicit so it can establish a new generation of control values. */
     const noju_control_request *r=(const noju_control_request *)g->data;
     status.acknowledged=r->token;
     memset(status.results,0,sizeof(status.results));

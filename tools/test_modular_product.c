@@ -232,7 +232,25 @@ static void capture_frame(lv_display_t *display,const uint8_t *pixels,const char
     assert(frame && fwrite(pixels,1,1024*600,frame)==1024*600 && !fclose(frame));
 }
 
-static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *display,const uint8_t *pixels) {
+static void check_noyu_fonts(lv_obj_t *root) {
+    lv_obj_t *light=by_label(root,"LIGHT"), *preset=by_label(root,"001  Dream");
+    assert(light && preset);
+    const lv_font_t *digits=lv_obj_get_style_text_font(lv_obj_get_child(light,2),0);
+    const lv_font_t *title=lv_obj_get_style_text_font(lv_obj_get_child(preset,0),0);
+    assert(digits!=title && digits!=&lv_font_montserrat_18 && title!=&lv_font_montserrat_18);
+    lv_font_glyph_dsc_t glyph;
+    for (uint32_t ch='0';ch<='9';ch++) {
+        assert(lv_font_get_glyph_dsc(digits,&glyph,ch,0) && glyph.resolved_font==digits);
+    }
+    for (const char *ch="001  Dream*";*ch;ch++) {
+        assert(lv_font_get_glyph_dsc(title,&glyph,(uint32_t)*ch,0) && glyph.resolved_font==title);
+    }
+    assert(lv_font_get_glyph_dsc(title,&glyph,'?',0) && glyph.resolved_font==&lv_font_montserrat_18);
+    puts("PASS NO-YU numeric and preset glyphs, fallback and shared header");
+}
+
+static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *display,const uint8_t *pixels,
+                           bool fonts_only) {
     capture_frame(display,pixels,"MX_NOJU_FRAME");
     tap(touch,60,32);
     fire(lv_layer_top(),"32   NO-YU",LV_EVENT_CLICKED);
@@ -242,6 +260,10 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
     assert(by_label(root,"001  Dream") && by_label(root,"X  GRAIN") && by_label(root,"Y  YANCHA"));
     assert(by_label(root,"MASTER") && by_label(root,"100%"));
     capture_frame(display,pixels,"MX_FRAME");
+    if (fonts_only) {
+        check_noyu_fonts(root);
+        return;
+    }
 
     modula_header_midi(MODULA_MIDI_ACTIVE,(modula_midi_counters){.received=3,.rx_dropped=1},lv_tick_get());
     tap(touch,673,35);
@@ -364,7 +386,7 @@ static void grain_levels(void) {
     }
 }
 
-static void graphical(bool noyu) {
+static void graphical(bool noyu,bool fonts_only) {
     static uint8_t pixels[1024*600];
     lv_init();
     lv_display_t *d=lv_display_create(1024,600);
@@ -389,7 +411,7 @@ static void graphical(bool noyu) {
     lv_indev_read(touch);
     lv_obj_t *root=lv_screen_active();
     if (noyu) {
-        noyu_graphical(root,touch,d,pixels);
+        noyu_graphical(root,touch,d,pixels,fonts_only);
         mx_screen_finish();
         lv_deinit();
         return;
@@ -548,7 +570,8 @@ static void graphical(bool noyu) {
 
 int wmain(int argc,wchar_t **argv) {
     wchar_t root[MAX_PATH];
-    bool noyu=argc==4 && !wcscmp(argv[3],L"--noyu");
+    bool fonts_only=argc==4 && !wcscmp(argv[3],L"--noyu-fonts");
+    bool noyu=fonts_only || (argc==4 && !wcscmp(argv[3],L"--noyu"));
     assert((argc==7 || argc==3 || noyu) && GetCurrentDirectoryW(MAX_PATH,root)<MAX_PATH);
     mx_directory(root);
     real_disk=native_preset_store(root);
@@ -564,7 +587,7 @@ int wmain(int argc,wchar_t **argv) {
         assert(command(MX_LEAVE,0,0) && ui.bank==1);
         if (noyu) {
             if (getenv("MX_GRAIN_LEVELS")) grain_levels();
-            else graphical(true);
+            else graphical(true,fonts_only);
             assert(mx_shutdown());
             CloseHandle(d.wake);
             return 0;
@@ -639,7 +662,7 @@ int wmain(int argc,wchar_t **argv) {
     assert(mx_boot(disk,&d) && mx_snapshot(&ui) && ui.params[24].value==3);
     assert(ui.params[24].cc==29 && ui.params[0].cc==20);
     assert(ui.channel==1 && live_route.id[0]=='A');
-    graphical(false);
+    graphical(false,false);
     assert(mx_shutdown());
     CloseHandle(d.wake);
     if (argc==7) puts("PASS product install, restart, PCM, PC, selection, sessions, maintenance and removal");

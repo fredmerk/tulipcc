@@ -5,6 +5,21 @@ ed5a7bb083225c6ac91b2d0bd37beaa27fcbf4b4, AMY pin
 a3bd14b6c6594ac01ee075e30e07c511bb89c471. The product module uses
 the existing ABI, preset storage, MIDI Learn and LVGL widget table.
 
+## Developer reference
+
+Use the [instrument guide](../../docs/INSTRUMENTS.md) for the module lifecycle,
+data ownership and common header. [The instrument entry](instrument.c) maps the
+eight stable parameter IDs into a complete AMY patch and voice targets. Preset
+records hold only the validated values and name. The host owns the preset
+session, MIDI mapping and serialized dispatch.
+
+[The panel](panel_impl.h) owns the XY cursor, assignment and gesture preview.
+It copies bounded edits to the control owner and reads acknowledged values
+back, including changes made via MIDI. [The preset view](preset_ui.h) submits
+name and slot requests through the existing worker. The platform owns the
+header controls. NO-YU owns the musical surface and preset controls.
+The parameter values and preset title use the [optional segment fonts](../resources/fonts/README.md).
+
 ## Sound provenance
 
 Fred and Dot's private NO-YU DREAM research informs the three tone
@@ -104,8 +119,8 @@ bank for comparison, using the same workflow and its trusted package.
 
 ## Independent build
 
-    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 12 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
-    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 12 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 13 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 13 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
 
 Use fresh output directories. The complete interface requires the
 updated Modular host. R11 uses the existing Writes configuration and
