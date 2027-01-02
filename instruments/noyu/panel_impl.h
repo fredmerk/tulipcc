@@ -4,7 +4,7 @@
 
 enum {
     PAD_X = 254, PAD_Y = 82, PAD_W = 516, PAD_H = 436, PAD_MARGIN = 12,
-    KEY_W = 222, KEY_H = 100, TRACK_W = 190, DRAG_THRESHOLD = 7, RETURN_STEPS = 10,
+    KEY_W = 222, KEY_H = 100, FILL_INSET = 3, DRAG_THRESHOLD = 7, RETURN_STEPS = 10,
     INK = 0xeedfcf, MIST = 0xb9c0d8, PEACH = 0xf6b57d, BLUE = 0x90c8eb,
     PANEL_BG = 0x222246, CARD = 0x353570, EDGE = 0x656179, GRID_COLOR = 0x484862
 };
@@ -82,7 +82,7 @@ static void display_values(void) {
     for (unsigned i = 0; i < CONTROL_COUNT; i++) {
         if (displayed[i] == preview[i]) continue;
         displayed[i] = preview[i];
-        lv_obj_set_width(fills[i], TRACK_W * preview[i] / 100);
+        lv_obj_set_width(fills[i], (KEY_W-2*FILL_INSET-2) * preview[i] / 100);
         lv_label_set_text_fmt(meters[i], "%u", (unsigned)preview[i]);
     }
     int x = PAD_MARGIN + (PAD_W-2*PAD_MARGIN) * preview[axes[0]] / 100;
@@ -92,12 +92,19 @@ static void display_values(void) {
     lv_obj_set_pos(cursor_dot, x-8, y-8);
 }
 
+static void tint_fill(unsigned id, bool pressed) {
+    unsigned color = id == axes[0] ? (pressed ? 0x8a655f : 0x86545b) :
+                     id == axes[1] ? (pressed ? 0x58779b : 0x456696) :
+                                     (pressed ? 0x665a7a : 0x535076);
+    lv_obj_set_style_bg_color(fills[id], lv_color_hex(color), 0);
+}
+
 static void display_axes(void) {
     for (unsigned i = 0; i < CONTROL_COUNT; i++) {
         bool x = i == axes[0], y = i == axes[1];
         unsigned accent = x ? PEACH : y ? BLUE : MIST;
         lv_obj_set_style_bg_color(keys[i], lv_color_hex(x ? 0x543d48 : y ? 0x354b62 : CARD), 0);
-        lv_obj_set_style_bg_color(fills[i], lv_color_hex(accent), 0);
+        tint_fill(i, false);
         lv_label_set_text_static(badges[i], x ? "X" : y ? "Y" : "");
         lv_obj_set_style_text_color(badges[i], lv_color_hex(accent), 0);
     }
@@ -141,6 +148,10 @@ static void open_assignment(void) {
 /* Both product builds use the same pinned LVGL input layout. Read the pointer
  * sample from the event's device so v1's widget table stays byte-compatible. */
 static const lv_indev_t *pointer(lv_event_t *event) {
+    lv_event_code_t code = lv_event_get_code(event);
+    if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING &&
+        code != LV_EVENT_PRESS_LOST && code != LV_EVENT_LONG_PRESSED &&
+        code != LV_EVENT_RELEASED) return NULL;
     const lv_indev_t *input = lv_event_get_indev(event);
     return input && lv_indev_get_type(input) == LV_INDEV_TYPE_POINTER ? input : NULL;
 }
@@ -160,11 +171,13 @@ static void key_event(lv_event_t *event) {
         touch.down = true;
         touch.drag = DRAG_NONE;
         touch.held = false;
+        tint_fill(id, true);
         return;
     }
     if (!touch.down || touch.id != id) return;
     if (code == LV_EVENT_PRESS_LOST) {
         touch.down = touch.tapped = false;
+        tint_fill(id, false);
         return;
     }
     if (code == LV_EVENT_PRESSING && !touch.held) {
@@ -181,6 +194,7 @@ static void key_event(lv_event_t *event) {
         touch.held = true;
     } else if (code == LV_EVENT_RELEASED) {
         touch.down = false;
+        tint_fill(id, false);
         if (touch.held) {
             touch.tapped = false;
             open_assignment();
@@ -305,14 +319,15 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
         lv_obj_add_flag(key, LV_OBJ_FLAG_PRESS_LOCK);
         lv_obj_set_style_bg_color(key, lv_color_hex(0x665a77), LV_STATE_PRESSED);
         lv_obj_add_event_cb(key, key_event, LV_EVENT_ALL, (void *)(uintptr_t)i);
-        lv_obj_t *name = header_label(key, names[i], 15, 18, &lv_font_montserrat_18, INK);
+        /* The fill and labels carry the readout. The parent receives the gesture
+         * across the whole key, including its unfilled area. */
+        fills[i] = stroke(key, FILL_INSET, FILL_INSET, 1, KEY_H-2*FILL_INSET-2, CARD);
+        lv_obj_t *name = header_label(key, names[i], 15, 38, &lv_font_montserrat_18, INK);
         lv_obj_set_style_text_letter_space(name, 2, 0);
-        meters[i] = header_label(key, "", 159, 19, &lv_font_montserrat_18, INK);
+        meters[i] = header_label(key, "", 159, 39, &lv_font_montserrat_18, INK);
         lv_obj_set_width(meters[i], 46);
         lv_obj_set_style_text_align(meters[i], LV_TEXT_ALIGN_RIGHT, 0);
-        badges[i] = header_label(key, "", 133, 21, &lv_font_montserrat_12, MIST);
-        stroke(key, 15, 60, TRACK_W, 14, 0x484862);
-        fills[i] = stroke(key, 15, 60, 1, 14, MIST);
+        badges[i] = header_label(key, "", 133, 41, &lv_font_montserrat_12, MIST);
     }
     lv_obj_t *pad = box(root, PAD_X, PAD_Y, PAD_W, PAD_H, 0x303044, EDGE);
     lv_obj_add_flag(pad, LV_OBJ_FLAG_PRESS_LOCK);

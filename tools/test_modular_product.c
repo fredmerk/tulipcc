@@ -248,16 +248,17 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
     tap(touch,80,115);
     assert(ui.params[0].value==14);
 
-    pointer(touch,80,110,true);
+    pointer(touch,24,166,true);
+    assert(lv_obj_has_state(by_label(root,"LIGHT"),LV_STATE_PRESSED));
     assert(ui.params[0].value==14);
-    pointer(touch,120,110,true);
+    pointer(touch,64,166,true);
     pump();
     assert(mx_snapshot(&ui) && ui.params[0].value==34);
-    pointer(touch,120,86,true);
+    pointer(touch,64,142,true);
     pump();
     mx_snapshot(&ui);
     assert(ui.params[0].value==34);
-    pointer(touch,120,86,false);
+    pointer(touch,64,142,false);
     pointer(touch,120,156,true);
     pointer(touch,123,132,true);
     pointer(touch,123,132,false);
