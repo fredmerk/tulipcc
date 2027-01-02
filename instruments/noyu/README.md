@@ -94,8 +94,8 @@ both values back to where they were before touching the pad. Axis
 assignments and HOLD/RETURN are local to the current panel session.
 
 The top bar follows NOJU's preset workflow. Use minus and
-plus to move to adjacent slots, or open the sound name to find a
-preset by number or part of its name. Revert to saved reloads the
+plus to move to adjacent slots. Tap the sound name to scroll the drop-down
+list or use the adjacent search by number or name. Revert to saved reloads the
 sound from its preset. A star marks unsaved changes. The Save icon
 opens the user destination and a 1?12 character name field, with
 confirmation before overwriting an occupied slot. Factory sounds are
@@ -119,8 +119,8 @@ bank for comparison, using the same workflow and its trusted package.
 
 ## Independent build
 
-    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 13 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
-    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 13 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 14 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 14 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
 
 Use fresh output directories. The complete interface requires the
 updated Modular host. R11 uses the existing Writes configuration and

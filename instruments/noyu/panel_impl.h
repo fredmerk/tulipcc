@@ -364,14 +364,12 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     lv_obj_set_style_text_align(axis_labels[0], LV_TEXT_ALIGN_RIGHT, 0);
     display_axes();
 
-    preset_button(root,LV_SYMBOL_MINUS,122,12,40,preset_entry_action,0);
-    presets.selector = preset_button(root,"001  Dream",166,12,236,preset_entry_action,2);
-    lv_obj_set_style_bg_color(presets.selector, lv_color_hex(AMBER), 0);
-    lv_obj_t *preset_name = lv_obj_get_child(presets.selector,0);
-    lv_obj_set_style_text_font(preset_name, &modula_segment14_15, 0);
-    lv_obj_set_style_text_color(preset_name, lv_color_hex(BACKGROUND), 0);
-    preset_button(root,LV_SYMBOL_PLUS,406,12,40,preset_entry_action,1);
-    presets.save = preset_button(root,LV_SYMBOL_SAVE,454,12,46,preset_entry_action,3);
+    presets.minus = preset_button(root,LV_SYMBOL_MINUS,122,12,40,preset_entry_action,0);
+    create_preset_selector(root,&modula_segment14_15);
+    presets.plus = preset_button(root,LV_SYMBOL_PLUS,406,12,40,preset_entry_action,1);
+    lv_obj_set_ext_click_area(presets.minus,3);
+    lv_obj_set_ext_click_area(presets.plus,3);
+    presets.save = preset_button(root,LV_SYMBOL_SAVE,454,12,46,preset_entry_action,2);
     modes[0] = preset_button(root, "HOLD", 392, 555, 115, select_mode, 0);
     modes[1] = preset_button(root, "RETURN", 516, 555, 115, select_mode, 1);
     lv_obj_send_event(modes[0], LV_EVENT_CLICKED, NULL);

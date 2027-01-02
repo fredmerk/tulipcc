@@ -249,6 +249,45 @@ static void check_noyu_fonts(lv_obj_t *root) {
     puts("PASS NO-YU numeric and preset glyphs, fallback and shared header");
 }
 
+static void check_noyu_picker(lv_obj_t *root,lv_indev_t *touch,lv_display_t *display,const uint8_t *pixels) {
+    lv_obj_t *selector=by_label(root,"001  Dream");
+    assert(selector && lv_obj_check_type(selector,&lv_dropdown_class));
+    tap(touch,280,32);
+    assert(lv_dropdown_is_open(selector) && by_label(root,"FIND PRESET"));
+    capture_frame(display,pixels,"MX_PRESET_FRAME");
+    assert(mx_screen_key("Silver",0) && lv_dropdown_get_selected(selector)==1);
+    tap(touch,70,350);
+    assert(!lv_dropdown_is_open(selector) && lv_dropdown_get_selected(selector)==0);
+
+    tap(touch,280,32);
+    assert(mx_screen_key("Silver",0));
+    lv_obj_t *select=by_label(root,"Select");
+    assert(select);
+    lv_area_t action;
+    lv_obj_get_coords(select,&action);
+    tap(touch,(action.x1+action.x2)/2,(action.y1+action.y2)/2);
+    pump(); pump();
+    assert(mx_snapshot(&ui) && ui.slot==1 && by_label(root,"002  Silver Air"));
+
+    tap(touch,280,32);
+    lv_obj_t *list=lv_dropdown_get_list(selector);
+    lv_obj_scroll_to_y(list,0,LV_ANIM_OFF);
+    lv_obj_update_layout(list);
+    pointer(touch,280,470,true);
+    pointer(touch,280,365,true);
+    pointer(touch,280,245,true);
+    pointer(touch,280,170,false);
+    assert(lv_dropdown_is_open(selector) && lv_obj_get_scroll_y(list)>0);
+    lv_obj_scroll_to_y(list,0,LV_ANIM_OFF);
+    lv_obj_update_layout(list);
+    lv_area_t label;
+    lv_obj_get_coords(lv_obj_get_child(list,0),&label);
+    tap(touch,label.x1+15,label.y1+9);
+    pump(); pump();
+    assert(mx_snapshot(&ui) && ui.slot==0 && by_label(root,"001  Dream"));
+    puts("PASS NO-YU preset drop-down, outside cancellation, search and direct recall");
+}
+
 static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *display,const uint8_t *pixels,
                            bool fonts_only) {
     capture_frame(display,pixels,"MX_NOJU_FRAME");
@@ -262,6 +301,7 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
     capture_frame(display,pixels,"MX_FRAME");
     if (fonts_only) {
         check_noyu_fonts(root);
+        check_noyu_picker(root,touch,display,pixels);
         return;
     }
 
