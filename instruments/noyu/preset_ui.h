@@ -184,6 +184,9 @@ static void open_search(void) {
 static void preset_list_event(lv_event_t *event) {
     switch (lv_event_get_code(event)) {
     case LV_EVENT_READY:
+        /* Reuse the common list style. Its READY callback raises the host
+         * dismiss shield, so skip that callback for our two-pane picker. */
+        event->stop_processing = 1;
         open_search();
         break;
     case LV_EVENT_CANCEL:
@@ -217,17 +220,8 @@ static void create_preset_selector(lv_obj_t *root, const lv_font_t *font) {
     lv_dropdown_set_text(selector,"");
     presets.title_label = header_label(selector,"001  Dream",0,0,font,BACKGROUND);
     lv_obj_center(presets.title_label);
-    lv_obj_t *list = ((lv_dropdown_t *)selector)->list;
-    header_box_style(list,PANEL,BORDER);
-    lv_obj_add_flag(list,LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_pad_hor(list,18,0);
-    lv_obj_set_style_pad_ver(list,12,0);
-    lv_obj_set_style_text_color(list,lv_color_hex(CREAM),0);
-    lv_obj_set_style_text_font(list,&lv_font_montserrat_24,0);
-    lv_obj_set_style_bg_color(list,lv_color_hex(AMBER),LV_PART_SELECTED | LV_STATE_CHECKED);
-    lv_obj_set_style_bg_opa(list,LV_OPA_COVER,LV_PART_SELECTED | LV_STATE_CHECKED);
-    lv_obj_set_style_text_color(list,lv_color_hex(BACKGROUND),LV_PART_SELECTED | LV_STATE_CHECKED);
     lv_obj_add_event_cb(selector,preset_list_event,LV_EVENT_READY,NULL);
+    header_dropdown_list(selector);
     lv_obj_add_event_cb(selector,preset_list_event,LV_EVENT_CANCEL,NULL);
     lv_obj_add_event_cb(selector,preset_list_event,LV_EVENT_LEAVE,NULL);
     lv_obj_add_event_cb(selector,preset_list_event,LV_EVENT_VALUE_CHANGED,NULL);

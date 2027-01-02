@@ -273,10 +273,13 @@ static void check_noyu_picker(lv_obj_t *root,lv_indev_t *touch,lv_display_t *dis
     lv_obj_t *list=lv_dropdown_get_list(selector);
     lv_obj_scroll_to_y(list,0,LV_ANIM_OFF);
     lv_obj_update_layout(list);
-    pointer(touch,280,470,true);
-    pointer(touch,280,365,true);
-    pointer(touch,280,245,true);
-    pointer(touch,280,170,false);
+    assert(lv_obj_get_style_text_font(list,LV_PART_MAIN)==&lv_font_montserrat_18);
+    lv_area_t bounds;
+    lv_obj_get_coords(list,&bounds);
+    pointer(touch,280,bounds.y2-18,true);
+    pointer(touch,280,(bounds.y1+bounds.y2)/2,true);
+    pointer(touch,280,bounds.y1+25,true);
+    pointer(touch,280,bounds.y1+25,false);
     assert(lv_dropdown_is_open(selector) && lv_obj_get_scroll_y(list)>0);
     lv_obj_scroll_to_y(list,0,LV_ANIM_OFF);
     lv_obj_update_layout(list);
@@ -285,7 +288,7 @@ static void check_noyu_picker(lv_obj_t *root,lv_indev_t *touch,lv_display_t *dis
     tap(touch,label.x1+15,label.y1+9);
     pump(); pump();
     assert(mx_snapshot(&ui) && ui.slot==0 && by_label(root,"001  Dream"));
-    puts("PASS NO-YU preset drop-down, outside cancellation, search and direct recall");
+    puts("PASS NO-YU preset drop-down typography, scroll, outside cancellation, search and direct recall");
 }
 
 static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *display,const uint8_t *pixels,
