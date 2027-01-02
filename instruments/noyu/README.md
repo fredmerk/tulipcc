@@ -100,8 +100,8 @@ bank for comparison, using the same workflow and its trusted package.
 
 ## Independent build
 
-    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 10 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
-    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 10 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 11 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 11 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
 
 Use fresh output directories. The complete interface requires the
 updated Modular host. R11 uses the existing Writes configuration and

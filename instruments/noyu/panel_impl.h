@@ -111,11 +111,8 @@ static void display_values(void) {
     lv_obj_set_pos(cursor_dot, x-8, y-8);
 }
 
-static void tint_fill(unsigned id, bool pressed) {
-    unsigned color = id == axes[0] ? (pressed ? 0x8a655f : 0x86545b) :
-                     id == axes[1] ? (pressed ? 0x58779b : 0x456696) :
-                                     (pressed ? 0x665a7a : 0x535076);
-    lv_obj_set_style_bg_color(fills[id], lv_color_hex(color), 0);
+static void highlight_value(unsigned id, bool pressed) {
+    lv_obj_set_style_text_color(meters[id], lv_color_hex(pressed ? 0xffffff : INK), 0);
 }
 
 static void display_axes(void) {
@@ -123,7 +120,7 @@ static void display_axes(void) {
         bool x = i == axes[0], y = i == axes[1];
         unsigned accent = x ? PEACH : y ? BLUE : MIST;
         lv_obj_set_style_bg_color(keys[i], lv_color_hex(x ? 0x543d48 : y ? 0x354b62 : CARD), 0);
-        tint_fill(i, false);
+        lv_obj_set_style_bg_color(fills[i], lv_color_hex(x ? 0x86545b : y ? 0x456696 : 0x535076), 0);
         lv_label_set_text_static(badges[i], x ? "X" : y ? "Y" : "");
         lv_obj_set_style_text_color(badges[i], lv_color_hex(accent), 0);
     }
@@ -190,13 +187,13 @@ static void key_event(lv_event_t *event) {
         touch.down = true;
         touch.drag = DRAG_NONE;
         touch.held = false;
-        tint_fill(id, true);
+        highlight_value(id, true);
         return;
     }
     if (!touch.down || touch.id != id) return;
     if (code == LV_EVENT_PRESS_LOST) {
         touch.down = touch.tapped = false;
-        tint_fill(id, false);
+        highlight_value(id, false);
         return;
     }
     if (code == LV_EVENT_PRESSING && !touch.held) {
@@ -212,7 +209,7 @@ static void key_event(lv_event_t *event) {
         touch.held = true;
     } else if (code == LV_EVENT_RELEASED) {
         touch.down = false;
-        tint_fill(id, false);
+        highlight_value(id, false);
         if (touch.held) {
             touch.tapped = false;
             open_assignment();
@@ -337,7 +334,6 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
         int x = i < 4 ? 16 : 786, y = PAD_Y + 112*(i%4);
         lv_obj_t *key = keys[i] = box(root, x, y, KEY_W, KEY_H, CARD, EDGE);
         lv_obj_add_flag(key, LV_OBJ_FLAG_PRESS_LOCK);
-        lv_obj_set_style_bg_color(key, lv_color_hex(0x665a77), LV_STATE_PRESSED);
         lv_obj_add_event_cb(key, key_event, LV_EVENT_ALL, (void *)(uintptr_t)i);
         /* The fill and labels carry the readout. The parent receives the gesture
          * across the whole key, including its unfilled area. */

@@ -248,8 +248,14 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
     tap(touch,80,115);
     assert(ui.params[0].value==14);
 
+    lv_obj_t *light=by_label(root,"LIGHT");
+    assert(light);
+    lv_color_t background=lv_obj_get_style_bg_color(light,LV_PART_MAIN);
+    lv_color_t fill=lv_obj_get_style_bg_color(lv_obj_get_child(light,0),LV_PART_MAIN);
     pointer(touch,24,166,true);
-    assert(lv_obj_has_state(by_label(root,"LIGHT"),LV_STATE_PRESSED));
+    assert(lv_obj_has_state(light,LV_STATE_PRESSED));
+    assert(lv_color_eq(background,lv_obj_get_style_bg_color(light,LV_PART_MAIN)) &&
+           lv_color_eq(fill,lv_obj_get_style_bg_color(lv_obj_get_child(light,0),LV_PART_MAIN)));
     assert(ui.params[0].value==14);
     pointer(touch,64,166,true);
     pump();
