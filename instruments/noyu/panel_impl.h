@@ -1,19 +1,33 @@
 /* SPDX-License-Identifier: MIT */
 #include "widgets.h"
+#include "indev/lv_indev_private.h"
 
-enum { GRID = 7 };
-static const char *const choices = "LIGHT\nWARMTH\nGRAIN\nDRIFT\nAIR\nYANCHA\nBLOOM\nFADE";
+enum {
+    PAD_X = 254, PAD_Y = 82, PAD_W = 516, PAD_H = 436, PAD_MARGIN = 12,
+    KEY_W = 222, KEY_H = 100, TRACK_W = 190, DRAG_THRESHOLD = 7, RETURN_STEPS = 10,
+    INK = 0xeedfcf, MIST = 0xb9c0d8, PEACH = 0xf6b57d, BLUE = 0x90c8eb,
+    PANEL_BG = 0x222246, CARD = 0x353570, EDGE = 0x656179, GRID_COLOR = 0x484862
+};
 typedef struct {
     uint8_t mask, values[CONTROL_COUNT], operation, slot;
     char name[PRESET_NAME+1];
     bool overwrite;
 } noyu_gesture;
-static lv_obj_t *axis[2], *slider[CONTROL_COUNT], *meter[CONTROL_COUNT];
-static lv_obj_t *cells[GRID * GRID], *status_label;
 static noyu_gesture pending;
-static unsigned marker;
-static uint8_t preview[CONTROL_COUNT];
-static bool updating;
+static uint8_t preview[CONTROL_COUNT], displayed[CONTROL_COUNT], axes[2];
+static lv_obj_t *keys[CONTROL_COUNT], *fills[CONTROL_COUNT], *meters[CONTROL_COUNT];
+static lv_obj_t *badges[CONTROL_COUNT], *axis_labels[2], *crosshair[2], *cursor_dot;
+static lv_obj_t *modes[2], *status_label, *assignment;
+static const char *shown_status;
+static bool return_mode, pad_down;
+static uint8_t return_start[2], return_from[2], return_step;
+static struct {
+    lv_point_t start;
+    uint32_t time, last_tap;
+    unsigned id, previous_tap;
+    int value;
+    bool down, moved, held, tapped;
+} touch;
 static preset_result last_result;
 static unsigned cursor = PRESET_NONE;
 static bool empty_selection, save_ack;
@@ -31,49 +45,231 @@ typedef struct {
 _Static_assert(sizeof(noyu_gesture) <= sizeof(mx_gesture), "gesture capacity");
 _Static_assert(sizeof(noyu_readout) <= sizeof(mx_readout), "readout capacity");
 
+static int bound(int value, int maximum) {
+    if (value < 0) return 0;
+    return value > maximum ? maximum : value;
+}
+
 static void set_preview(unsigned id, unsigned value) {
+    if (preview[id] == value) return;
     preview[id] = value;
     pending.values[id] = value;
     pending.mask |= 1u << id;
 }
+
+static lv_obj_t *box(lv_obj_t *parent, int x, int y, int width, int height,
+                     unsigned background, unsigned border) {
+    lv_obj_t *obj = lv_obj_create(parent);
+    header_box_style(obj, background, border);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, width, height);
+    return obj;
+}
+
+static lv_obj_t *stroke(lv_obj_t *parent, int x, int y, int width, int height, unsigned color) {
+    lv_obj_t *obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(obj);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, width, height);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+    return obj;
+}
+
 static void display_values(void) {
-    updating = true;
     for (unsigned i = 0; i < CONTROL_COUNT; i++) {
-        lv_slider_set_value(slider[i], preview[i], LV_ANIM_OFF);
-        lv_label_set_text_fmt(meter[i], "%u", (unsigned)preview[i]);
+        if (displayed[i] == preview[i]) continue;
+        displayed[i] = preview[i];
+        lv_obj_set_width(fills[i], TRACK_W * preview[i] / 100);
+        lv_label_set_text_fmt(meters[i], "%u", (unsigned)preview[i]);
     }
-    unsigned x = lv_dropdown_get_selected(axis[0]);
-    unsigned y = lv_dropdown_get_selected(axis[1]);
-    unsigned next = ((100 - preview[y]) * (GRID-1) + 50) / 100 * GRID +
-                    (preview[x] * (GRID-1) + 50) / 100;
-    if (marker != next) {
-        if (marker < GRID*GRID)
-            lv_obj_set_style_bg_color(cells[marker], lv_color_hex(0x292b34), 0);
-        lv_obj_set_style_bg_color(cells[next], lv_color_hex(0xa1bae8), 0);
-        marker = next;
-    }
-    updating = false;
+    int x = PAD_MARGIN + (PAD_W-2*PAD_MARGIN) * preview[axes[0]] / 100;
+    int y = PAD_MARGIN + (PAD_H-2*PAD_MARGIN) * (100-preview[axes[1]]) / 100;
+    lv_obj_set_pos(crosshair[0], x, 2);
+    lv_obj_set_pos(crosshair[1], 2, y);
+    lv_obj_set_pos(cursor_dot, x-8, y-8);
 }
+
+static void display_axes(void) {
+    for (unsigned i = 0; i < CONTROL_COUNT; i++) {
+        bool x = i == axes[0], y = i == axes[1];
+        unsigned accent = x ? PEACH : y ? BLUE : MIST;
+        lv_obj_set_style_bg_color(keys[i], lv_color_hex(x ? 0x543d48 : y ? 0x354b62 : CARD), 0);
+        lv_obj_set_style_bg_color(fills[i], lv_color_hex(accent), 0);
+        lv_label_set_text_static(badges[i], x ? "X" : y ? "Y" : "");
+        lv_obj_set_style_text_color(badges[i], lv_color_hex(accent), 0);
+    }
+    lv_label_set_text_fmt(axis_labels[0], "X  %s", names[axes[0]]);
+    lv_label_set_text_fmt(axis_labels[1], "Y  %s", names[axes[1]]);
+    display_values();
+}
+
+static void close_assignment(void) {
+    lv_obj_add_flag(assignment, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_delete_async(assignment);
+    assignment = NULL;
+}
+
+static void assign_axis(lv_event_t *event) {
+    unsigned axis = (uintptr_t)lv_event_get_user_data(event);
+    if (axis < 2) {
+        if (axes[1-axis] == touch.id) axes[1-axis] = axes[axis];
+        axes[axis] = touch.id;
+        display_axes();
+    }
+    close_assignment();
+}
+
+static void open_assignment(void) {
+    return_step = 0;
+    assignment = lv_obj_create(panel_root);
+    lv_obj_remove_style_all(assignment);
+    lv_obj_remove_flag(assignment, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(assignment, 1024, 600);
+    lv_obj_add_event_cb(assignment, assign_axis, LV_EVENT_CLICKED, (void *)(uintptr_t)2);
+    lv_obj_t *menu = box(assignment, 310, 204, 404, 172, PANEL_BG, EDGE);
+    lv_obj_set_style_pad_hor(menu, 0, 0);
+    lv_obj_set_style_pad_ver(menu, 0, 0);
+    header_label(menu, names[touch.id], 22, 20, &lv_font_montserrat_18, INK);
+    preset_button(menu, "Assign X", 22, 65, 170, assign_axis, 0);
+    preset_button(menu, "Assign Y", 211, 65, 170, assign_axis, 1);
+    preset_button(menu, "Cancel", 140, 120, 120, assign_axis, 2);
+}
+
+/* Both product builds use the same pinned LVGL input layout. Read the pointer
+ * sample from the event's device so v1's widget table stays byte-compatible. */
+static const lv_indev_t *pointer(lv_event_t *event) {
+    const lv_indev_t *input = lv_event_get_indev(event);
+    return input && lv_indev_get_type(input) == LV_INDEV_TYPE_POINTER ? input : NULL;
+}
+
+static void key_event(lv_event_t *event) {
+    const lv_indev_t *input = pointer(event);
+    if (!input) return;
+    lv_event_code_t code = lv_event_get_code(event);
+    unsigned id = (uintptr_t)lv_event_get_user_data(event);
+    lv_point_t point = input->pointer.act_point;
+    if (code == LV_EVENT_PRESSED) {
+        return_step = 0;
+        touch.start = point;
+        touch.time = input->pr_timestamp;
+        touch.value = preview[id];
+        touch.id = id;
+        touch.down = true;
+        touch.moved = touch.held = false;
+        return;
+    }
+    if (!touch.down || touch.id != id) return;
+    if (code == LV_EVENT_PRESS_LOST) {
+        touch.down = touch.tapped = false;
+        return;
+    }
+    int dx = point.x - touch.start.x, dy = point.y - touch.start.y;
+    if (dx >= DRAG_THRESHOLD || dx <= -DRAG_THRESHOLD ||
+        dy >= DRAG_THRESHOLD || dy <= -DRAG_THRESHOLD) touch.moved = true;
+    if (code == LV_EVENT_PRESSING && !touch.held && touch.moved) {
+        set_preview(id, bound(touch.value + dx/2 - dy/8, 100));
+        display_values();
+    } else if (code == LV_EVENT_LONG_PRESSED && !touch.moved) {
+        touch.held = true;
+    } else if (code == LV_EVENT_RELEASED) {
+        touch.down = false;
+        if (touch.held && !touch.moved) {
+            touch.tapped = false;
+            open_assignment();
+        } else if (!touch.held && !touch.moved) {
+            if (touch.tapped && touch.previous_tap == id && touch.time - touch.last_tap <= 350) {
+                set_preview(id, factory_sounds[0][id]);
+                display_values();
+                touch.tapped = false;
+            } else {
+                touch.previous_tap = id;
+                touch.last_tap = touch.time;
+                touch.tapped = true;
+            }
+        } else {
+            touch.tapped = false;
+        }
+    }
+}
+
 static void xy(lv_event_t *event) {
-    unsigned index = (uintptr_t)lv_event_get_user_data(event);
-    unsigned x = lv_dropdown_get_selected(axis[0]), y = lv_dropdown_get_selected(axis[1]);
-    set_preview(x, (index % GRID) * 100 / (GRID-1));
-    set_preview(y, (GRID-1 - index / GRID) * 100 / (GRID-1));
-    display_values();
+    const lv_indev_t *input = pointer(event);
+    if (!input) return;
+    lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_PRESSED) {
+        touch.tapped = false;
+        return_step = 0;
+        pad_down = true;
+        for (unsigned i = 0; i < 2; i++) return_start[i] = preview[axes[i]];
+    }
+    if (!pad_down) return;
+    if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING || code == LV_EVENT_RELEASED) {
+        lv_point_t point = input->pointer.act_point;
+        int x = bound(point.x - PAD_X - PAD_MARGIN, PAD_W-2*PAD_MARGIN);
+        int y = bound(point.y - PAD_Y - PAD_MARGIN, PAD_H-2*PAD_MARGIN);
+        set_preview(axes[0], (100*x + (PAD_W-2*PAD_MARGIN)/2) / (PAD_W-2*PAD_MARGIN));
+        set_preview(axes[1], 100 - (100*y + (PAD_H-2*PAD_MARGIN)/2) / (PAD_H-2*PAD_MARGIN));
+        display_values();
+    }
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        pad_down = false;
+        if (return_mode) {
+            for (unsigned i = 0; i < 2; i++) return_from[i] = preview[axes[i]];
+            return_step = 1;
+        }
+    }
 }
-static void axis_changed(lv_event_t *event) {
-    unsigned which = (uintptr_t)lv_event_get_user_data(event);
-    unsigned chosen = lv_dropdown_get_selected(axis[which]);
-    if (chosen == lv_dropdown_get_selected(axis[1-which]))
-        lv_dropdown_set_selected(axis[1-which], (chosen+1) % CONTROL_COUNT);
-    display_values();
+
+static void select_mode(lv_event_t *event) {
+    return_mode = (uintptr_t)lv_event_get_user_data(event);
+    if (!return_mode) return_step = 0;
+    for (unsigned i = 0; i < 2; i++) {
+        bool active = i == (unsigned)return_mode;
+        lv_obj_set_style_bg_color(modes[i], lv_color_hex(active ? PEACH : CARD), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(modes[i],0), lv_color_hex(active ? PANEL_BG : INK), 0);
+    }
 }
-static void slide(lv_event_t *event) {
-    if (updating) return;
-    unsigned i = (uintptr_t)lv_event_get_user_data(event);
-    set_preview(i, lv_slider_get_value(slider[i]));
-    display_values();
+
+static void matrix_background(lv_obj_t *pad) {
+    for (unsigned i = 1; i < 12; i++) {
+        stroke(pad, i*(PAD_W-2)/12, 2, 1, PAD_H-4, GRID_COLOR);
+        stroke(pad, 2, i*(PAD_H-2)/12, PAD_W-4, 1, GRID_COLOR);
+    }
+    /* Fixed geometry for the two veils. LVGL clips this background to the
+     * dirty area when the cursor moves, including on the partial R11 buffer. */
+    static const int16_t height[2][13] = {
+        {280, 250, 236, 244, 271, 294, 291, 256, 208, 169, 148, 150, 165},
+        {156, 137, 139, 166, 202, 222, 211, 186, 151, 118, 89, 67, 54}
+    };
+    static lv_point_precise_t lines[2][5][25];
+    for (unsigned veil = 0; veil < 2; veil++) {
+        for (unsigned strand = 0; strand < 5; strand++) {
+            lv_point_precise_t *points = lines[veil][strand];
+            for (unsigned i = 0; i < 13; i++) {
+                points[2*i].x = i * (PAD_W-3) / 12;
+                points[2*i].y = height[veil][i] + strand*(6 + (i < 6 ? i : 12-i));
+            }
+            for (unsigned i = 1; i < 24; i+=2) {
+                int left = points[i-1].y, right = points[i+1].y;
+                int before = points[i>1 ? i-3 : 0].y;
+                int after = points[i<23 ? i+3 : 24].y;
+                points[i].x = (points[i-1].x + points[i+1].x) / 2;
+                points[i].y = (9*(left+right) - before - after) / 16;
+            }
+            lv_obj_t *line = lv_line_create(pad);
+            lv_obj_remove_style_all(line);
+            lv_obj_remove_flag(line, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+            lv_line_set_points(line, points, 25);
+            unsigned color = veil ? (strand == 2 ? 0x58708a : 0x3d536f) :
+                                    (strand == 2 ? 0x886357 : 0x654b57);
+            lv_obj_set_style_line_color(line, lv_color_hex(color), 0);
+            lv_obj_set_style_line_width(line, strand == 2 ? 2 : 1, 0);
+        }
+    }
 }
+
 static bool create_panel(const mx_widgets *api, lv_obj_t *root,
                          void (*panic)(void), void (*gate)(bool)) {
     (void)panic;
@@ -82,52 +278,62 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     widgets = api;
     panel_root = root;
     pending = (noyu_gesture){0};
-    marker = GRID * GRID;
-    memset(&presets,0,sizeof(presets));
+    memset(&touch, 0, sizeof(touch));
+    memset(&presets, 0, sizeof(presets));
+    memset(displayed, 255, sizeof(displayed));
+    memcpy(preview, factory_sounds[0], sizeof(preview));
+    axes[0] = GRAIN;
+    axes[1] = YANCHA;
+    pad_down = return_mode = false;
+    return_step = 0;
+    assignment = NULL;
+    shown_status = NULL;
     lv_obj_remove_style_all(root);
     lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(root, lv_color_hex(0x161720), 0);
+    lv_obj_set_style_bg_color(root, lv_color_hex(BACKGROUND), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
-    header_label(root, "NO-YU", 16, 15, &lv_font_montserrat_24, 0xc4d5fa);
-    header_label(root, "Ambient Synthesizer", 29, 515, &lv_font_montserrat_18, 0xc4d5fa);
+    stroke(root, 0, 64, 1024, 484, PANEL_BG);
     for (unsigned i = 0; i < CONTROL_COUNT; i++) {
-        int x = i < 4 ? 28 : 762, y = 113 + 99*(i%4);
-        header_label(root, names[i], x, y, &lv_font_montserrat_18, 0xc4d5fa);
-        meter[i] = header_label(root, "0", x+182, y, &lv_font_montserrat_18, 0xc4d5fa);
-        slider[i] = header_slider(root, x, y+39, 213);
-        lv_slider_set_range(slider[i], 0, 100);
-        lv_obj_set_ext_click_area(slider[i], 14);
-        lv_obj_add_event_cb(slider[i], slide, LV_EVENT_VALUE_CHANGED, (void *)(uintptr_t)i);
+        int x = i < 4 ? 16 : 786, y = PAD_Y + 112*(i%4);
+        lv_obj_t *key = keys[i] = box(root, x, y, KEY_W, KEY_H, CARD, EDGE);
+        lv_obj_add_flag(key, LV_OBJ_FLAG_PRESS_LOCK);
+        lv_obj_add_event_cb(key, key_event, LV_EVENT_ALL, (void *)(uintptr_t)i);
+        lv_obj_t *name = header_label(key, names[i], 15, 18, &lv_font_montserrat_18, INK);
+        lv_obj_set_style_text_letter_space(name, 2, 0);
+        meters[i] = header_label(key, "", 159, 19, &lv_font_montserrat_18, INK);
+        lv_obj_set_width(meters[i], 46);
+        lv_obj_set_style_text_align(meters[i], LV_TEXT_ALIGN_RIGHT, 0);
+        badges[i] = header_label(key, "", 133, 21, &lv_font_montserrat_12, MIST);
+        stroke(key, 15, 68, TRACK_W, 4, EDGE);
+        fills[i] = stroke(key, 15, 68, 1, 4, MIST);
     }
-    header_label(root, "X", 284, 68, &lv_font_montserrat_18, 0xc4d5fa);
-    header_label(root, "Y", 520, 68, &lv_font_montserrat_18, 0xc4d5fa);
-    for (unsigned i = 0; i < 2; i++) {
-        axis[i] = lv_dropdown_create(panel_root);
-        header_box_style(axis[i], 0x292b34, 0x687898);
-        lv_obj_set_pos(axis[i], 307+236*i, 58);
-        lv_obj_set_size(axis[i], 181, 37);
-        lv_obj_set_style_pad_hor(axis[i], 8, 0);
-        lv_obj_set_style_pad_ver(axis[i], 6, 0);
-        lv_dropdown_set_options_static(axis[i], choices);
-        lv_dropdown_set_selected(axis[i], i ? AIR : DRIFT);
-        header_dropdown_list(axis[i]);
-        lv_obj_add_event_cb(axis[i], axis_changed, LV_EVENT_VALUE_CHANGED, (void *)(uintptr_t)i);
-    }
-    for (unsigned i = 0; i < GRID*GRID; i++) {
-        lv_obj_t *cell = lv_obj_create(root);
-        cells[i] = cell;
-        header_box_style(cell, 0x292b34, 0x353d52);
-        lv_obj_set_pos(cell, 282+66*(i%GRID), 110+56*(i/GRID));
-        lv_obj_set_size(cell, 64, 54);
-        lv_obj_add_event_cb(cell, xy, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
-    }
+    lv_obj_t *pad = box(root, PAD_X, PAD_Y, PAD_W, PAD_H, 0x303044, EDGE);
+    lv_obj_add_flag(pad, LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_add_event_cb(pad, xy, LV_EVENT_ALL, NULL);
+    matrix_background(pad);
+    crosshair[0] = stroke(pad, 0, 2, 1, PAD_H-4, 0xb3a8a8);
+    crosshair[1] = stroke(pad, 2, 0, PAD_W-4, 1, 0xb3a8a8);
+    cursor_dot = box(pad, 0, 0, 17, 17, INK, PEACH);
+    lv_obj_remove_flag(cursor_dot, LV_OBJ_FLAG_CLICKABLE);
+    axis_labels[0] = header_label(pad, "", PAD_W-166, PAD_H-38, &lv_font_montserrat_18, PEACH);
+    axis_labels[1] = header_label(pad, "", 18, 15, &lv_font_montserrat_18, BLUE);
+    lv_obj_set_width(axis_labels[0], 146);
+    lv_obj_set_style_text_align(axis_labels[0], LV_TEXT_ALIGN_RIGHT, 0);
+    display_axes();
+
     preset_button(root,LV_SYMBOL_MINUS,122,12,40,preset_entry_action,0);
     presets.selector = preset_button(root,"001  Dream",166,12,236,preset_entry_action,2);
+    lv_obj_set_style_bg_color(presets.selector, lv_color_hex(AMBER), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(presets.selector,0), lv_color_hex(BACKGROUND), 0);
     preset_button(root,LV_SYMBOL_PLUS,406,12,40,preset_entry_action,1);
     presets.save = preset_button(root,LV_SYMBOL_SAVE,454,12,46,preset_entry_action,3);
-    status_label = header_label(root,"",29,566,&lv_font_montserrat_12,0xc4d5fa);
+    modes[0] = preset_button(root, "HOLD", 392, 555, 115, select_mode, 0);
+    modes[1] = preset_button(root, "RETURN", 516, 555, 115, select_mode, 1);
+    lv_obj_send_event(modes[0], LV_EVENT_CLICKED, NULL);
+    status_label = header_label(root,"",18,570,&lv_font_montserrat_12,MIST);
     return true;
 }
+
 static void sync_panel(const mx_readout *record) {
     noyu_readout view;
     memcpy(&view,record->data,sizeof(view));
@@ -135,17 +341,35 @@ static void sync_panel(const mx_readout *record) {
     for (unsigned i = 0; i < CONTROL_COUNT; i++)
         if (!(pending.mask & (1u << i))) preview[i] = view.sound.values[i];
     display_values();
-    lv_label_set_text(status_label, view.saving ? "Saving..." :
+    const char *status = view.saving ? "Saving..." :
         view.result == PRESET_EMPTY ? "Empty slot. Dream applied." :
         view.result != PRESET_OK ? "Preset operation failed." :
-        view.saved ? "Preset saved." : "Select a cell to move both axes");
+        view.saved ? "Preset saved." : "";
+    if (shown_status != status) {
+        shown_status = status;
+        lv_label_set_text_static(status_label, status);
+    }
 }
+
 static bool take_panel(mx_gesture *record) {
+    if (pending.operation) {
+        return_step = 0;
+        pending.mask = 0;
+    } else if (return_step && !pending.mask) {
+        for (unsigned i = 0; i < 2; i++) {
+            unsigned value = (return_from[i]*(RETURN_STEPS-return_step) +
+                return_start[i]*return_step + RETURN_STEPS/2) / RETURN_STEPS;
+            set_preview(axes[i], value);
+        }
+        if (++return_step > RETURN_STEPS) return_step = 0;
+        display_values();
+    }
     if (!pending.mask && !pending.operation) return false;
     memcpy(record->data, &pending, sizeof(pending));
     pending = (noyu_gesture){0};
     return true;
 }
+
 static void read_panel(mx_readout *record, preset_session *cache, unsigned master) {
     (void)master;
     preset_cache = cache;

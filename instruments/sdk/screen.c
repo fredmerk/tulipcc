@@ -15,7 +15,9 @@ void __stdcall Sleep(unsigned long);
  * the subtree and acknowledges a fence. The control owner waits without
  * holding a mailbox, driver or AMY lock. */
 static atomic_uint detach, ready, finished;
-static lv_obj_t *custom, *midi_button, *master, *busy;
+static lv_obj_t *custom, *midi_button, *busy;
+static modula_header common;
+static int master_target = -1;
 static const mx_panel *mounted;
 static mx_gesture outgoing;
 static bool unsent;
@@ -51,7 +53,7 @@ bool mx_screen_detach(void) {
 }
 
 static mx_view v;
-static lv_obj_t *surface, *modal, *mark, *feedback, *program, *input, *channel, *panic_button, *gear;
+static lv_obj_t *surface, *modal, *feedback, *program, *input, *channel, *panic_button, *gear;
 static lv_obj_t *sliders[6], *values[6], *captions[6];
 static unsigned first, slot, target=1, assigned, cc, held, midi_feedback;
 static uint32_t pressed;
@@ -64,7 +66,7 @@ static lv_obj_t *learn_last;
 static lv_obj_t *learn_button, *target_label, *learn_status;
 static unsigned displayed_recording;
 enum { PICKER=100, GEAR, CONTINUE, CANCEL, PREV, NEXT, BACK, FORWARD, RECALL, SAVE,
-       PANIC, BANK, CONTROL=200, MAP=300, LESS=400, MORE, CONFIRM, REMOVE, TRUST, EXPORT_ONE, IMPORT_BANK, MIDI, MIDI_BACK, MIDI_NEXT, LEARN, LEARN_BACK, LEARN_NEXT, ARM=500, CLEAR=600 };
+       BANK=111, CONTROL=200, MAP=300, LESS=400, MORE, CONFIRM, REMOVE, TRUST, EXPORT_ONE, IMPORT_BANK, MIDI, MIDI_BACK, MIDI_NEXT, LEARN, LEARN_BACK, LEARN_NEXT, ARM=500, CLEAR=600 };
 
 static void show(lv_obj_t *obj, bool visible) {
     if (visible) lv_obj_remove_flag(obj,LV_OBJ_FLAG_HIDDEN);
@@ -106,6 +108,7 @@ static lv_obj_t *make_dialog(const char *name,bool cancel) {
     lv_obj_set_style_pad_all(box,0,0);
     title(box,name,22,20);
     if (cancel) button(box,748,10,140,"CANCEL",CANCEL);
+    if (v.mode==MX_PLAY) lv_obj_move_foreground(panic_button);
     return box;
 }
 static lv_obj_t *dialog(const char *name) { return make_dialog(name,true); }
@@ -297,21 +300,21 @@ static void learn_dialog(void) {
 static void update(void) {
     editing=true;
     bool music=v.mode==MX_PLAY;
-    bool original=music && mounted;
-    show(surface,music && !original);
-    show(master,music && !original);
-    show(midi_button,original);
-    show(feedback,!original);
-    show(mark,!original && music);
+    show(surface,music && !mounted);
+    show(midi_button,music);
+    show(feedback,!(music && mounted));
     show(input,music);
     show(channel,music);
     show(panic_button,music);
     show(gear,music);
-    if (music && original) {
+    if (music && common.master.slider) {
+        if (master_target < 0 && !lv_obj_has_state(common.master.slider,LV_STATE_PRESSED))
+            lv_slider_set_value(common.master.slider,v.master,LV_ANIM_OFF);
+        lv_label_set_text_fmt(common.master.value,"%u%%",v.master);
+    }
+    if (music && mounted) {
         mounted->sync(&v.readout);
     } else if (music) {
-        lv_slider_set_value(master,v.master,LV_ANIM_OFF);
-        lv_label_set_text_fmt(lv_obj_get_child(mark,0),"%02u  %s",v.bank,v.items[v.bank-1].name);
         lv_label_set_text_fmt(program,"Sound %03u    /    Slot %03u",v.slot+1,slot+1);
         for (unsigned j=0;j<6;j++) {
             unsigned i=first+j;
@@ -390,12 +393,7 @@ static void gesture(lv_event_t *ev) {
 }
 static void click(lv_event_t *ev) {
     unsigned cmd=(uintptr_t)lv_event_get_user_data(ev);
-    if (cmd==PANIC && v.mode==MX_PLAY && !atomic_load(&detach)) { panic_action(); return; }
     if (editing || waiting || atomic_load(&detach) || lv_obj_has_state(lv_event_get_target(ev),LV_STATE_DISABLED)) return;
-    if (cmd==MX_MASTER) {
-        submit(MX_MASTER,lv_slider_get_value(master),0);
-        return;
-    }
     if (cmd==CANCEL) {
         if (editing_cc) { midi_dialog(); return; }
         if (midi_open || learning) {
@@ -446,7 +444,6 @@ static void click(lv_event_t *ev) {
         case MX_LEARN_SAVE: submit(cmd,0,0); return;
         case PICKER: picker(); return;
         case CONTINUE: dismiss(); submit(MX_MAINTAIN,held,0); return;
-        case PANIC: panic_action(); return;
         case PREV: slot=(slot+127)%128; break;
         case NEXT: slot=(slot+1)%128; break;
         case BACK: first=first>=6?first-6:0; break;
@@ -479,6 +476,17 @@ static void click(lv_event_t *ev) {
     button(box,180,310,220,"APPLY",CONFIRM);
 }
 static lv_obj_t *maintenance;
+
+static void stop_play(void) {
+    if (v.mode==MX_PLAY && !atomic_load(&detach)) panic_action();
+}
+
+static void master_changed(lv_event_t *event) {
+    if (editing || atomic_load(&detach)) return;
+    master_target = lv_event_get_target(event)==common.restore_volume ? 100 :
+        lv_slider_get_value(common.master.slider);
+}
+
 static void unmount_panel(void) {
     dismiss();
     if (lv_dropdown_is_open(channel)) lv_dropdown_close(channel);
@@ -486,6 +494,8 @@ static void unmount_panel(void) {
     if (custom) lv_obj_delete(custom);
     custom=NULL;
     mounted=NULL;
+    common=(modula_header){0};
+    master_target=-1;
     v.panel=NULL;
     gate_touch(false);
     pressed=0;
@@ -498,36 +508,57 @@ void mx_screen_finish(void) {
     atomic_store(&finished,1);
 }
 static bool mount_panel(void) {
-    if (!v.panel) return true;
+    if (v.mode!=MX_PLAY) return true;
     custom=lv_obj_create(lv_screen_active());
     if (!custom) return false;
+    lv_obj_remove_style_all(custom);
+    lv_obj_remove_flag(custom,LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(custom,1024,600);
     lv_obj_set_pos(custom,0,0);
-    if (!v.panel->create(&widget_api,custom,panic_action,gate_touch)) return false;
+    if (v.panel && !v.panel->create(&widget_api,custom,stop_play,gate_touch)) return false;
     lv_obj_set_size(custom,1024,600);
     mounted=v.panel;
-    lv_obj_t *hit=lv_obj_create(custom);
-    lv_obj_remove_style_all(hit);
-    lv_obj_set_pos(hit,9,8);
-    lv_obj_set_size(hit,106,47);
+    /* Existing NOJU packages construct the platform header through the widget
+     * table. All other panels get the same chrome here, with their own presets. */
+    if (!header_bound()) {
+        const mx_item *item=&v.items[v.bank-1];
+        modula_mark identity={.suffix="XX",.accent=item->accent};
+        size_t length=strlen(item->name);
+        if (length>=2) for (unsigned i=0;i<2;i++) {
+            char c=item->name[length-2+i];
+            if (c>='a' && c<='z') c-='a'-'A';
+            if ((c>='A' && c<='Z') || (c>='0' && c<='9')) identity.suffix[i]=c;
+        }
+        if (!header_create_chrome(&common,custom,&identity)) return false;
+        lv_obj_add_event_cb(common.master.slider,master_changed,LV_EVENT_VALUE_CHANGED,NULL);
+        lv_obj_add_event_cb(common.restore_volume,master_changed,LV_EVENT_CLICKED,NULL);
+    }
+    lv_obj_t *hit=header_mark_button(custom);
+    if (!hit) return false;
     lv_obj_add_event_cb(hit,click,LV_EVENT_CLICKED,(void *)(uintptr_t)PICKER);
     return true;
 }
 static void arrange(void) {
-    bool original=mounted!=NULL;
-    lv_obj_set_pos(input,original?511:396,original?17:14);
-    lv_obj_set_size(input,original?140:165,38);
-    lv_obj_set_pos(channel,original?695:574,original?17:14);
-    lv_obj_set_size(channel,original?58:95,38);
-    lv_dropdown_set_symbol(channel,original?NULL:LV_SYMBOL_DOWN);
-    lv_obj_set_pos(gear,original?725:690,original?561:14);
-    lv_obj_set_width(gear,original?55:170);
-    lv_label_set_text(lv_obj_get_child(gear,0),original?LV_SYMBOL_SETTINGS:LV_SYMBOL_SETTINGS "  Hold 2s");
     lv_obj_move_foreground(input);
     lv_obj_move_foreground(channel);
     lv_obj_move_foreground(gear);
     lv_obj_move_foreground(midi_button);
 }
+
+static void send_edits(void) {
+    if (waiting || modal || atomic_load(&detach) || v.mode!=MX_PLAY) return;
+    if (master_target>=0) {
+        if ((unsigned)master_target!=v.master) submit(MX_MASTER,master_target,0);
+        if (waiting || (unsigned)master_target==v.master) master_target=-1;
+    }
+    if (!mounted || waiting) return;
+    if (!unsent) unsent=mounted->take(&outgoing);
+    if (unsent && mx_submit_gesture(v.epoch,&outgoing)) {
+        unsent=false;
+        waiting=true;
+    }
+}
+
 static void sync_view(lv_timer_t *timer) {
     (void)timer;
     if (atomic_load(&finished)) return;
@@ -553,19 +584,16 @@ static void sync_view(lv_timer_t *timer) {
     /* MIDI traffic also publishes snapshots. Only a command completion
      * acknowledges a pending dialog action. */
     if (epoch!=v.epoch || completed!=v.completed) waiting=false;
-    if (mounted && !waiting && !modal && epoch==v.epoch && !atomic_load(&detach)) {
-        if (!unsent) unsent=mounted->take(&outgoing);
-        if (unsent && mx_submit_gesture(v.epoch,&outgoing)) {
-            unsent=false;
-            waiting=true;
-        }
+    if (!changed) {
+        send_edits();
+        return;
     }
-    if (!changed) return;
     if (epoch!=v.epoch) {
         learning=midi_open=editing_cc=false;
         midi_feedback=0;
-        if (mounted && mounted!=v.panel) unmount_panel();
-        if (!mounted && !mount_panel()) {
+        if (custom && mounted!=v.panel) unmount_panel();
+        if (!custom && !mount_panel()) {
+            unmount_panel();
             show(busy,true);
             return;
         }
@@ -591,6 +619,7 @@ static void sync_view(lv_timer_t *timer) {
     } else if (midi_open && !editing_cc) midi_values();
     show(busy,false);
     atomic_store(&ready,v.mode==MX_PLAY);
+    if (epoch==v.epoch) send_edits();
 }
 
 bool mx_screen(lv_obj_t **midi,lv_obj_t **selector,void (*panic)(void)) {
@@ -603,30 +632,15 @@ bool mx_screen(lv_obj_t **midi,lv_obj_t **selector,void (*panic)(void)) {
     lv_obj_set_style_text_color(root,lv_color_hex(CREAM),0);
     if (!header_popup_init(root)) return false;
     panic_action=panic;
-    mark=button(root,18,14,235,"MODULA",PICKER);
-    *midi=input=button(root,396,14,165,"Input",0);
-    *selector=channel=lv_dropdown_create(root);
-    lv_obj_set_pos(channel,574,14);
-    lv_obj_set_size(channel,95,44);
-    header_box_style(channel,PANEL,BORDER);
-    lv_obj_set_style_pad_ver(channel,6,0);
-    lv_obj_set_style_text_align(channel,LV_TEXT_ALIGN_CENTER,0);
-    header_dropdown_list(channel);
-    gear=button(root,690,14,170,LV_SYMBOL_SETTINGS "  Hold 2s",0);
+    if (!panic || !header_midi_controls(root,&input,&channel)) return false;
+    *midi=input;
+    *selector=channel;
+    gear=button(root,725,561,55,LV_SYMBOL_SETTINGS,0);
     lv_obj_add_event_cb(gear,gesture,LV_EVENT_ALL,NULL);
-    panic_button=button(lv_layer_top(),PANIC_X,PANIC_Y,PANIC_WIDTH,"PANIC",0);
-    header_box_style(panic_button,0xc00000,0xff8060);
-    lv_obj_set_pos(panic_button,PANIC_X,PANIC_Y);
-    lv_obj_set_size(panic_button,PANIC_WIDTH,PANIC_HEIGHT);
-    lv_obj_set_style_text_font(panic_button,&lv_font_montserrat_18,0);
-    lv_obj_set_style_text_color(panic_button,lv_color_white(),0);
-    lv_obj_set_style_bg_color(panic_button,lv_color_hex(0x800000),LV_STATE_PRESSED);
-    lv_obj_add_event_cb(panic_button,click,LV_EVENT_PRESSED,(void *)(uintptr_t)PANIC);
+    panic_button=header_panic_button(stop_play);
+    if (!panic_button) return false;
     midi_button=button(root,648,561,72,"MIDI",MIDI);
     show(midi_button,false);
-    master=header_slider(root,275,33,90);
-    lv_slider_set_range(master,0,100);
-    lv_obj_add_event_cb(master,click,LV_EVENT_VALUE_CHANGED,(void *)(uintptr_t)MX_MASTER);
     busy=lv_obj_create(lv_layer_top());
     header_box_style(busy,BACKGROUND,BORDER);
     lv_obj_set_size(busy,1024,600);
@@ -661,7 +675,6 @@ bool mx_screen(lv_obj_t **midi,lv_obj_t **selector,void (*panic)(void)) {
     button(surface,20,408,110,"Prev",BACK);
     button(surface,140,408,110,"Next",FORWARD);
     title(surface,"Tap a parameter name to assign MIDI CC",293,418);
-    button(surface,800,408,145,"MIDI",MIDI);
     lv_obj_set_pos(maintenance,62,35);
     lv_obj_set_size(maintenance,900,506);
     title(maintenance,"MAINTENANCE",32,25);

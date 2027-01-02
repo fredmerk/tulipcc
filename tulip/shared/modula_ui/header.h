@@ -36,7 +36,12 @@ void modula_header_midi(modula_midi_input_state state, modula_midi_counters coun
 #ifdef MODULA_PRODUCT
 const char *header_identity(void);
 void header_unbind(void);
+bool header_bound(void);
+bool header_create_chrome(modula_header *bar, lv_obj_t *screen, const modula_mark *mark);
+bool header_midi_controls(lv_obj_t *screen, lv_obj_t **input, lv_obj_t **channel);
+lv_obj_t *header_mark_button(lv_obj_t *parent);
 #endif
+lv_obj_t *header_panic_button(void (*panic)(void));
 lv_obj_t *header_label(lv_obj_t *parent, const char *text, int32_t x, int32_t y,
                        const lv_font_t *font, uint32_t color);
 lv_obj_t *header_field(lv_obj_t *screen, const char *text, int32_t x, int32_t width);

@@ -7,6 +7,9 @@
 #include "native_storage.h"
 #include "amy.h"
 #include "amy_midi.h"
+#include "amy_voice_control.h"
+#include "modula_ui/header.h"
+#include "modula_ui/midi_input_view.h"
 #undef assert
 #define assert(expr) do { if (!(expr)) { fprintf(stderr,"Assertion %d: %s\n",__LINE__,#expr); exit(1); } } while (0)
 static mx_view ui;
@@ -179,6 +182,7 @@ static void flush(lv_display_t *d,const lv_area_t *area,uint8_t *buf) {
 }
 
 static lv_obj_t *by_label(lv_obj_t *obj,const char *text) {
+    if (lv_obj_has_flag(obj,LV_OBJ_FLAG_HIDDEN)) return NULL;
     if (lv_obj_check_type(obj,&lv_label_class) && lv_label_get_text(obj) && !strcmp(lv_label_get_text(obj),text))
         return lv_obj_get_parent(obj);
     for (unsigned i=0;i<lv_obj_get_child_count(obj);i++) {
@@ -201,7 +205,119 @@ static void pump(void) {
     lv_timer_handler();
 }
 
-static void graphical(void) {
+static lv_indev_data_t sample;
+
+static void read_pointer(lv_indev_t *input,lv_indev_data_t *data) {
+    (void)input;
+    *data=sample;
+}
+
+static void pointer(lv_indev_t *input,int x,int y,bool down) {
+    sample=(lv_indev_data_t){.point={x,y},.state=down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED};
+    lv_indev_read(input);
+    pump();
+}
+
+static void tap(lv_indev_t *input,int x,int y) {
+    pointer(input,x,y,true);
+    pointer(input,x,y,false);
+}
+
+static void capture_frame(lv_display_t *display,const uint8_t *pixels,const char *variable) {
+    const char *path=getenv(variable);
+    if (!path) return;
+    lv_refr_now(display);
+    FILE *frame=fopen(path,"wb");
+    assert(frame && fwrite(pixels,1,1024*600,frame)==1024*600 && !fclose(frame));
+}
+
+static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *display,const uint8_t *pixels) {
+    capture_frame(display,pixels,"MX_NOJU_FRAME");
+    tap(touch,60,32);
+    fire(lv_layer_top(),"32   NO-YU",LV_EVENT_CLICKED);
+    pump(); pump();
+    lv_indev_read(touch);
+    assert(mx_snapshot(&ui) && ui.bank==32 && ui.count==8);
+    assert(by_label(root,"001  Dream") && by_label(root,"X  GRAIN") && by_label(root,"Y  YANCHA"));
+    assert(by_label(root,"MASTER") && by_label(root,"100%"));
+    capture_frame(display,pixels,"MX_FRAME");
+
+    modula_header_midi(MODULA_MIDI_ACTIVE,(modula_midi_counters){.received=3,.rx_dropped=1},lv_tick_get());
+    tap(touch,673,35);
+    assert(by_label(root,"MIDI   /   SESSION"));
+    tap(touch,80,115);
+    assert(ui.params[0].value==14);
+
+    pointer(touch,80,110,true);
+    assert(ui.params[0].value==14);
+    pointer(touch,120,110,true);
+    pump();
+    assert(mx_snapshot(&ui) && ui.params[0].value==34);
+    pointer(touch,120,86,true);
+    pump();
+    assert(mx_snapshot(&ui) && ui.params[0].value==37);
+    pointer(touch,120,86,false);
+    tap(touch,80,110);
+    tap(touch,80,110);
+    pump();
+    assert(mx_snapshot(&ui) && ui.params[0].value==14);
+
+    pointer(touch,80,110,true);
+    lv_tick_inc(650);
+    pointer(touch,80,110,true);
+    pointer(touch,80,110,false);
+    fire(root,"Assign X",LV_EVENT_CLICKED);
+    pump();
+    assert(by_label(root,"X  LIGHT"));
+    pointer(touch,512,300,true);
+    pointer(touch,800,150,true);
+    pointer(touch,800,150,false);
+    for (unsigned i=0;i<3;i++) pump();
+    assert(mx_snapshot(&ui) && ui.params[0].value==100 && ui.params[5].value>75);
+    int held_y=ui.params[5].value;
+    tap(touch,575,578);
+    tap(touch,300,475);
+    for (unsigned i=0;i<28;i++) pump();
+    assert(mx_snapshot(&ui) && ui.params[0].value==100 && ui.params[5].value==held_y);
+
+    assert(command(MX_ASSIGN,1,20) && command(MX_MIDI_SAVE,0,0));
+    uint8_t cc[]={0xb0,20,64};
+    assert(mx_input(cc,sizeof(cc),1));
+    pump();
+    assert(mx_snapshot(&ui) && ui.params[0].value==50 && by_label(root,"50"));
+
+    tap(touch,806,35);
+    pump(); pump();
+    assert(mx_snapshot(&ui) && ui.master>35 && ui.master<65 && !by_label(root,"100%"));
+    tap(touch,918,35);
+    pump(); pump();
+    assert(mx_snapshot(&ui) && ui.master==100 && by_label(root,"100%"));
+
+    const uint8_t chord[]={48,55,60,63,67,72};
+    for (unsigned i=0;i<sizeof(chord);i++) {
+        uint8_t note[]={0x90,chord[i],100};
+        assert(mx_input(note,sizeof(note),1));
+    }
+    bool heard=false;
+    for (unsigned i=0;i<40;i++) {
+        const int16_t *pcm=amy_simple_fill_buffer();
+        for (unsigned j=0;j<AMY_BLOCK_SIZE*AMY_NCHANS;j++) heard |= pcm[j]!=0;
+    }
+    assert(heard);
+    tap(touch,980,31);
+    assert(amy_voice_panic_pending() && amy_voice_service_panic());
+    for (unsigned i=0;i<6;i++) {
+        const int16_t *pcm=amy_simple_fill_buffer();
+        for (unsigned j=0;j<AMY_BLOCK_SIZE*AMY_NCHANS;j++) assert(!pcm[j]);
+    }
+    tap(touch,60,32);
+    fire(lv_layer_top(),"01   NOJU",LV_EVENT_CLICKED);
+    pump(); pump();
+    assert(mx_snapshot(&ui) && ui.bank==1 && by_label(root,"Noise") && by_label(root,"MASTER"));
+    puts("PASS NOJU / NO-YU header, pointer gestures, MIDI CC, master, six-note PCM, PANIC and return to NOJU");
+}
+
+static void graphical(bool noyu) {
     static uint8_t pixels[1024*600];
     lv_init();
     lv_display_t *d=lv_display_create(1024,600);
@@ -210,12 +326,27 @@ static void graphical(void) {
     lv_display_set_buffers(d,pixels,NULL,sizeof(pixels),LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_flush_cb(d,flush);
     lv_obj_t *input,*channel;
-    assert(mx_screen(&input,&channel,fence));
+    assert(mx_screen(&input,&channel,amy_voice_request_panic));
+    if (noyu) {
+        assert(modula_midi_input_view_create(lv_screen_active(),input,channel,NULL,NULL,NULL));
+        modula_midi_channel_view_sync(1);
+    }
+    lv_indev_t *touch=lv_indev_create();
+    assert(touch);
+    lv_indev_set_type(touch,LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(touch,read_pointer);
     lv_refr_now(d);
     for (size_t k=1;k<sizeof(pixels);k++) assert(pixels[k]==pixels[0]);
     assert(!mx_screen_ready());
     pump();
+    lv_indev_read(touch);
     lv_obj_t *root=lv_screen_active();
+    if (noyu) {
+        noyu_graphical(root,touch,d,pixels);
+        mx_screen_finish();
+        lv_deinit();
+        return;
+    }
     lv_refr_now(d);
     if (getenv("MX_FRAME")) {
         FILE *frame=fopen(getenv("MX_FRAME"),"wb");
@@ -225,7 +356,7 @@ static void graphical(void) {
     assert(panic && lv_obj_get_x(panic)==947 && lv_obj_get_width(panic)==70);
     lv_dropdown_open(channel);
     lv_dropdown_close(channel);
-    fire(root,"MIDI",LV_EVENT_CLICKED);
+    tap(touch,683,578);
     unsigned prior_writes=writes;
     fire(lv_layer_top(),"Pan A",LV_EVENT_CLICKED);
     fire(lv_layer_top(),"+",LV_EVENT_CLICKED);
@@ -306,20 +437,21 @@ static void graphical(void) {
         for (int j=0;j<AMY_BLOCK_SIZE*AMY_NCHANS;j++) assert(!pcm[j]);
     }
     pump();
-    fire(root,"32  NO-TP",LV_EVENT_CLICKED);
+    lv_indev_read(touch);
+    tap(touch,60,32);
     fire(lv_layer_top(),"32   NO-TP",LV_EVENT_CLICKED);
     pump();
     bool read=mx_snapshot(&ui);
     assert(read && ui.bank==32);
-    fire(root,LV_SYMBOL_SETTINGS "  Hold 2s",LV_EVENT_PRESSED);
+    fire(root,LV_SYMBOL_SETTINGS,LV_EVENT_PRESSED);
     lv_tick_inc(2001);
-    fire(root,LV_SYMBOL_SETTINGS "  Hold 2s",LV_EVENT_RELEASED);
+    fire(root,LV_SYMBOL_SETTINGS,LV_EVENT_RELEASED);
     fire(lv_layer_top(),"CANCEL",LV_EVENT_CLICKED);
     pump();
     assert(audio);
-    fire(root,LV_SYMBOL_SETTINGS "  Hold 2s",LV_EVENT_PRESSED);
+    fire(root,LV_SYMBOL_SETTINGS,LV_EVENT_PRESSED);
     lv_tick_inc(2001);
-    fire(root,LV_SYMBOL_SETTINGS "  Hold 2s",LV_EVENT_RELEASED);
+    fire(root,LV_SYMBOL_SETTINGS,LV_EVENT_RELEASED);
     fire(lv_layer_top(),"CONTINUE",LV_EVENT_CLICKED);
     pump();
     assert(!audio && mx_snapshot(&ui) && ui.mode==MX_MAINTENANCE);
@@ -369,19 +501,26 @@ static void graphical(void) {
 
 int wmain(int argc,wchar_t **argv) {
     wchar_t root[MAX_PATH];
-    assert((argc==7 || argc==3) && GetCurrentDirectoryW(MAX_PATH,root)<MAX_PATH);
+    bool noyu=argc==4 && !wcscmp(argv[3],L"--noyu");
+    assert((argc==7 || argc==3 || noyu) && GetCurrentDirectoryW(MAX_PATH,root)<MAX_PATH);
     mx_directory(root);
     real_disk=native_preset_store(root);
     preset_store wrapper={real_disk->read,replace};
     const preset_store *disk=&wrapper;
     mx_device d={start,stop,fence,route,CreateEventW(NULL,FALSE,FALSE,NULL),close_ui,capture};
     assert(mx_boot(disk,&d) && mx_snapshot(&ui) && ui.mode==MX_MAINTENANCE);
-    if (argc==3) {
+    if (argc==3 || noyu) {
         for(int i=1;i<=2;i++) {
             assert(CopyFileW(argv[i],L"incoming.mxp",FALSE));
             assert(command(MX_STAGE,0,0) && command(MX_INSTALL,i==1?1:32,0));
         }
         assert(command(MX_LEAVE,0,0) && ui.bank==1);
+        if (noyu) {
+            graphical(true);
+            assert(mx_shutdown());
+            CloseHandle(d.wake);
+            return 0;
+        }
         assert(command(MX_PARAMETER,25,3) && command(MX_MIDI_SAVE,0,0));
     } else {
         for (int i=4;i<6;i++) {
@@ -452,7 +591,7 @@ int wmain(int argc,wchar_t **argv) {
     assert(mx_boot(disk,&d) && mx_snapshot(&ui) && ui.params[24].value==3);
     assert(ui.params[24].cc==29 && ui.params[0].cc==20);
     assert(ui.channel==1 && live_route.id[0]=='A');
-    graphical();
+    graphical(false);
     assert(mx_shutdown());
     CloseHandle(d.wake);
     if (argc==7) puts("PASS product install, restart, PCM, PC, selection, sessions, maintenance and removal");

@@ -12,6 +12,7 @@ static struct {
     lv_obj_t *selector, *save;
     noyu_entry users[PRESET_COUNT-PRESET_USER];
     char options[PRESET_COUNT*(PRESET_NAME+6)+1];
+    char title[PRESET_NAME+8];
     unsigned index, match;
     bool overwrite, saving, edited, naming, waiting;
 } presets;
@@ -254,6 +255,11 @@ static void sync_presets(const noyu_entry *entries,unsigned cursor,const char *n
     presets.edited = edited;
     presets.saving = saving;
     lv_obj_set_state(presets.save,LV_STATE_DISABLED,!edited || saving);
-    lv_label_set_text_fmt(lv_obj_get_child(presets.selector,0),"%03u  %s%s",presets.index+1,
-                         empty ? slot_status(presets.index) : name,edited ? "*" : "");
+    char title[sizeof(presets.title)] = {0};
+    snprintf(title,sizeof(title),"%03u  %s%s",presets.index+1,
+             empty ? slot_status(presets.index) : name,edited ? "*" : "");
+    if (memcmp(title,presets.title,sizeof(title))) {
+        memcpy(presets.title,title,sizeof(title));
+        lv_label_set_text(lv_obj_get_child(presets.selector,0),presets.title);
+    }
 }

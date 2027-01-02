@@ -194,7 +194,6 @@ static bool create_selector(modula_header *bar, lv_obj_t *screen) {
 
 static struct {
     modula_mark mark;
-    void (*panic)(void);
     lv_obj_t *led, *details, *counts, *ack, *version, *about;
     modula_midi_counters last;
     modula_heap_stats (*read_heap)(void);
@@ -204,6 +203,8 @@ static struct {
 } ui;
 
 #ifdef MODULA_PRODUCT
+bool header_bound(void) { return ui.led != NULL; }
+
 void header_unbind(void) {
     header_detach();
     ui.led=NULL;
@@ -247,9 +248,28 @@ static void draw_mark(lv_event_t *event) {
     lv_draw_label(layer, &text, &area);
 }
 
+static void (*panic_handler)(void);
+
 static void cut(lv_event_t *event) {
     (void)event;
-    ui.panic();
+    panic_handler();
+}
+
+lv_obj_t *header_panic_button(void (*panic)(void)) {
+    if (!panic) return NULL;
+    lv_obj_t *stop = header_field(lv_layer_top(), "PANIC", PANIC_X, PANIC_WIDTH);
+    if (!stop) return NULL;
+    panic_handler = panic;
+    lv_obj_set_style_text_font(stop, &lv_font_montserrat_18, 0);
+    lv_obj_set_y(stop, PANIC_Y);
+    lv_obj_set_height(stop, PANIC_HEIGHT);
+    lv_obj_set_style_bg_color(stop, lv_color_hex(0xc00000), 0);
+    lv_obj_set_style_border_color(stop, lv_color_hex(0xff8060), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(stop, 0), lv_color_white(), 0);
+    lv_obj_set_style_bg_color(stop, lv_color_hex(0x800000), LV_STATE_PRESSED);
+    lv_obj_remove_flag(stop, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_add_event_cb(stop, cut, LV_EVENT_PRESSED, NULL);
+    return stop;
 }
 
 static void update_counts(void) {
@@ -369,20 +389,24 @@ static void about(lv_event_t *event) {
     lv_obj_add_event_cb(close, about, LV_EVENT_CLICKED, NULL);
 }
 
-bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mark *mark,
-                          lv_obj_t **input, lv_obj_t **channel, void (*panic)(void)) {
 #ifdef MODULA_PRODUCT
-    modula_heap_stats (*reader)(void)=ui.read_heap;
-    memset(&ui,0,sizeof(ui));
-    ui.read_heap=reader;
+lv_obj_t *header_mark_button(lv_obj_t *parent) {
+    lv_obj_t *hit = lv_obj_create(parent);
+    if (!hit) return NULL;
+    lv_obj_remove_style_all(hit);
+    lv_obj_remove_flag(hit, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(hit, 9, 8);
+    lv_obj_set_size(hit, 106, 47);
+    return hit;
+}
 #else
+static
+#endif
+bool header_create_chrome(modula_header *bar, lv_obj_t *screen, const modula_mark *mark) {
+    modula_heap_stats (*reader)(void) = ui.read_heap;
     memset(&ui, 0, sizeof(ui));
-#endif
-    if (!panic || !modula_header_mark(mark)) return false;
-    ui.panic = panic;
-#ifndef MODULA_PRODUCT
-    if (!header_popup_init(screen)) return false;
-#endif
+    ui.read_heap = reader;
+    if (!modula_header_mark(mark)) return false;
     ui.version = header_label(screen, PRODUCT, 0, 0, &lv_font_montserrat_18, MUTED_CREAM);
     if (!ui.version) return false;
     lv_obj_align(ui.version, LV_ALIGN_BOTTOM_RIGHT, -16, -8);
@@ -391,26 +415,6 @@ bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mar
     lv_obj_set_style_text_color(ui.version, lv_color_hex(AMBER), LV_STATE_PRESSED);
     lv_obj_add_event_cb(ui.version, about, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(screen, draw_mark, LV_EVENT_DRAW_MAIN, NULL);
-    if (!create_selector(bar, screen)) return false;
-    bar->save = header_field(screen, LV_SYMBOL_SAVE, 454, 46);
-    if (!bar->save) return false;
-    lv_obj_set_style_bg_color(bar->save, lv_color_hex(BORDER), 0);
-    lv_obj_set_style_bg_color(bar->save, lv_color_hex(PANEL), LV_STATE_DISABLED);
-    lv_obj_set_style_opa(bar->save, LV_OPA_50, LV_STATE_DISABLED);
-    lv_obj_add_state(bar->save, LV_STATE_DISABLED);
-
-    *input = header_field(screen, "Unassigned", 511, 140);
-    *channel = lv_dropdown_create(screen);
-    if (!*input || !*channel) return false;
-    header_box_style(*channel, PANEL, BORDER);
-    lv_obj_set_pos(*channel, 695, 17);
-    lv_obj_set_size(*channel, 58, 38);
-    lv_obj_set_y(*input, 17);
-    lv_obj_set_height(*input, 38);
-    lv_obj_set_style_pad_ver(*channel, 6, 0);
-    lv_obj_set_style_text_align(*channel, LV_TEXT_ALIGN_CENTER, 0);
-    lv_dropdown_set_symbol(*channel, NULL);
-    header_dropdown_list(*channel);
     header_label(screen, "MIDI INPUT", 544, 1, &lv_font_montserrat_12, MUTED_CREAM);
     header_label(screen, "CH", 714, 1, &lv_font_montserrat_12, MUTED_CREAM);
     ui.led = lv_button_create(screen);
@@ -434,24 +438,45 @@ bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mar
     lv_obj_set_ext_click_area(bar->restore_volume, 2);
     lv_obj_set_style_bg_color(bar->restore_volume, lv_color_hex(BORDER), LV_STATE_PRESSED);
 
-    // Top layer stays above dropdown lists and both touch keyboards.
-#ifndef MODULA_PRODUCT
-    lv_obj_t *stop = header_field(lv_layer_top(), "PANIC", PANIC_X, PANIC_WIDTH);
-    if (!stop) return false;
-    lv_obj_set_style_text_font(stop, &lv_font_montserrat_18, 0);
-    lv_obj_set_y(stop, PANIC_Y);
-    lv_obj_set_height(stop, PANIC_HEIGHT);
-    lv_obj_set_style_bg_color(stop, lv_color_hex(0xc00000), 0);
-    lv_obj_set_style_border_color(stop, lv_color_hex(0xff8060), 0);
-    lv_obj_set_style_text_color(lv_obj_get_child(stop, 0), lv_color_white(), 0);
-    lv_obj_set_style_bg_color(stop, lv_color_hex(0x800000), LV_STATE_PRESSED);
-    lv_obj_remove_flag(stop, LV_OBJ_FLAG_CLICK_FOCUSABLE);
-    lv_obj_add_event_cb(stop, cut, LV_EVENT_PRESSED, NULL);
-#endif
     lv_obj_t *rule = lv_obj_create(screen);
     if (!rule) return false;
     header_box_style(rule, BORDER, BORDER);
     lv_obj_set_pos(rule, 16, 62);
     lv_obj_set_size(rule, 992, 1);
     return true;
+}
+
+#ifndef MODULA_PRODUCT
+static
+#endif
+bool header_midi_controls(lv_obj_t *screen, lv_obj_t **input, lv_obj_t **channel) {
+    *input = header_field(screen, "Unassigned", 511, 140);
+    *channel = lv_dropdown_create(screen);
+    if (!*input || !*channel) return false;
+    header_box_style(*channel, PANEL, BORDER);
+    lv_obj_set_pos(*channel, 695, 17);
+    lv_obj_set_size(*channel, 58, 38);
+    lv_obj_set_y(*input, 17);
+    lv_obj_set_height(*input, 38);
+    lv_obj_set_style_pad_ver(*channel, 6, 0);
+    lv_obj_set_style_text_align(*channel, LV_TEXT_ALIGN_CENTER, 0);
+    lv_dropdown_set_symbol(*channel, NULL);
+    header_dropdown_list(*channel);
+    return true;
+}
+
+bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mark *mark,
+                          lv_obj_t **input, lv_obj_t **channel, void (*panic)(void)) {
+    if (!panic) return false;
+#ifndef MODULA_PRODUCT
+    if (!header_popup_init(screen) || !header_panic_button(panic)) return false;
+#endif
+    if (!header_create_chrome(bar, screen, mark) || !create_selector(bar, screen)) return false;
+    bar->save = header_field(screen, LV_SYMBOL_SAVE, 454, 46);
+    if (!bar->save) return false;
+    lv_obj_set_style_bg_color(bar->save, lv_color_hex(BORDER), 0);
+    lv_obj_set_style_bg_color(bar->save, lv_color_hex(PANEL), LV_STATE_DISABLED);
+    lv_obj_set_style_opa(bar->save, LV_OPA_50, LV_STATE_DISABLED);
+    lv_obj_add_state(bar->save, LV_STATE_DISABLED);
+    return header_midi_controls(screen, input, channel);
 }

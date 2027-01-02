@@ -107,6 +107,7 @@ To supply a custom panel, place panel_impl.h beside instrument.c and
 include it for MX_PANEL_CLIENT builds. Build the modular R11 host once
 to establish the pinned sdkconfig. Use the [panel contract](sdk/panel.h)
 and [widget services](sdk/widgets.h) as in [NOJU](noju/panel_impl.h).
+Reserve the areas defined by the [common header contract](../docs/INSTRUMENTS.md#common-modula-header).
 Return the panel table during DESCRIBE. The host rejects a mismatched
 product contract or table size. Use the same pinned LVGL headers on
 both sides. The widget service table is valid only on the LVGL owner.
