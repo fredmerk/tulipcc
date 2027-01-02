@@ -3,7 +3,6 @@
 #include "indev/lv_indev_private.h"
 #include "../resources/fonts/segment_font.h"
 #include "../resources/fonts/modula_segment7_18.h"
-#include "../resources/fonts/modula_segment14_15.h"
 
 enum {
     PAD_X = 254, PAD_Y = 82, PAD_W = 516, PAD_H = 436, PAD_MARGIN = 12,
@@ -315,7 +314,6 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     if (!api || api->bytes != sizeof(*api)) return false;
     widgets = api;
     modula_segment_font_bind(&modula_segment7_18, &lv_font_montserrat_18);
-    modula_segment_font_bind(&modula_segment14_15, &lv_font_montserrat_18);
     panel_root = root;
     pending = (noyu_gesture){0};
     sent_sequence = 0;
@@ -365,7 +363,7 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     display_axes();
 
     presets.minus = preset_button(root,LV_SYMBOL_MINUS,122,12,40,preset_entry_action,0);
-    create_preset_selector(root,&modula_segment14_15);
+    create_preset_selector(root);
     presets.plus = preset_button(root,LV_SYMBOL_PLUS,406,12,40,preset_entry_action,1);
     lv_obj_set_ext_click_area(presets.minus,3);
     lv_obj_set_ext_click_area(presets.plus,3);

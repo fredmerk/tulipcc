@@ -210,7 +210,7 @@ static void preset_list_event(lv_event_t *event) {
     }
 }
 
-static void create_preset_selector(lv_obj_t *root, const lv_font_t *font) {
+static void create_preset_selector(lv_obj_t *root) {
     lv_obj_t *selector = presets.selector = lv_dropdown_create(root);
     header_box_style(selector,AMBER,BORDER);
     lv_obj_set_pos(selector,166,12);
@@ -218,7 +218,7 @@ static void create_preset_selector(lv_obj_t *root, const lv_font_t *font) {
     ((lv_dropdown_t *)selector)->symbol = NULL;
     lv_dropdown_set_options_static(selector,"001  Dream");
     lv_dropdown_set_text(selector,"");
-    presets.title_label = header_label(selector,"001  Dream",0,0,font,BACKGROUND);
+    presets.title_label = header_label(selector,"001  Dream",0,0,&lv_font_montserrat_18,BACKGROUND);
     lv_obj_center(presets.title_label);
     lv_obj_add_event_cb(selector,preset_list_event,LV_EVENT_READY,NULL);
     header_dropdown_list(selector);

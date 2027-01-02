@@ -237,7 +237,7 @@ static void check_noyu_fonts(lv_obj_t *root) {
     assert(light && preset);
     const lv_font_t *digits=lv_obj_get_style_text_font(lv_obj_get_child(light,2),0);
     const lv_font_t *title=lv_obj_get_style_text_font(lv_obj_get_child(preset,0),0);
-    assert(digits!=title && digits!=&lv_font_montserrat_18 && title!=&lv_font_montserrat_18);
+    assert(title==&lv_font_montserrat_18 && digits!=title);
     lv_font_glyph_dsc_t glyph;
     for (uint32_t ch='0';ch<='9';ch++) {
         assert(lv_font_get_glyph_dsc(digits,&glyph,ch,0) && glyph.resolved_font==digits);
@@ -245,8 +245,8 @@ static void check_noyu_fonts(lv_obj_t *root) {
     for (const char *ch="001  Dream*";*ch;ch++) {
         assert(lv_font_get_glyph_dsc(title,&glyph,(uint32_t)*ch,0) && glyph.resolved_font==title);
     }
-    assert(lv_font_get_glyph_dsc(title,&glyph,'?',0) && glyph.resolved_font==&lv_font_montserrat_18);
-    puts("PASS NO-YU numeric and preset glyphs, fallback and shared header");
+    assert(lv_font_get_glyph_dsc(digits,&glyph,'%',0) && glyph.resolved_font==title);
+    puts("PASS NO-YU numeric glyphs, fallback and common preset label font");
 }
 
 static void check_noyu_picker(lv_obj_t *root,lv_indev_t *touch,lv_display_t *display,const uint8_t *pixels) {
