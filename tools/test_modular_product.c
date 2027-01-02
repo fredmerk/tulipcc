@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include <windows.h>
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include "product.h"
 #include "lvgl.h"
@@ -332,6 +333,37 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
     puts("PASS NOJU / NO-YU header, pointer gestures, MIDI CC, master, six-note PCM, PANIC and return to NOJU");
 }
 
+static double grain_rms(unsigned value,uint8_t pitch) {
+    assert(command(MX_PARAMETER,3,value));
+    mx_clear_input();
+    amy_voice_request_panic();
+    assert(amy_voice_service_panic());
+    const uint8_t note[]={0x90,pitch,100};
+    assert(mx_input(note,sizeof(note),1));
+    const unsigned blocks=512;
+    const unsigned samples=AMY_BLOCK_SIZE*AMY_NCHANS;
+    double energy=0;
+    for (unsigned i=0;i<2*blocks;i++) {
+        const int16_t *pcm=amy_simple_fill_buffer();
+        if (i>=blocks)
+            for (unsigned j=0;j<samples;j++) energy+=(double)pcm[j]*pcm[j];
+    }
+    assert(energy>0);
+    return sqrt(energy/(blocks*samples));
+}
+
+static void grain_levels(void) {
+    assert(command(MX_PICK,32,0) && ui.count==8);
+    for (unsigned preset=0;preset<3;preset++) {
+        assert(command(MX_PROGRAM,preset,0) && command(MX_PARAMETER,6,0));
+        for (uint8_t pitch=60;pitch<=72;pitch+=12) {
+            double low=grain_rms(49,pitch), high=grain_rms(50,pitch);
+            printf("GRAIN preset %u note %u: RMS 49 %.2f, 50 %.2f; step %+.2f dB\n",
+                   preset+1,pitch,low,high,20*log10(high/low));
+        }
+    }
+}
+
 static void graphical(bool noyu) {
     static uint8_t pixels[1024*600];
     lv_init();
@@ -531,7 +563,8 @@ int wmain(int argc,wchar_t **argv) {
         }
         assert(command(MX_LEAVE,0,0) && ui.bank==1);
         if (noyu) {
-            graphical(true);
+            if (getenv("MX_GRAIN_LEVELS")) grain_levels();
+            else graphical(true);
             assert(mx_shutdown());
             CloseHandle(d.wake);
             return 0;

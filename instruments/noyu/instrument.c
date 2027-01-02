@@ -88,14 +88,23 @@ static bool make_patch(const uint8_t *v, amy_voice_patch *patch,
     if (yancha > 45) fm_gain += 12 * (yancha - 45);
     unsigned body = 470 - 26 * v[LIGHT] / 10 - fm_gain / 17;
     unsigned color = 38 + 48 * v[LIGHT] / 10 + grit;
-    if (grit >= 50) color = color * 84 / 100;
+    unsigned cutoff = 300 + 20 * v[LIGHT] + 42 * (100 - v[WARMTH]);
+    if (grit >= 56) color = color * 84 / 100;
+    else if (grit >= 50) {
+        /* Near the switch, a bright filter exposes more of the pulse's
+         * energy. Trim that onset and return to the original gain at 56. */
+        unsigned excess = cutoff > 2500 ? cutoff - 2500 : 0;
+        if (excess > 3500) excess = 3500;
+        unsigned onset = 92 - 24 * excess / 3500;
+        unsigned blend = grit - 50;
+        color = color * (onset * (6 - blend) + 84 * blend) / 600;
+    }
     /* At the top of the control, make room for the moving layer. */
     if (yancha > 70) {
         unsigned dry_mix = 100 - (yancha - 70);
         body = body * dry_mix / 100;
         color = color * dry_mix / 100;
     }
-    unsigned cutoff = 300 + 20 * v[LIGHT] + 42 * (100 - v[WARMTH]);
     unsigned spread = v[AIR] * 42 / 100;
     unsigned attack = 85 + 15 * v[BLOOM];
     unsigned release = 180 + 25 * v[FADE];

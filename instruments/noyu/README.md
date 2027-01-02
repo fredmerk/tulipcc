@@ -25,6 +25,10 @@ and texture of the brighter oscillator. DRIFT sets its detune over
 the slow pitch LFO. AIR varies stereo spread. BLOOM and FADE set the
 attack and release of the main layers. A separate oscillator adds noise.
 
+GRAIN switches from triangle to pulse at 50. The pulse onset uses a
+cutoff-dependent level correction from 50 to 55. At 56 the original
+level curve resumes. The factory presets retain their synthesis settings.
+
 YANCHA uses the former MEMORY parameter ID. Preset values and MIDI
 assignments at that ID control the FM layer. AMY algorithm 5 uses
 feedback 0.78 on a modulator feeding a detuned carrier. Version 5
@@ -100,8 +104,8 @@ bank for comparison, using the same workflow and its trusted package.
 
 ## Independent build
 
-    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 11 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
-    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 11 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 12 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 12 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
 
 Use fresh output directories. The complete interface requires the
 updated Modular host. R11 uses the existing Writes configuration and
