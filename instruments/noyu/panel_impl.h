@@ -4,16 +4,20 @@
 
 enum {
     PAD_X = 254, PAD_Y = 82, PAD_W = 516, PAD_H = 436, PAD_MARGIN = 12,
-    KEY_W = 222, KEY_H = 100, FILL_INSET = 3, DRAG_THRESHOLD = 7, RETURN_STEPS = 10,
+    KEY_W = 222, KEY_H = 100, FILL_INSET = 3, DRAG_THRESHOLD = 9, RETURN_STEPS = 10,
+    COARSE_STEP = 4, FINE_STEP = 10, TOUCH_HYSTERESIS = 2,
     INK = 0xeedfcf, MIST = 0xb9c0d8, PEACH = 0xf6b57d, BLUE = 0x90c8eb,
     PANEL_BG = 0x222246, CARD = 0x353570, EDGE = 0x656179, GRID_COLOR = 0x484862
 };
 typedef struct {
+    uint32_t sequence;
     uint8_t mask, values[CONTROL_COUNT], operation, slot;
     char name[PRESET_NAME+1];
     bool overwrite;
 } noyu_gesture;
 static noyu_gesture pending;
+static uint32_t sent_sequence;
+static uint8_t sent_mask;
 static uint8_t preview[CONTROL_COUNT], displayed[CONTROL_COUNT], axes[2];
 static lv_obj_t *keys[CONTROL_COUNT], *fills[CONTROL_COUNT], *meters[CONTROL_COUNT];
 static lv_obj_t *badges[CONTROL_COUNT], *axis_labels[2], *crosshair[2], *cursor_dot;
@@ -30,6 +34,7 @@ static struct {
     bool down, held, tapped;
 } touch;
 static preset_result last_result;
+static uint32_t acknowledged;
 static unsigned cursor = PRESET_NONE;
 static bool empty_selection, save_ack;
 static preset_session *preset_cache;
@@ -38,6 +43,7 @@ static preset_session *preset_cache;
 
 typedef struct {
     noyu_state sound;
+    uint32_t edit_ack;
     unsigned cursor;
     bool saving, edited, empty, saved;
     preset_result result;
@@ -56,6 +62,19 @@ static void set_preview(unsigned id, unsigned value) {
     preview[id] = value;
     pending.values[id] = value;
     pending.mask |= 1u << id;
+}
+
+static unsigned drag_value(unsigned id, int dx, int dy) {
+    int step = touch.drag == DRAG_HORIZONTAL ? COARSE_STEP : FINE_STEP;
+    int distance = touch.drag == DRAG_HORIZONTAL ? dx : -dy;
+    int target = touch.value * step + distance, current = preview[id];
+    /* Cross the next step in either direction before changing the value.
+     * Small reversals around a boundary leave the current value steady. */
+    if (target >= (current+1)*step + TOUCH_HYSTERESIS)
+        return bound((target-TOUCH_HYSTERESIS)/step, 100);
+    if (target <= (current-1)*step - TOUCH_HYSTERESIS)
+        return bound((target+TOUCH_HYSTERESIS+step-1)/step, 100);
+    return current;
 }
 
 static lv_obj_t *box(lv_obj_t *parent, int x, int y, int width, int height,
@@ -186,8 +205,7 @@ static void key_event(lv_event_t *event) {
         if (touch.drag == DRAG_NONE && (width >= DRAG_THRESHOLD || height >= DRAG_THRESHOLD))
             touch.drag = width >= height ? DRAG_HORIZONTAL : DRAG_VERTICAL;
         if (touch.drag != DRAG_NONE) {
-            int delta = touch.drag == DRAG_HORIZONTAL ? dx/2 : -dy/8;
-            set_preview(id, bound(touch.value + delta, 100));
+            set_preview(id, drag_value(id, dx, dy));
             display_values();
         }
     } else if (code == LV_EVENT_LONG_PRESSED && touch.drag == DRAG_NONE) {
@@ -298,6 +316,8 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     widgets = api;
     panel_root = root;
     pending = (noyu_gesture){0};
+    sent_sequence = 0;
+    sent_mask = 0;
     memset(&touch, 0, sizeof(touch));
     memset(&presets, 0, sizeof(presets));
     memset(displayed, 255, sizeof(displayed));
@@ -360,8 +380,13 @@ static void sync_panel(const mx_readout *record) {
     noyu_readout view;
     memcpy(&view,record->data,sizeof(view));
     sync_presets(view.users,view.cursor,view.sound.name,view.saving,view.edited,view.empty);
+    if (view.edit_ack == sent_sequence) sent_mask = 0;
+    if (!sent_mask) sent_sequence = view.edit_ack;
+    unsigned local = pending.mask | sent_mask;
+    if (touch.down && touch.drag != DRAG_NONE) local |= 1u << touch.id;
+    if (pad_down) local |= (1u << axes[0]) | (1u << axes[1]);
     for (unsigned i = 0; i < CONTROL_COUNT; i++)
-        if (!(pending.mask & (1u << i))) preview[i] = view.sound.values[i];
+        if (!(local & (1u << i))) preview[i] = view.sound.values[i];
     display_values();
     const char *status = view.saving ? "Saving..." :
         view.result == PRESET_EMPTY ? "Empty slot. Dream applied." :
@@ -387,6 +412,10 @@ static bool take_panel(mx_gesture *record) {
         display_values();
     }
     if (!pending.mask && !pending.operation) return false;
+    if (pending.mask) {
+        pending.sequence = ++sent_sequence;
+        sent_mask = pending.mask;
+    }
     memcpy(record->data, &pending, sizeof(pending));
     pending = (noyu_gesture){0};
     return true;
@@ -397,6 +426,7 @@ static void read_panel(mx_readout *record, preset_session *cache, unsigned maste
     preset_cache = cache;
     noyu_readout view = {
         .sound = *active, .cursor = cursor != PRESET_NONE ? cursor : bank.selected,
+        .edit_ack = acknowledged,
         .saving = cache->target != PRESET_NONE, .empty = empty_selection,
         .saved = save_ack, .result = last_result
     };
@@ -417,6 +447,7 @@ static mx_action apply_panel(const mx_gesture *record, preset_session *cache, in
     save_ack = false;
     last_result = PRESET_OK;
     if (gesture.mask && !gesture.operation) {
+        acknowledged = gesture.sequence;
         noyu_state next = *active;
         for (unsigned i = 0; i < CONTROL_COUNT; i++)
             if (gesture.mask & (1u << i)) {

@@ -66,7 +66,8 @@ The XY pad follows the finger continuously. GRAIN is X and YANCHA is Y
 at launch. Each key fills in proportion to its value. Start a drag anywhere
 on the key. Drag horizontally to adjust
 its value from where it started, or start vertically for finer changes.
-The initial direction holds until you lift your finger. Keep a key still until the
+The initial direction holds until you lift your finger. Small changes
+in position leave the value steady. Keep a key still until the
 long press registers and release to choose X or Y. Assigning a key
 already on the other axis swaps the axes. Double tap a key to restore
 its Dream default. HOLD keeps the XY values on release. RETURN brings
@@ -99,8 +100,8 @@ bank for comparison, using the same workflow and its trusted package.
 
 ## Independent build
 
-    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 9 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
-    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 9 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py windows-x86_64 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/windows-review --product --version 10 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
+    python -B tools/build_instrument.py tulip4-r11 instruments/noyu/instrument.c tulip/esp32s3/build/noyu/r11-review --product --version 10 --id noyu --name NO-YU --description 'Ambient Synthesizer' --accent 77628a
 
 Use fresh output directories. The complete interface requires the
 updated Modular host. R11 uses the existing Writes configuration and
