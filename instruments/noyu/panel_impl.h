@@ -21,12 +21,13 @@ static lv_obj_t *modes[2], *status_label, *assignment;
 static const char *shown_status;
 static bool return_mode, pad_down;
 static uint8_t return_start[2], return_from[2], return_step;
+enum { DRAG_NONE, DRAG_HORIZONTAL, DRAG_VERTICAL };
 static struct {
     lv_point_t start;
     uint32_t time, last_tap;
     unsigned id, previous_tap;
-    int value;
-    bool down, moved, held, tapped;
+    int value, drag;
+    bool down, held, tapped;
 } touch;
 static preset_result last_result;
 static unsigned cursor = PRESET_NONE;
@@ -157,7 +158,8 @@ static void key_event(lv_event_t *event) {
         touch.value = preview[id];
         touch.id = id;
         touch.down = true;
-        touch.moved = touch.held = false;
+        touch.drag = DRAG_NONE;
+        touch.held = false;
         return;
     }
     if (!touch.down || touch.id != id) return;
@@ -165,20 +167,24 @@ static void key_event(lv_event_t *event) {
         touch.down = touch.tapped = false;
         return;
     }
-    int dx = point.x - touch.start.x, dy = point.y - touch.start.y;
-    if (dx >= DRAG_THRESHOLD || dx <= -DRAG_THRESHOLD ||
-        dy >= DRAG_THRESHOLD || dy <= -DRAG_THRESHOLD) touch.moved = true;
-    if (code == LV_EVENT_PRESSING && !touch.held && touch.moved) {
-        set_preview(id, bound(touch.value + dx/2 - dy/8, 100));
-        display_values();
-    } else if (code == LV_EVENT_LONG_PRESSED && !touch.moved) {
+    if (code == LV_EVENT_PRESSING && !touch.held) {
+        int dx = point.x - touch.start.x, dy = point.y - touch.start.y;
+        int width = dx < 0 ? -dx : dx, height = dy < 0 ? -dy : dy;
+        if (touch.drag == DRAG_NONE && (width >= DRAG_THRESHOLD || height >= DRAG_THRESHOLD))
+            touch.drag = width >= height ? DRAG_HORIZONTAL : DRAG_VERTICAL;
+        if (touch.drag != DRAG_NONE) {
+            int delta = touch.drag == DRAG_HORIZONTAL ? dx/2 : -dy/8;
+            set_preview(id, bound(touch.value + delta, 100));
+            display_values();
+        }
+    } else if (code == LV_EVENT_LONG_PRESSED && touch.drag == DRAG_NONE) {
         touch.held = true;
     } else if (code == LV_EVENT_RELEASED) {
         touch.down = false;
-        if (touch.held && !touch.moved) {
+        if (touch.held) {
             touch.tapped = false;
             open_assignment();
-        } else if (!touch.held && !touch.moved) {
+        } else if (touch.drag == DRAG_NONE) {
             if (touch.tapped && touch.previous_tap == id && touch.time - touch.last_tap <= 350) {
                 set_preview(id, factory_sounds[0][id]);
                 display_values();
@@ -297,6 +303,7 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
         int x = i < 4 ? 16 : 786, y = PAD_Y + 112*(i%4);
         lv_obj_t *key = keys[i] = box(root, x, y, KEY_W, KEY_H, CARD, EDGE);
         lv_obj_add_flag(key, LV_OBJ_FLAG_PRESS_LOCK);
+        lv_obj_set_style_bg_color(key, lv_color_hex(0x665a77), LV_STATE_PRESSED);
         lv_obj_add_event_cb(key, key_event, LV_EVENT_ALL, (void *)(uintptr_t)i);
         lv_obj_t *name = header_label(key, names[i], 15, 18, &lv_font_montserrat_18, INK);
         lv_obj_set_style_text_letter_space(name, 2, 0);
@@ -304,8 +311,8 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
         lv_obj_set_width(meters[i], 46);
         lv_obj_set_style_text_align(meters[i], LV_TEXT_ALIGN_RIGHT, 0);
         badges[i] = header_label(key, "", 133, 21, &lv_font_montserrat_12, MIST);
-        stroke(key, 15, 68, TRACK_W, 4, EDGE);
-        fills[i] = stroke(key, 15, 68, 1, 4, MIST);
+        stroke(key, 15, 60, TRACK_W, 14, 0x484862);
+        fills[i] = stroke(key, 15, 60, 1, 14, MIST);
     }
     lv_obj_t *pad = box(root, PAD_X, PAD_Y, PAD_W, PAD_H, 0x303044, EDGE);
     lv_obj_add_flag(pad, LV_OBJ_FLAG_PRESS_LOCK);
@@ -344,7 +351,7 @@ static void sync_panel(const mx_readout *record) {
     const char *status = view.saving ? "Saving..." :
         view.result == PRESET_EMPTY ? "Empty slot. Dream applied." :
         view.result != PRESET_OK ? "Preset operation failed." :
-        view.saved ? "Preset saved." : "";
+        view.saved ? "Preset saved." : "Drag anywhere on a key   /   Hold to assign";
     if (shown_status != status) {
         shown_status = status;
         lv_label_set_text_static(status_label, status);

@@ -255,8 +255,14 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
     assert(mx_snapshot(&ui) && ui.params[0].value==34);
     pointer(touch,120,86,true);
     pump();
-    assert(mx_snapshot(&ui) && ui.params[0].value==37);
+    mx_snapshot(&ui);
+    assert(ui.params[0].value==34);
     pointer(touch,120,86,false);
+    pointer(touch,120,156,true);
+    pointer(touch,123,132,true);
+    pointer(touch,123,132,false);
+    pump();
+    assert(mx_snapshot(&ui) && ui.params[0].value==37);
     tap(touch,80,110);
     tap(touch,80,110);
     pump();
