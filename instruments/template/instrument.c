@@ -13,6 +13,8 @@ typedef struct {
 static template_state *current;
 static const modula_host_v1 *owner;
 
+/* The bank and parameter descriptions are enough for the host to supply the
+ * default controls and numbered presets. This voice needs no panel. */
 static bool factory(unsigned slot, uint8_t *bytes) {
     if (slot) return false;
     bytes[0] = 500 & 255;

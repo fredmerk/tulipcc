@@ -20,6 +20,8 @@ Before developing a feature or instrument, inspect the established Modula librar
 
 Use NOJU as a reference. Each instrument defines its own musical design and layout. See the [instrument developer guide](docs/INSTRUMENTS.md). Start independent module experiments from the [SDK and NO-TP template](instruments/README.md). Reuse the host services and keep each target build separate.
 
+Give generic controls to Modula by default. Follow the [platform and panel ownership rules](docs/INSTRUMENTS.md#common-modula-header).
+
 ## Delivery
 
 Use [the release contract](ROADMAP.md#release-contract-and-remaining-work) for scope and dependencies. Issues describe execution. Work on one coherent task per temporary branch from accepted main. Apply the [validation selection rule](docs/WINDOWS.md#validation-profiles) before execution. Obtain Fred's approval before extending instrument work into the platform or running Full. Explain failures, skips and unmeasured hardware paths. Stop for explicit integration approval. Flashing, runtime activation and distribution each need separate authorization.

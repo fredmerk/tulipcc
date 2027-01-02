@@ -3,6 +3,7 @@
 #include "modula_ui/header.h"
 #include <stdio.h>
 #include "widgets.h"
+#include "preset_view.h"
 #include <stdatomic.h>
 #ifdef _WIN32
 void __stdcall Sleep(unsigned long);
@@ -15,7 +16,7 @@ void __stdcall Sleep(unsigned long);
  * the subtree and acknowledges a fence. The control owner waits without
  * holding a mailbox, driver or AMY lock. */
 static atomic_uint detach, ready, finished;
-static lv_obj_t *custom, *midi_button, *busy;
+static lv_obj_t *play_root, *custom, *midi_button, *busy;
 static modula_header common;
 static int master_target = -1;
 static const mx_panel *mounted;
@@ -31,7 +32,8 @@ static void gate_touch(bool value) {
 }
 bool mx_screen_ready(void) { return atomic_load(&ready); }
 bool mx_screen_key(const char *text,int key) {
-    return mounted && !atomic_load(&detach) && mounted->key(text,key);
+    return !atomic_load(&detach) &&
+        (mx_preset_view_key(text,key) || (mounted && mounted->key(text,key)));
 }
 void mx_screen_published(void) {
     unsigned expected=2;
@@ -53,7 +55,7 @@ bool mx_screen_detach(void) {
 }
 
 static mx_view v;
-static lv_obj_t *surface, *modal, *feedback, *program, *input, *channel, *panic_button, *gear;
+static lv_obj_t *surface, *modal, *feedback, *input, *channel, *panic_button, *gear;
 static lv_obj_t *sliders[6], *values[6], *captions[6];
 static unsigned first, slot, target=1, assigned, cc, held, midi_feedback;
 static uint32_t pressed;
@@ -65,7 +67,7 @@ static lv_obj_t *midi_live[6], *midi_header;
 static lv_obj_t *learn_last;
 static lv_obj_t *learn_button, *target_label, *learn_status;
 static unsigned displayed_recording;
-enum { PICKER=100, GEAR, CONTINUE, CANCEL, PREV, NEXT, BACK, FORWARD, RECALL, SAVE,
+enum { PICKER=100, GEAR, CONTINUE, CANCEL, BACK, FORWARD,
        BANK=111, CONTROL=200, MAP=300, LESS=400, MORE, CONFIRM, REMOVE, TRUST, EXPORT_ONE, IMPORT_BANK, MIDI, MIDI_BACK, MIDI_NEXT, LEARN, LEARN_BACK, LEARN_NEXT, ARM=500, CLEAR=600 };
 
 static void show(lv_obj_t *obj, bool visible) {
@@ -311,11 +313,11 @@ static void update(void) {
         if (master_target < 0 && !lv_obj_has_state(common.master.slider,LV_STATE_PRESSED))
             lv_slider_set_value(common.master.slider,v.master,LV_ANIM_OFF);
         lv_label_set_text_fmt(common.master.value,"%u%%",v.master);
+        mx_preset_view_sync(waiting);
     }
     if (music && mounted) {
         mounted->sync(&v.readout);
     } else if (music) {
-        lv_label_set_text_fmt(program,"Sound %03u    /    Slot %03u",v.slot+1,slot+1);
         for (unsigned j=0;j<6;j++) {
             unsigned i=first+j;
             show(sliders[j],i<v.count);
@@ -378,6 +380,14 @@ static void submit(unsigned cmd,unsigned a,unsigned b) {
     }
     waiting=true;
     lv_label_set_text(feedback,"Working...");
+}
+static bool submit_preset(unsigned cmd,unsigned index,const char *name,bool overwrite) {
+    if (waiting || modal || atomic_load(&detach)) return false;
+    bool queued=cmd==MX_PRESET_SAVE_AS ?
+        mx_request_save_as(v.epoch,v.preset_selection,index,name,overwrite) :
+        mx_request(v.epoch,cmd,index,0);
+    if (queued) waiting=true;
+    return queued;
 }
 static void gesture(lv_event_t *ev) {
     lv_event_code_t code=lv_event_get_code(ev);
@@ -444,14 +454,8 @@ static void click(lv_event_t *ev) {
         case MX_LEARN_SAVE: submit(cmd,0,0); return;
         case PICKER: picker(); return;
         case CONTINUE: dismiss(); submit(MX_MAINTAIN,held,0); return;
-        case PREV: slot=(slot+127)%128; break;
-        case NEXT: slot=(slot+1)%128; break;
         case BACK: first=first>=6?first-6:0; break;
         case FORWARD: if (first+6<v.count) first+=6; break;
-        case RECALL: submit(MX_PROGRAM,slot,0); return;
-        case SAVE:
-            if (slot<64) {lv_label_set_text(feedback,"Choose 065-128");return;}
-            button(dialog("Overwrite selected sound?"),40,240,260,"SAVE",MX_SAVE); return;
         case EXPORT_ONE: submit(MX_EXPORT,target,slot); return;
         case MX_EXPORT: submit(MX_EXPORT,target,128); return;
         case IMPORT_BANK:
@@ -461,7 +465,6 @@ static void click(lv_event_t *ev) {
         case TRUST: dismiss(); submit(MX_INSTALL,target,0); return;
         case CONFIRM: midi_feedback=MX_ASSIGN; submit(MX_ASSIGN,assigned+1,cc); return;
         case MX_MIDI_SAVE: midi_feedback=cmd; submit(cmd,0,0); return;
-        case MX_SAVE: dismiss(); submit(cmd,slot,0); return;
         default: dismiss(); submit(cmd,target,0); return;
         }
         update();
@@ -490,9 +493,10 @@ static void master_changed(lv_event_t *event) {
 static void unmount_panel(void) {
     dismiss();
     if (lv_dropdown_is_open(channel)) lv_dropdown_close(channel);
+    mx_preset_view_close();
     header_unbind();
-    if (custom) lv_obj_delete(custom);
-    custom=NULL;
+    if (play_root) lv_obj_delete(play_root);
+    play_root=custom=NULL;
     mounted=NULL;
     common=(modula_header){0};
     master_target=-1;
@@ -509,18 +513,29 @@ void mx_screen_finish(void) {
 }
 static bool mount_panel(void) {
     if (v.mode!=MX_PLAY) return true;
-    custom=lv_obj_create(lv_screen_active());
+    play_root=lv_obj_create(lv_screen_active());
+    if (!play_root) return false;
+    lv_obj_t *viewport=lv_obj_create(play_root);
+    if (!viewport) return false;
+    custom=lv_obj_create(viewport);
     if (!custom) return false;
-    lv_obj_remove_style_all(custom);
-    lv_obj_remove_flag(custom,LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(custom,1024,600);
-    lv_obj_set_pos(custom,0,0);
+    lv_obj_t *containers[]={play_root,viewport,custom};
+    for (unsigned i=0;i<sizeof(containers)/sizeof(containers[0]);i++) {
+        lv_obj_t *obj=containers[i];
+        lv_obj_remove_style_all(obj);
+        lv_obj_remove_flag(obj,LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(obj,1024,600);
+    }
     if (v.panel && !v.panel->create(&widget_api,custom,stop_play,gate_touch)) return false;
     lv_obj_set_size(custom,1024,600);
     mounted=v.panel;
-    /* Existing NOJU packages construct the platform header through the widget
-     * table. All other panels get the same chrome here, with their own presets. */
+    /* Older NOJU packages bind their own header through the existing table.
+     * Leave those layouts intact. Host-managed panels keep screen coordinates,
+     * with the top strip clipped by the viewport and owned by Modula. */
     if (!header_bound()) {
+        lv_obj_set_pos(viewport,0,64);
+        lv_obj_set_height(viewport,536);
+        lv_obj_set_pos(custom,0,-64);
         const mx_item *item=&v.items[v.bank-1];
         modula_mark identity={.suffix="XX",.accent=item->accent};
         size_t length=strlen(item->name);
@@ -529,11 +544,12 @@ static bool mount_panel(void) {
             if (c>='a' && c<='z') c-='a'-'A';
             if ((c>='A' && c<='Z') || (c>='0' && c<='9')) identity.suffix[i]=c;
         }
-        if (!header_create_chrome(&common,custom,&identity)) return false;
+        if (!header_create_chrome(&common,play_root,&identity) ||
+            !mx_preset_view_create(play_root,&common,&v,submit_preset)) return false;
         lv_obj_add_event_cb(common.master.slider,master_changed,LV_EVENT_VALUE_CHANGED,NULL);
         lv_obj_add_event_cb(common.restore_volume,master_changed,LV_EVENT_CLICKED,NULL);
     }
-    lv_obj_t *hit=header_mark_button(custom);
+    lv_obj_t *hit=header_mark_button(play_root);
     if (!hit) return false;
     lv_obj_add_event_cb(hit,click,LV_EVENT_CLICKED,(void *)(uintptr_t)PICKER);
     return true;
@@ -658,13 +674,6 @@ bool mx_screen(lv_obj_t **midi,lv_obj_t **selector,void (*panic)(void)) {
         lv_obj_set_style_pad_all(pages[j],0,0);
         show(pages[j],false);
     }
-    program=header_label(surface,"",20,22,&lv_font_montserrat_18,AMBER);
-    button(surface,320,12,62,"-",PREV);
-    button(surface,390,12,62,"+",NEXT);
-    button(surface,465,12,115,"Recall",RECALL);
-    button(surface,590,12,105,"Save",SAVE);
-    button(surface,705,12,105,"Reset",MX_RESET);
-    button(surface,820,12,150,"Save MIDI",MX_MIDI_SAVE);
     for (unsigned j=0;j<6;j++) {
         int y=76+54*j;
         captions[j]=button(surface,18,y,206,"",MAP+j);

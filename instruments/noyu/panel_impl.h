@@ -13,9 +13,7 @@ enum {
 };
 typedef struct {
     uint32_t sequence;
-    uint8_t mask, values[CONTROL_COUNT], operation, slot;
-    char name[PRESET_NAME+1];
-    bool overwrite;
+    uint8_t mask, values[CONTROL_COUNT];
 } noyu_gesture;
 static noyu_gesture pending;
 static uint32_t sent_sequence;
@@ -37,19 +35,14 @@ static struct {
 } touch;
 static preset_result last_result;
 static uint32_t acknowledged;
-static unsigned cursor = PRESET_NONE;
-static bool empty_selection, save_ack;
+static bool save_ack;
 static preset_session *preset_cache;
 
-#include "preset_ui.h"
-
 typedef struct {
-    noyu_state sound;
+    uint8_t values[CONTROL_COUNT];
     uint32_t edit_ack;
-    unsigned cursor;
-    bool saving, edited, empty, saved;
+    bool saving, saved;
     preset_result result;
-    noyu_entry users[PRESET_COUNT-PRESET_USER];
 } noyu_readout;
 _Static_assert(sizeof(noyu_gesture) <= sizeof(mx_gesture), "gesture capacity");
 _Static_assert(sizeof(noyu_readout) <= sizeof(mx_readout), "readout capacity");
@@ -57,6 +50,14 @@ _Static_assert(sizeof(noyu_readout) <= sizeof(mx_readout), "readout capacity");
 static int bound(int value, int maximum) {
     if (value < 0) return 0;
     return value > maximum ? maximum : value;
+}
+
+static lv_obj_t *panel_button(lv_obj_t *root,const char *text,int x,int y,int width,
+                             lv_event_cb_t callback,unsigned command) {
+    lv_obj_t *button=header_field(root,text,x,width);
+    lv_obj_set_y(button,y);
+    lv_obj_add_event_cb(button,callback,LV_EVENT_CLICKED,(void *)(uintptr_t)command);
+    return button;
 }
 
 static void set_preview(unsigned id, unsigned value) {
@@ -158,9 +159,9 @@ static void open_assignment(void) {
     lv_obj_set_style_pad_hor(menu, 0, 0);
     lv_obj_set_style_pad_ver(menu, 0, 0);
     header_label(menu, names[touch.id], 22, 20, &lv_font_montserrat_18, INK);
-    preset_button(menu, "Assign X", 22, 65, 170, assign_axis, 0);
-    preset_button(menu, "Assign Y", 211, 65, 170, assign_axis, 1);
-    preset_button(menu, "Cancel", 140, 120, 120, assign_axis, 2);
+    panel_button(menu, "Assign X", 22, 65, 170, assign_axis, 0);
+    panel_button(menu, "Assign Y", 211, 65, 170, assign_axis, 1);
+    panel_button(menu, "Cancel", 140, 120, 120, assign_axis, 2);
 }
 
 /* Both product builds use the same pinned LVGL input layout. Read the pointer
@@ -319,7 +320,6 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     sent_sequence = 0;
     sent_mask = 0;
     memset(&touch, 0, sizeof(touch));
-    memset(&presets, 0, sizeof(presets));
     memset(displayed, 255, sizeof(displayed));
     memcpy(preview, factory_sounds[0], sizeof(preview));
     axes[0] = GRAIN;
@@ -362,14 +362,8 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     lv_obj_set_style_text_align(axis_labels[0], LV_TEXT_ALIGN_RIGHT, 0);
     display_axes();
 
-    presets.minus = preset_button(root,LV_SYMBOL_MINUS,122,12,40,preset_entry_action,0);
-    create_preset_selector(root);
-    presets.plus = preset_button(root,LV_SYMBOL_PLUS,406,12,40,preset_entry_action,1);
-    lv_obj_set_ext_click_area(presets.minus,3);
-    lv_obj_set_ext_click_area(presets.plus,3);
-    presets.save = preset_button(root,LV_SYMBOL_SAVE,454,12,46,preset_entry_action,2);
-    modes[0] = preset_button(root, "HOLD", 392, 555, 115, select_mode, 0);
-    modes[1] = preset_button(root, "RETURN", 516, 555, 115, select_mode, 1);
+    modes[0] = panel_button(root, "HOLD", 392, 555, 115, select_mode, 0);
+    modes[1] = panel_button(root, "RETURN", 516, 555, 115, select_mode, 1);
     lv_obj_send_event(modes[0], LV_EVENT_CLICKED, NULL);
     status_label = header_label(root,"",18,570,&lv_font_montserrat_12,MIST);
     return true;
@@ -380,14 +374,13 @@ static void sync_panel(const mx_readout *record) {
      * Other values follow the owner, including MIDI and recalled presets. */
     noyu_readout view;
     memcpy(&view,record->data,sizeof(view));
-    sync_presets(view.users,view.cursor,view.sound.name,view.saving,view.edited,view.empty);
     if (view.edit_ack == sent_sequence) sent_mask = 0;
     if (!sent_mask) sent_sequence = view.edit_ack;
     unsigned local = pending.mask | sent_mask;
     if (touch.down && touch.drag != DRAG_NONE) local |= 1u << touch.id;
     if (pad_down) local |= (1u << axes[0]) | (1u << axes[1]);
     for (unsigned i = 0; i < CONTROL_COUNT; i++)
-        if (!(local & (1u << i))) preview[i] = view.sound.values[i];
+        if (!(local & (1u << i))) preview[i] = view.values[i];
     display_values();
     const char *status = view.saving ? "Saving..." :
         view.result == PRESET_EMPTY ? "Empty slot. Dream applied." :
@@ -400,10 +393,7 @@ static void sync_panel(const mx_readout *record) {
 }
 
 static bool take_panel(mx_gesture *record) {
-    if (pending.operation) {
-        return_step = 0;
-        pending.mask = 0;
-    } else if (return_step && !pending.mask) {
+    if (return_step && !pending.mask) {
         for (unsigned i = 0; i < 2; i++) {
             unsigned value = (return_from[i]*(RETURN_STEPS-return_step) +
                 return_start[i]*return_step + RETURN_STEPS/2) / RETURN_STEPS;
@@ -412,90 +402,59 @@ static bool take_panel(mx_gesture *record) {
         if (++return_step > RETURN_STEPS) return_step = 0;
         display_values();
     }
-    if (!pending.mask && !pending.operation) return false;
-    if (pending.mask) {
-        pending.sequence = ++sent_sequence;
-        sent_mask = pending.mask;
-    }
+    if (!pending.mask) return false;
+    pending.sequence = ++sent_sequence;
+    sent_mask = pending.mask;
     memcpy(record->data, &pending, sizeof(pending));
     pending = (noyu_gesture){0};
     return true;
 }
 
 static void read_panel(mx_readout *record, preset_session *cache, unsigned master) {
-    /* The control owner copies cached preset metadata and the acknowledged
-     * sound by value. LVGL never receives pointers to playing state. */
+    /* The owner publishes acknowledged parameters. The common picker reads
+     * its own snapshot and never receives a pointer into the playing state. */
     (void)master;
     preset_cache = cache;
     noyu_readout view = {
-        .sound = *active, .cursor = cursor != PRESET_NONE ? cursor : bank.selected,
         .edit_ack = acknowledged,
-        .saving = cache->target != PRESET_NONE, .empty = empty_selection,
+        .saving = cache->target != PRESET_NONE,
         .saved = save_ack, .result = last_result
     };
-    uint8_t bytes[RECORD_SIZE];
-    for (unsigned slot = PRESET_USER; slot < PRESET_COUNT; slot++) {
-        noyu_entry *entry = &view.users[slot-PRESET_USER];
-        entry->status = preset_cached_get(cache,slot,bytes,sizeof(bytes));
-        if (entry->status == PRESET_OK) read_name(entry->name,bytes);
-    }
-    if (preset_cached_get(cache,bank.selected,bytes,sizeof(bytes)) == PRESET_OK)
-        view.edited = memcmp(active->values,bytes,CONTROL_COUNT)!=0;
+    memcpy(view.values,active->values,sizeof(view.values));
     memcpy(record->data,&view,sizeof(view));
 }
 static mx_action apply_panel(const mx_gesture *record, preset_session *cache, int *master) {
+    (void)cache;
     (void)master;
     noyu_gesture gesture;
     memcpy(&gesture, record->data, sizeof(gesture));
     save_ack = false;
     last_result = PRESET_OK;
-    if (gesture.mask && !gesture.operation) {
-        acknowledged = gesture.sequence;
-        noyu_state next = *active;
-        for (unsigned i = 0; i < CONTROL_COUNT; i++)
-            if (gesture.mask & (1u << i)) {
-                if (gesture.values[i] > 100) return MX_REJECTED;
-                next.values[i] = gesture.values[i];
-            }
-        return apply_values(next.values) == PRESET_OK ? MX_CHANGED : MX_REJECTED;
-    }
-    if (gesture.operation == NOYU_RECALL || gesture.operation == NOYU_REVERT) {
-        bool revert = gesture.operation == NOYU_REVERT;
-        unsigned index = revert ? bank.selected : gesture.slot;
-        last_result = preset_cached_recall(cache,index);
-        if (last_result == PRESET_OK) {
-            cursor = index;
-            empty_selection = false;
-        } else if (!revert && last_result == PRESET_EMPTY &&
-                   preset_cached_recall(cache,0) == PRESET_OK) {
-            cursor = index;
-            empty_selection = true;
-        } else return MX_REJECTED;
-        cache->remember = PRESET_NONE;
-        return MX_NAVIGATED;
-    }
-    if (gesture.operation == NOYU_SAVE) {
-        if (!named(gesture.name)) return MX_REJECTED;
-        uint8_t bytes[RECORD_SIZE];
-        capture_sound(bytes,gesture.name);
-        last_result = preset_submit(cache,gesture.slot,bytes,sizeof(bytes),gesture.overwrite);
-        return last_result == PRESET_OK ? MX_SUBMITTED : MX_REJECTED;
-    }
-    return MX_REJECTED;
+    if (!gesture.mask) return MX_REJECTED;
+    acknowledged = gesture.sequence;
+    noyu_state next = *active;
+    for (unsigned i = 0; i < CONTROL_COUNT; i++)
+        if (gesture.mask & (1u << i)) {
+            if (gesture.values[i] > 100) return MX_REJECTED;
+            next.values[i] = gesture.values[i];
+        }
+    return apply_values(next.values) == PRESET_OK ? MX_CHANGED : MX_REJECTED;
 }
 static void saved_panel(const preset_job *job) {
     last_result = job->result;
     save_ack = job->result == PRESET_OK;
     if (!save_ack || !preset_cache || preset_cache->switched) return;
     read_name(active->name,job->data);
-    cursor = job->slot;
-    empty_selection = false;
 }
 static void program_panel(unsigned slot, bool ok) {
-    cursor = slot;
-    empty_selection = !ok;
+    (void)slot;
     last_result = ok ? PRESET_OK : PRESET_EMPTY;
     save_ack = false;
+}
+static bool key_panel(const char *text,int key) {
+    (void)text;
+    (void)key;
+    return false;
 }
 static const mx_panel noyu_panel = {
     sizeof(mx_panel), create_panel, key_panel, sync_panel, take_panel,

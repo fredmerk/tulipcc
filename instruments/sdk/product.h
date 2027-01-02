@@ -15,7 +15,11 @@ typedef struct {
 enum { MX_PICK = 1, MX_MAINTAIN, MX_LEAVE, MX_STAGE, MX_INSTALL, MX_REMOVE,
        MX_PARAMETER, MX_PROGRAM, MX_SAVE, MX_MIDI_SAVE, MX_ASSIGN, MX_CANCEL,
        MX_EXPORT, MX_IMPORT, MX_RESET, MX_PANEL, MX_MASTER, MX_RECORD, MX_FORGET, MX_DISARM,
-       MX_LEARN_SAVE };
+       MX_LEARN_SAVE, MX_PRESET_SAVE_AS };
+typedef struct {
+    uint8_t status;
+    char name[PRESET_NAME_MAX+1];
+} mx_preset_slot;
 typedef struct {
     uint32_t revision, epoch, completed;
     bool accepted;
@@ -33,6 +37,11 @@ typedef struct {
     unsigned master, recording, candidate, heard_channel, conflict;
     bool learnable;
     unsigned learn_result, changes;
+    /* Host-owned, copied with the rest of the control snapshot. */
+    mx_preset_slot presets[PRESET_COUNT];
+    uint32_t preset_revision, preset_selection;
+    unsigned preset_cursor;
+    bool preset_named, preset_edited;
 } mx_view;
 
 typedef struct {
@@ -55,6 +64,8 @@ bool mx_input(const uint8_t *msg, size_t n, unsigned channel);
 void mx_clear_input(void);
 bool mx_snapshot(mx_view *view);
 bool mx_request(uint32_t epoch, unsigned cmd, unsigned a, unsigned b);
+bool mx_request_save_as(uint32_t epoch, uint32_t selection, unsigned slot,
+                        const char *name, bool overwrite);
 typedef struct _lv_obj_t lv_obj_t;
 bool mx_submit_gesture(uint32_t epoch,const mx_gesture *gesture);
 bool mx_screen_key(const char *text,int key);

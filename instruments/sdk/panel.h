@@ -9,7 +9,9 @@ typedef enum { MX_REJECTED, MX_CHANGED, MX_SUBMITTED, MX_NAVIGATED } mx_action;
 
 /* Optional instrument-owned LVGL surface. The UI has no access to the
  * playing state. The two owners communicate by copying bounded records.
- * All widgets and their callbacks must be children of the supplied root. */
+ * All widgets and their callbacks must be children of the supplied root.
+ * Use screen coordinates below the host header. The host clips rows 0–63
+ * and layers its common footer controls above the musical surface. */
 typedef struct mx_panel {
     uint32_t bytes;
     /* LVGL owner */

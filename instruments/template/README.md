@@ -1,8 +1,9 @@
 # NO-TP instrument template
 
 [NO-TP](instrument.c) is an independently loadable sine voice with one Level
-control and one factory sound. The host supplies the parameter surface and
-the common Modula header. Start with the [instrument guide](../../docs/INSTRUMENTS.md)
+control and one factory sound. The host supplies the parameter surface,
+numbered presets and the [common Modula controls](../../docs/INSTRUMENTS.md#common-modula-header).
+Start with the [instrument guide](../../docs/INSTRUMENTS.md)
 and follow the [SDK workflow](../README.md) for both target toolchains.
 
 1. Copy `instrument.c` to a new instrument directory. Pass a new stable

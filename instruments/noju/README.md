@@ -12,10 +12,10 @@ and installation.
   encoder are the persistent contract. The preset library owns slot validation
   and storage. NOJU supplies the factory bank and the migration rules for
   earlier records. Note routing and MIDI-session persistence are host services.
-- [The panel adapter](panel_impl.h) binds the [shared NOJU view](../../tulip/shared/modula_ui/noju_view.c)
-  and platform header. It copies gestures and readouts between the LVGL and
-  control owners. Named Save uses the host's preset worker. A live edit goes
-  through the public control services and updates the readout after acceptance.
+- [The panel adapter](panel_impl.h) binds the musical controls of the
+  [NOJU view](../../tulip/shared/modula_ui/noju_view.c). It copies gestures and
+  acknowledged values between the LVGL and control owners. Modular supplies
+  the [header and named presets](../../docs/INSTRUMENTS.md#common-modula-header).
 
 Use [NO-TP](../template/README.md) for a new module skeleton and
 [NO-YU](../noyu/README.md) for a panel that lays out its own musical controls.

@@ -162,7 +162,10 @@ lv_obj_t *header_slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width) {
     return obj;
 }
 
-static bool create_selector(modula_header *bar, lv_obj_t *screen) {
+#ifndef MODULA_PRODUCT
+static
+#endif
+bool header_preset_controls(modula_header *bar, lv_obj_t *screen) {
     bar->preset = lv_dropdown_create(screen);
     if (!bar->preset) return false;
     header_box_style(bar->preset, AMBER, BORDER);
@@ -189,7 +192,24 @@ static bool create_selector(modula_header *bar, lv_obj_t *screen) {
     lv_obj_set_style_max_height(list, 508, 0);
     lv_obj_set_style_min_width(list, 280, 0);
     lv_obj_set_style_text_line_space(list, 19, 0);
+    bar->save = header_field(screen, LV_SYMBOL_SAVE, 454, 46);
+    if (!bar->save) return false;
+    lv_obj_set_style_bg_color(bar->save, lv_color_hex(BORDER), 0);
+    lv_obj_set_style_bg_color(bar->save, lv_color_hex(PANEL), LV_STATE_DISABLED);
+    lv_obj_set_style_opa(bar->save, LV_OPA_50, LV_STATE_DISABLED);
+    lv_obj_add_state(bar->save, LV_STATE_DISABLED);
     return true;
+}
+
+lv_obj_t *header_keyboard(lv_obj_t *parent, lv_obj_t *field) {
+    lv_obj_t *keyboard = lv_keyboard_create(parent);
+    lv_keyboard_set_textarea(keyboard, field);
+    lv_obj_set_style_text_font(keyboard, &lv_font_montserrat_18, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(keyboard, lv_color_hex(PANEL), 0);
+    lv_obj_set_style_bg_color(keyboard, lv_color_hex(BACKGROUND), LV_PART_ITEMS);
+    lv_obj_set_style_text_color(keyboard, lv_color_hex(CREAM), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(keyboard, lv_color_hex(BORDER), LV_PART_ITEMS | LV_STATE_PRESSED);
+    return keyboard;
 }
 
 static struct {
@@ -471,12 +491,6 @@ bool modula_header_create(modula_header *bar, lv_obj_t *screen, const modula_mar
 #ifndef MODULA_PRODUCT
     if (!header_popup_init(screen) || !header_panic_button(panic)) return false;
 #endif
-    if (!header_create_chrome(bar, screen, mark) || !create_selector(bar, screen)) return false;
-    bar->save = header_field(screen, LV_SYMBOL_SAVE, 454, 46);
-    if (!bar->save) return false;
-    lv_obj_set_style_bg_color(bar->save, lv_color_hex(BORDER), 0);
-    lv_obj_set_style_bg_color(bar->save, lv_color_hex(PANEL), LV_STATE_DISABLED);
-    lv_obj_set_style_opa(bar->save, LV_OPA_50, LV_STATE_DISABLED);
-    lv_obj_add_state(bar->save, LV_STATE_DISABLED);
+    if (!header_create_chrome(bar, screen, mark) || !header_preset_controls(bar, screen)) return false;
     return header_midi_controls(screen, input, channel);
 }

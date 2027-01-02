@@ -9,12 +9,12 @@ static bool create_surface(const mx_widgets *api,lv_obj_t *root,void (*panic)(vo
     if (!api || api->bytes!=sizeof(*api)) return false;
     widgets=api;
     panel_root=root;
-    lv_obj_t *input,*channel;
-    if (!modula_noju_view_create(root,&input,&channel,panic,gate)) return false;
-    /* The host keeps its admitted input selectors across switches. */
-    lv_obj_add_flag(input,LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(channel,LV_OBJ_FLAG_HIDDEN);
-    return true;
+    return modula_noju_view_create(root,NULL,NULL,panic,gate);
+}
+static bool key_surface(const char *text,int key) {
+    (void)text;
+    (void)key;
+    return false;
 }
 static void sync_surface(const mx_readout *s) {
     modula_noju_view_sync((const noju_control_snapshot *)s->data);
@@ -25,13 +25,11 @@ static bool take_surface(mx_gesture *g) {
 
 /* Only the control owner accesses the session and musical state. */
 static noju_control_snapshot status;
-static unsigned saving_token;
 static void read_surface(mx_readout *out,preset_session *cache,unsigned master) {
     session=cache;
     if (!status.generation) {
         status.generation=1;
         status.cursor=bank.selected;
-        for (unsigned i=0;i<64;i++) modula_noju_entry(64+i,&status.users[i]);
     }
     status.revision++;
     status.preset=modula_noju_current_preset();
@@ -56,10 +54,9 @@ static void surface_program(unsigned slot,bool ok) {
     status.generation++;
 }
 static void surface_saved(const preset_job *job) {
+    if (!++status.save_completed) ++status.save_completed;
     status.save_result=job->result;
-    status.save_completed=saving_token;
     if (job->result!=PRESET_OK) return;
-    modula_noju_entry(job->slot,&status.users[job->slot-64]);
     if (session->switched) return;
     decode(job->data,&saved,NULL);
     memcpy(sound.name,saved.name,sizeof(sound.name));
@@ -69,37 +66,16 @@ static void surface_saved(const preset_job *job) {
 }
 
 static mx_action apply_surface(const mx_gesture *g,preset_session *cache,int *master) {
+    (void)cache;
+    (void)master;
     /* Rejected stale generations leave the active sound intact. Recall is
      * explicit so it can establish a new generation of control values. */
     const noju_control_request *r=(const noju_control_request *)g->data;
     status.acknowledged=r->token;
     memset(status.results,0,sizeof(status.results));
-    if (!r->token || (r->generation!=status.generation && r->operation!=NOJU_LOAD)) {
+    if (!r->token || r->generation!=status.generation || r->operation) {
         status.invalid_request=true;
         return MX_REJECTED;
-    }
-    if ((r->edits & NOJU_MASTER_EDIT) && r->master>=0 && r->master<=100) *master=r->master;
-    if (r->operation==NOJU_SAVE) {
-        if (r->recall<64 || r->recall>=128 || r->name[NOJU_NAME] ||
-            modula_noju_submit(r->recall,r->name,r->overwrite)!=PRESET_OK) return MX_REJECTED;
-        saving_token=r->token;
-        return MX_SUBMITTED;
-    }
-    if (r->operation==NOJU_RESET || r->operation==NOJU_LOAD) {
-        bool reset=r->operation==NOJU_RESET;
-        status.recall_result=reset ? modula_noju_reset() : modula_noju_program(r->recall);
-        cache->remember=PRESET_NONE;
-        status.navigation=NAV_OK;
-        if (status.recall_result!=NOJU_RECALL_OK) {
-            if (reset) return MX_REJECTED;
-            status.navigation=status.recall_result==NOJU_RECALL_EMPTY ||
-                (r->recall>=NOJU_FACTORY_COUNT && r->recall<64) ? NAV_EMPTY : NAV_ERROR;
-            if (modula_noju_recall(NOJU_PRESET_INIT)!=NOJU_RECALL_OK) status.navigation=NAV_FAILED;
-            cache->remember=PRESET_NONE;
-        }
-        status.cursor=reset ? bank.selected : r->recall;
-        status.generation++;
-        return MX_NAVIGATED;
     }
     for (unsigned i=0;i<2;i++)
         if ((r->filter_mask & (1u<<i)) && !modula_noju_filter(i,(r->filters>>i)&1))
@@ -113,5 +89,5 @@ static mx_action apply_surface(const mx_gesture *g,preset_session *cache,int *ma
     }
     return MX_CHANGED;
 }
-static const mx_panel surface_api={sizeof(mx_panel),create_surface,modula_noju_view_key,
+static const mx_panel surface_api={sizeof(mx_panel),create_surface,key_surface,
     sync_surface,take_surface,read_surface,apply_surface,surface_saved,surface_program};

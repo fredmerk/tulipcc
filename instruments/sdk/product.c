@@ -6,6 +6,8 @@
 #include "modula/record.h"
 #include <stdatomic.h>
 #include "modula/preset_worker.h"
+#include "modula/noju_presets.h"
+#include "../noyu/preset_record.h"
 static void *borrowed;
 static preset_session cache;
 static preset_job job;
@@ -35,13 +37,18 @@ static _Alignas(16) unsigned char state[MODULA_STATE_MAX];
 static const mx_device *device;
 static const preset_store *disk;
 static atomic_uint guard;
-static struct { unsigned cmd, a, b, epoch; mx_gesture gesture; } request;
+static struct {
+    unsigned cmd, a, b, epoch;
+    uint32_t preset_selection;
+    mx_gesture gesture;
+    char name[PRESET_NAME_MAX+1];
+} request;
 static mx_gesture gesture;
 static const mx_panel *panel;
 static uint8_t pc[2], held[16][128];
 static bool queued, playing;
 static unsigned origin, source_key;
-static bool pending_update;
+static bool pending_update, preset_edits_pending;
 
 static int32_t voice(void *ctx, uint32_t shape, uint32_t gain) {
     (void)ctx;
@@ -81,8 +88,38 @@ static modula_host_v1 host = {MODULA_ABI_V1, sizeof(host), NULL,
 static int call(unsigned op, unsigned a, unsigned b) {
     return entry ? entry(&host, state, op, a, b) : -1;
 }
+
+/* These two existing schemas store a name in the record. Other ABI v1
+ * banks stay opaque and get the same picker and numbered destinations. */
+static int preset_name_offset(const preset_bank *bank) {
+    if (bank->identity==NOJU_BANK_ID && bank->schema==3 && bank->size==NOJU_V3_SIZE)
+        return NOJU_V1_SIZE;
+    if (bank->identity==NOYU_BANK_ID && bank->schema==NOYU_PRESET_SCHEMA && bank->size==NOYU_PRESET_SIZE)
+        return NOYU_NAME_OFFSET;
+    return -1;
+}
+static void describe_preset(unsigned slot) {
+    uint8_t bytes[PRESET_MAX];
+    mx_preset_slot *item=&view.presets[slot];
+    *item=(mx_preset_slot){.status=preset_cached_get(&cache,slot,bytes,cache.bank->size)};
+    int offset=preset_name_offset(cache.bank);
+    if (item->status==PRESET_OK && offset>=0)
+        memcpy(item->name,bytes+offset,PRESET_NAME_MAX);
+}
+static void describe_preset_edits(void) {
+    uint8_t original[PRESET_MAX];
+    view.preset_edited=sound.size==cache.bank->size &&
+        (preset_cached_get(&cache,sound.program,original,sound.size)!=PRESET_OK ||
+         memcmp(sound.bytes,original,sound.size)!=0);
+}
 static bool publish(void) {
     view.panel=mx_playing()?panel:NULL;
+    if (mx_playing() && preset_edits_pending) {
+        // MIDI edits can arrive under the transport lock. Inspect the sound
+        // once here after the owner has drained MIDI and released that lock.
+        if (!call(MODULA_MODULE_CAPTURE,0,0)) describe_preset_edits();
+        preset_edits_pending=false;
+    }
     if (view.panel) panel->read(&view.readout,&cache,view.master);
     if (atomic_exchange(&guard,1)) return false;
     view.bank = sw.bank;
@@ -112,9 +149,18 @@ bool mx_submit_gesture(uint32_t epoch,const mx_gesture *g) {
     if (atomic_exchange(&guard,1)) return false;
     bool ok=!request.cmd && published.epoch==epoch;
     if (ok) {
-        request.cmd=MX_PANEL;
-        request.epoch=epoch;
-        request.gesture=*g;
+        request=(__typeof__(request)){.cmd=MX_PANEL,.epoch=epoch,.gesture=*g};
+    }
+    atomic_store(&guard,0);
+    return ok;
+}
+bool mx_request_save_as(uint32_t epoch,uint32_t selection,unsigned slot,const char *name,bool overwrite) {
+    if (!name || (*name && !preset_name_valid(name)) || atomic_exchange(&guard,1)) return false;
+    bool ok=!request.cmd && published.epoch==epoch;
+    if (ok) {
+        request=(__typeof__(request)){.cmd=MX_PRESET_SAVE_AS,.a=slot,.b=overwrite,
+                                     .epoch=epoch,.preset_selection=selection};
+        strcpy(request.name,name);
     }
     atomic_store(&guard,0);
     return ok;
@@ -184,6 +230,8 @@ static bool refresh(void) {
         sound.identity!=detail.identity || sound.schema!=detail.schema ||
         !sound.size || sound.size>sizeof(sound.bytes)) return false;
     view.slot = sound.program;
+    describe_preset_edits();
+    preset_edits_pending=false;
     for (unsigned i=0; i<view.count; ++i) {
         int v = call(MODULA_MODULE_READ,i+1,0);
         if (v < view.params[i].low || v > view.params[i].high) return false;
@@ -222,15 +270,20 @@ static void remember_session(void) {
         view.params[i].saved_cc=view.params[i].cc;
     }
 }
-static bool recall(void *ctx, unsigned program) {
-    (void)ctx;
+static bool recall_preset(unsigned program,bool fallback) {
     bool ok=preset_cached_recall(&cache,program)==PRESET_OK;
-    if (!ok && (!panel || preset_cached_recall(&cache,0)!=PRESET_OK)) return false;
+    if (!ok && (!fallback || !panel || preset_cached_recall(&cache,0)!=PRESET_OK)) return false;
     if (panel && mx_playing()) panel->program(program,ok);
+    view.preset_cursor=program;
+    view.preset_selection++;
     /* Only explicit Save MIDI selects a program at next activation. */
     cache.remember=PRESET_NONE;
     view.dirty = true;
     return refresh();
+}
+static bool recall(void *ctx, unsigned program) {
+    (void)ctx;
+    return recall_preset(program,true);
 }
 static bool eligible(unsigned c);
 static mx_start start(void *ctx, unsigned bank, unsigned program) {
@@ -315,6 +368,10 @@ static mx_start start(void *ctx, unsigned bank, unsigned program) {
     describe_route();
     if (program != MX_LOCAL && !recall(NULL,program)) goto stop;
     if (!refresh() || sound.identity != item->identity || sound.schema!=item->schema) goto stop;
+    if (program==MX_LOCAL) view.preset_cursor=view.slot;
+    view.preset_named=preset_name_offset(cache.bank)>=0;
+    for (unsigned i=0;i<PRESET_COUNT;i++) describe_preset(i);
+    view.preset_revision++;
     reset_draft(&mapping);
     view.dirty = audition || program != MX_LOCAL;
     uint8_t last[9] = {'M','X','L','1',bank};
@@ -452,6 +509,7 @@ static bool edit(unsigned id, unsigned value) {
         return false;
     view.params[id-1].value = value;
     view.dirty = true;
+    preset_edits_pending=true;
     return true;
 }
 
@@ -507,7 +565,32 @@ static void set_master(unsigned volume) {
     amy_add_event(&ev);
     view.master=volume;
 }
-static bool execute(unsigned cmd,unsigned a,unsigned b) {
+static bool dispatch_save(void) {
+    if (!preset_dispatch(&cache,&job)) return false;
+    if (!preset_worker_send(run_job)) {
+        job.result=PRESET_IO;
+        preset_complete(&cache,&job);
+        if (panel) panel->saved(&job);
+        return false;
+    }
+    sw.writing=true;
+    return true;
+}
+static bool save_preset(unsigned slot,const char *name,bool overwrite) {
+    if (slot<PRESET_USER || slot>=PRESET_COUNT || call(MODULA_MODULE_CAPTURE,0,0) ||
+        sound.size!=cache.bank->size || sound.identity!=cache.bank->identity ||
+        sound.schema!=cache.bank->schema) return false;
+    if (name) {
+        int offset=preset_name_offset(cache.bank);
+        if (offset>=0) {
+            if (!preset_name_valid(name)) return false;
+            memset(sound.bytes+offset,0,PRESET_NAME_MAX);
+            memcpy(sound.bytes+offset,name,strlen(name));
+        } else if (*name) return false;
+    }
+    return preset_submit(&cache,slot,sound.bytes,sound.size,overwrite)==PRESET_OK && dispatch_save();
+}
+static bool execute(unsigned cmd,unsigned a,unsigned b,const char *name,uint32_t selection) {
     if (sw.mode==MX_MAINTENANCE) {
         if (cmd==MX_LEARN_SAVE) return save_learn();
         if (cmd==MX_RECORD || cmd==MX_FORGET) return learn(a,cmd==MX_FORGET);
@@ -578,14 +661,7 @@ static bool execute(unsigned cmd,unsigned a,unsigned b) {
         mx_action result=panel->apply(&gesture,&cache,&volume);
         if (volume>=0 && volume<=100) set_master(volume);
         if (result==MX_SUBMITTED) {
-            if (!preset_dispatch(&cache,&job)) return false;
-            if (!preset_worker_send(run_job)) {
-                job.result=PRESET_IO;
-                preset_complete(&cache,&job);
-                panel->saved(&job);
-                return false;
-            }
-            sw.writing=true;
+            if (!dispatch_save()) return false;
         } else if (result!=MX_REJECTED) view.dirty=true;
         return result!=MX_REJECTED && refresh();
     }
@@ -602,19 +678,12 @@ static bool execute(unsigned cmd,unsigned a,unsigned b) {
         learn_route=mapping.route;
         return true;
     case MX_PARAMETER: return edit(a,b);
-    case MX_RESET: return recall(NULL,view.slot);
+    case MX_RESET: return recall_preset(view.slot,false);
     case MX_PROGRAM: return a<128 && recall(NULL,a);
-    case MX_SAVE:
-        if (a<64 || a>=128 || call(MODULA_MODULE_CAPTURE,0,0) ||
-            preset_submit(&cache,a,sound.bytes,sound.size,true)!=PRESET_OK ||
-            !preset_dispatch(&cache,&job)) return false;
-        if (!preset_worker_send(run_job)) {
-            job.result=PRESET_IO;
-            preset_complete(&cache,&job);
-            return false;
-        }
-        sw.writing=true;
-        return true;
+    case MX_SAVE: return save_preset(a,NULL,true);
+    case MX_PRESET_SAVE_AS:
+        // A Program Change can run before the queued Save reaches this owner.
+        return selection==view.preset_selection && save_preset(a,name,b!=0);
     case MX_DISARM:
         reset_draft(&mapping);
         return true;
@@ -638,8 +707,15 @@ static bool execute(unsigned cmd,unsigned a,unsigned b) {
 void mx_tick(void) {
     if (sw.writing) {
         if (!preset_worker_take(0)) return;
-        preset_complete(&cache,&job);
+        if (preset_complete(&cache,&job)) {
+            view.preset_cursor=job.slot;
+            view.preset_selection++;
+        }
         if (panel) panel->saved(&job);
+        if (job.result==PRESET_OK) {
+            describe_preset(job.slot);
+            view.preset_revision++;
+        }
         sw.writing=false;
         view.result = job.result==PRESET_OK && refresh() ? 1 : -1;
         pending_update=true;
@@ -668,7 +744,7 @@ void mx_tick(void) {
         if (r.cmd && r.epoch==sw.epoch) {
             view.result=0;
             if (r.cmd==MX_PANEL) gesture=r.gesture;
-            bool accepted=execute(r.cmd,r.a,r.b);
+            bool accepted=execute(r.cmd,r.a,r.b,r.name,r.preset_selection);
             view.accepted=accepted && view.result>=0;
             view.completed++;
             view.result=view.accepted ? 1 : -1;

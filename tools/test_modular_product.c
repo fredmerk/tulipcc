@@ -182,15 +182,20 @@ static void flush(lv_display_t *d,const lv_area_t *area,uint8_t *buf) {
     lv_display_flush_ready(d);
 }
 
-static lv_obj_t *by_label(lv_obj_t *obj,const char *text) {
+static lv_obj_t *find_label(lv_obj_t *obj,const char *text,bool visible) {
     if (lv_obj_has_flag(obj,LV_OBJ_FLAG_HIDDEN)) return NULL;
-    if (lv_obj_check_type(obj,&lv_label_class) && lv_label_get_text(obj) && !strcmp(lv_label_get_text(obj),text))
+    if (lv_obj_check_type(obj,&lv_label_class) && lv_label_get_text(obj) &&
+        !strcmp(lv_label_get_text(obj),text) && (!visible || lv_obj_is_visible(obj)))
         return lv_obj_get_parent(obj);
     for (unsigned i=0;i<lv_obj_get_child_count(obj);i++) {
-        lv_obj_t *found=by_label(lv_obj_get_child(obj,i),text);
+        lv_obj_t *found=find_label(lv_obj_get_child(obj,i),text,visible);
         if (found) return found;
     }
     return NULL;
+}
+
+static lv_obj_t *by_label(lv_obj_t *obj,const char *text) {
+    return find_label(obj,text,false);
 }
 
 static void fire(lv_obj_t *root,const char *label,lv_event_code_t code) {
@@ -250,7 +255,7 @@ static void check_noyu_fonts(lv_obj_t *root) {
 }
 
 static void check_noyu_picker(lv_obj_t *root,lv_indev_t *touch,lv_display_t *display,const uint8_t *pixels) {
-    lv_obj_t *selector=by_label(root,"001  Dream");
+    lv_obj_t *selector=find_label(root,"001  Dream",true);
     assert(selector && lv_obj_check_type(selector,&lv_dropdown_class));
     tap(touch,280,32);
     assert(lv_dropdown_is_open(selector) && by_label(root,"FIND PRESET"));
@@ -291,9 +296,27 @@ static void check_noyu_picker(lv_obj_t *root,lv_indev_t *touch,lv_display_t *dis
     puts("PASS NO-YU preset drop-down typography, scroll, outside cancellation, search and direct recall");
 }
 
+static void wait_for_sound(const char *name) {
+    for (unsigned i=0;i<150;i++) {
+        pump();
+        mx_snapshot(&ui);
+        if (ui.slot==64 && !strcmp(ui.presets[64].name,name) &&
+            ui.presets[64].status==PRESET_OK) return;
+        Sleep(2);
+    }
+    assert(0);
+}
+
 static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *display,const uint8_t *pixels,
                            bool fonts_only) {
     capture_frame(display,pixels,"MX_NOJU_FRAME");
+    if (!fonts_only) {
+        assert(by_label(root,"001  Init") && by_label(root,"Noise"));
+        tap(touch,142,580);
+        pump(); pump();
+        assert(mx_snapshot(&ui) && ui.params[24].value>0);
+        assert(command(MX_RESET,0,0) && ui.params[24].value==0);
+    }
     tap(touch,60,32);
     fire(lv_layer_top(),"32   NO-YU",LV_EVENT_CLICKED);
     pump(); pump();
@@ -307,6 +330,8 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
         check_noyu_picker(root,touch,display,pixels);
         return;
     }
+    check_noyu_fonts(root);
+    check_noyu_picker(root,touch,display,pixels);
 
     modula_header_midi(MODULA_MIDI_ACTIVE,(modula_midi_counters){.received=3,.rx_dropped=1},lv_tick_get());
     tap(touch,673,35);
@@ -374,6 +399,26 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
     pump(); pump();
     assert(mx_snapshot(&ui) && ui.master==100 && by_label(root,"100%"));
 
+    fire(root,LV_SYMBOL_SAVE,LV_EVENT_CLICKED);
+    assert(by_label(root,"SAVE PRESET") && mx_screen_key("Aurora",0));
+    assert(mx_screen_key(NULL,LV_KEY_ENTER));
+    wait_for_sound("Aurora");
+    assert(by_label(root,"065  Aurora") && ui.params[0].value==50);
+    fire(root,LV_SYMBOL_SAVE,LV_EVENT_CLICKED);
+    assert(mx_screen_key("Aurora II",0) && mx_screen_key(NULL,LV_KEY_ENTER));
+    assert(by_label(root,"Overwrite?") && !strcmp(ui.presets[64].name,"Aurora"));
+    assert(mx_screen_key(NULL,LV_KEY_ENTER));
+    wait_for_sound("Aurora II");
+    assert(by_label(root,"065  Aurora II") && ui.params[0].value==50);
+    fire(root,LV_SYMBOL_SAVE,LV_EVENT_CLICKED);
+    assert(mx_screen_key("Stale",0) && mx_screen_key(NULL,LV_KEY_ENTER));
+    assert(by_label(root,"Overwrite?"));
+    uint8_t pc[]={0xc0,1};
+    assert(mx_input(pc,sizeof(pc),1) && mx_screen_key(NULL,LV_KEY_ENTER));
+    pump();
+    assert(mx_snapshot(&ui) && ui.slot==1 && ui.result<0 &&
+           !strcmp(ui.presets[64].name,"Aurora II") && !by_label(root,"SAVE PRESET"));
+
     const uint8_t chord[]={48,55,60,63,67,72};
     for (unsigned i=0;i<sizeof(chord);i++) {
         uint8_t note[]={0x90,chord[i],100};
@@ -395,7 +440,7 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
     fire(lv_layer_top(),"01   NOJU",LV_EVENT_CLICKED);
     pump(); pump();
     assert(mx_snapshot(&ui) && ui.bank==1 && by_label(root,"Noise") && by_label(root,"MASTER"));
-    puts("PASS NOJU / NO-YU header, pointer gestures, MIDI CC, master, six-note PCM, PANIC and return to NOJU");
+    puts("PASS NOJU / NO-YU header, pointer gestures, named save, overwrite and stale Save, MIDI CC, master and PANIC");
 }
 
 static double grain_rms(unsigned value,uint8_t pitch) {
@@ -511,17 +556,16 @@ static void graphical(bool noyu,bool fonts_only) {
         if (lv_obj_check_type(o,&lv_slider_class) && lv_obj_get_x(o)==775) volume=o;
     }
     assert(volume);
-    lv_slider_set_value(volume,73,LV_ANIM_OFF);
-    lv_obj_send_event(volume,LV_EVENT_RELEASED,NULL);
+    tap(touch,820,35);
     pump(); pump();
-    assert(mx_snapshot(&ui) && ui.master==73);
+    assert(mx_snapshot(&ui) && ui.master>60 && ui.master<85);
     fire(face,LV_SYMBOL_REFRESH,LV_EVENT_CLICKED);
     pump(); pump();
     assert(mx_snapshot(&ui) && ui.master==100);
     assert(command(MX_PARAMETER,25,1));
     pump();
     fire(face,LV_SYMBOL_SAVE,LV_EVENT_CLICKED);
-    assert(by_label(face,"SAVE PRESET"));
+    assert(by_label(root,"SAVE PRESET"));
     assert(mx_screen_key("MX Test",0) && mx_screen_key(NULL,LV_KEY_ENTER));
     for (unsigned i=0;i<150;i++) {
         pump();
@@ -555,6 +599,16 @@ static void graphical(bool noyu,bool fonts_only) {
     pump();
     bool read=mx_snapshot(&ui);
     assert(read && ui.bank==32);
+    assert(by_label(root,"001  Factory") && !ui.panel && !ui.preset_named);
+    assert(command(MX_PARAMETER,1,650));
+    pump();
+    fire(root,LV_SYMBOL_SAVE,LV_EVENT_CLICKED);
+    assert(by_label(root,"SAVE PRESET") && !by_label(root,"Name   /   12 characters"));
+    assert(mx_screen_key(NULL,LV_KEY_ENTER));
+    wait_for_sound("");
+    assert(by_label(root,"065  User") && ui.params[0].value==650);
+    assert(command(MX_PROGRAM,0,0) && command(MX_PROGRAM,64,0) && ui.params[0].value==650);
+    puts("PASS template inherits the selector, numbered save and recall without a panel");
     fire(root,LV_SYMBOL_SETTINGS,LV_EVENT_PRESSED);
     lv_tick_inc(2001);
     fire(root,LV_SYMBOL_SETTINGS,LV_EVENT_RELEASED);

@@ -5,7 +5,18 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum { PRESET_USER = 64, PRESET_COUNT = 128, PRESET_NONE = 128, PRESET_MAX = 65 };
+enum { PRESET_USER = 64, PRESET_COUNT = 128, PRESET_NONE = 128, PRESET_MAX = 65, PRESET_NAME_MAX = 12 };
+
+/* Existing named records use printable ASCII and reserve '*' for the edit marker. */
+static inline bool preset_name_valid(const char *name) {
+    if (!name || !*name || *name == ' ') return false;
+    for (unsigned i = 0; i <= PRESET_NAME_MAX; ++i) {
+        unsigned char c = name[i];
+        if (!c) return name[i-1] != ' ';
+        if (c < ' ' || c > '~' || c == '*') return false;
+    }
+    return false;
+}
 typedef enum {
     PRESET_OK, PRESET_EMPTY, PRESET_READ_ONLY, PRESET_INVALID, PRESET_INCOMPATIBLE,
     PRESET_CORRUPT, PRESET_IO, PRESET_BUSY, PRESET_FAILED, PRESET_LOST,

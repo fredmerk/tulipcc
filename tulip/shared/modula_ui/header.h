@@ -38,6 +38,7 @@ const char *header_identity(void);
 void header_unbind(void);
 bool header_bound(void);
 bool header_create_chrome(modula_header *bar, lv_obj_t *screen, const modula_mark *mark);
+bool header_preset_controls(modula_header *bar, lv_obj_t *screen);
 bool header_midi_controls(lv_obj_t *screen, lv_obj_t **input, lv_obj_t **channel);
 lv_obj_t *header_mark_button(lv_obj_t *parent);
 #endif
@@ -48,6 +49,7 @@ lv_obj_t *header_field(lv_obj_t *screen, const char *text, int32_t x, int32_t wi
 lv_obj_t *header_slider(lv_obj_t *parent, int32_t x, int32_t y, int32_t width);
 void header_box_style(lv_obj_t *obj, uint32_t background, uint32_t border);
 void header_dropdown_list(lv_obj_t *dropdown);
+lv_obj_t *header_keyboard(lv_obj_t *parent, lv_obj_t *field);
 /* An outside tap dismisses the panel without operating the control below. */
 bool header_popup_init(lv_obj_t *screen);
 void header_popup(lv_obj_t *trigger, lv_obj_t *panel);

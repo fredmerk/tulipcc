@@ -151,12 +151,7 @@ bool modula_noju_recovered(void) { return recovered; }
 const char *modula_noju_name(void) { return sound.name; }
 
 bool modula_noju_name_valid(const char *name) {
-    if (!name || !*name || *name == ' ') return false;
-    for (unsigned i = 0; i <= NOJU_NAME; ++i) {
-        if (!name[i]) return name[i-1] != ' ';
-        if (name[i] < ' ' || name[i] > '~' || name[i] == '*') return false;
-    }
-    return false;
+    return preset_name_valid(name);
 }
 
 static const noju_patch *noju_find_patch(noju_preset_id id) {

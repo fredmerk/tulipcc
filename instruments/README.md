@@ -21,7 +21,7 @@ tulip/esp32s3/build/modular-product. These commands do not flash a board.
 
     $out = 'tulip/esp32s3/build/packages'
     foreach ($target in 'windows-x86_64','tulip4-r11') {
-        python -B tools/build_instrument.py $target instruments/noju/instrument.c "$out/$target/noju" --product --id noju --name NOJU --description 'Dual tone synth'
+        python -B tools/build_instrument.py $target instruments/noju/instrument.c "$out/$target/noju" --product --version 2 --id noju --name NOJU --description 'Dual tone synth' --accent a04000 --schema 3
         python -B tools/build_instrument.py $target instruments/template/instrument.c "$out/$target/tp" --product --id template --name NO-TP --description 'Sine voice'
         python -B tools/build_instrument.py $target instruments/transpose/instrument.c "$out/$target/tx" --product --id template-transpose --name NO-TX --description 'Transpose'
     }
@@ -36,7 +36,8 @@ the bank. Customize the mark with --name, --accent RRGGBB and --icon
 [NO-TX](transpose/instrument.c) adds transposition without changing the
 host. [NOJU](noju/README.md) compiles the original sound implementation and
 schema into the module. [NO-YU](noyu/README.md) shows a custom performance panel.
-See the [instrument guide](../docs/INSTRUMENTS.md) for the common contracts.
+The host creates the common controls even for a module without a panel.
+See the [platform and panel ownership rules](../docs/INSTRUMENTS.md#common-modula-header).
 
 The product file instrument.mxp has a 104-byte little-endian header
 (MXW1 or MXR1, ID, entry offset, payload length, 16-byte name,

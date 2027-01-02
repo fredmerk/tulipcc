@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "module_v1.h"
 #include "panel.h"
+#include "preset_record.h"
 #define MODULA_SERVICE_CLIENT
 #include "services.h"
 
@@ -14,7 +15,8 @@ static const uint8_t factory_sounds[][CONTROL_COUNT] = {
     {46, 69, 86, 61, 73, 76, 68, 86}, /* Afterglow */
 };
 static const char *const factory_names[] = {"Dream", "Silver Air", "Afterglow"};
-enum { PRESET_NAME = 12, RECORD_SIZE = CONTROL_COUNT + PRESET_NAME };
+enum { PRESET_NAME = PRESET_NAME_MAX, RECORD_SIZE = NOYU_PRESET_SIZE };
+_Static_assert((int)CONTROL_COUNT == (int)NOYU_NAME_OFFSET, "Review NO-YU record layout");
 typedef struct {
     uint8_t values[CONTROL_COUNT];
     char name[PRESET_NAME + 1];
@@ -26,16 +28,6 @@ static const amy_voice_layout layout = {
     .lowpass = AMY_WIRE_LPF, .auxiliary = true,
     .smooth_ms = 100, .filter_smooth_ms = 120
 };
-
-static bool named(const char *name) {
-    if (!*name || *name == ' ') return false;
-    for (unsigned i = 0; i <= PRESET_NAME; i++) {
-        unsigned char c = name[i];
-        if (!c) return name[i-1] != ' ';
-        if (c < ' ' || c > '~' || c == '*') return false;
-    }
-    return false;
-}
 
 static void write_name(uint8_t *bytes, const char *name) {
     unsigned i = 0;
@@ -58,7 +50,7 @@ static bool valid(const uint8_t *bytes) {
     for (unsigned i = 0; i < CONTROL_COUNT; i++) if (bytes[i] > 100) return false;
     char name[PRESET_NAME + 1];
     read_name(name, bytes);
-    if (!named(name)) return false;
+    if (!preset_name_valid(name)) return false;
     for (unsigned i = strlen(name); i < PRESET_NAME; i++)
         if (bytes[CONTROL_COUNT+i]) return false;
     return true;
@@ -158,7 +150,7 @@ static preset_result apply(const uint8_t *bytes) {
     return result;
 }
 static preset_bank bank = {
-    .identity = MODULA_BANK_ID, .schema = 1, .size = RECORD_SIZE,
+    .identity = MODULA_BANK_ID, .schema = NOYU_PRESET_SCHEMA, .size = RECORD_SIZE,
     .factory = factory, .valid = valid, .apply = apply, .selected = PRESET_NONE,
     .legacy_schema = 1, .legacy_size = CONTROL_COUNT, .upgrade = upgrade
 };

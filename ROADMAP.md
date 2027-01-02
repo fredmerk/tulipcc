@@ -239,6 +239,10 @@ internal switching and deliberate offline maintenance. Reuse the current
 AMY, MIDI, preset and storage owners. User saves remain explicit.
 The Wi-Fi transport in #55 is deferred and does not gate this work.
 
+NOYU-001 [#41](https://github.com/fredmerk/tulipcc/issues/41) is integrated.
+[MODULAR-UI-001](https://github.com/fredmerk/tulipcc/issues/57) puts the
+common controls under Modula's ownership before NONA starts.
+
 The [SDK development workflow](instruments/README.md) covers the opt-in product
 profile. The [R11 probe results](docs/MODULAR_001.md) separate physical
 loader evidence from offline product tests. Product acceptance requires the
