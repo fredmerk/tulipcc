@@ -316,6 +316,8 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
         pump(); pump();
         assert(mx_snapshot(&ui) && ui.params[24].value>0);
         assert(command(MX_RESET,0,0) && ui.params[24].value==0);
+        pump();
+        lv_indev_read(touch);
     }
     tap(touch,60,32);
     fire(lv_layer_top(),"32   NO-YU",LV_EVENT_CLICKED);
@@ -385,6 +387,12 @@ static void noyu_graphical(lv_obj_t *root,lv_indev_t *touch,lv_display_t *displa
     tap(touch,300,475);
     for (unsigned i=0;i<28;i++) pump();
     assert(mx_snapshot(&ui) && ui.params[0].value==100 && ui.params[5].value==held_y);
+    tap(touch,350,120);
+    const uint8_t recall_pc[]={0xc0,1};
+    assert(mx_input(recall_pc,sizeof(recall_pc),1));
+    for (unsigned i=0;i<28;i++) pump();
+    mx_snapshot(&ui);
+    assert(ui.slot==1 && ui.params[0].value==90 && ui.params[5].value==0);
 
     assert(command(MX_ASSIGN,1,20) && command(MX_MIDI_SAVE,0,0));
     uint8_t cc[]={0xb0,20,64};
@@ -592,8 +600,9 @@ static void graphical(bool noyu,bool fonts_only) {
         int16_t *pcm=amy_simple_fill_buffer();
         for (int j=0;j<AMY_BLOCK_SIZE*AMY_NCHANS;j++) assert(!pcm[j]);
     }
-    pump();
+    pump(); pump();
     lv_indev_read(touch);
+    lv_obj_update_layout(root);
     tap(touch,60,32);
     fire(lv_layer_top(),"32   NO-TP",LV_EVENT_CLICKED);
     pump();

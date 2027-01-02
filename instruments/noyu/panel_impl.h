@@ -12,11 +12,12 @@ enum {
     PANEL_BG = 0x222246, CARD = 0x353570, EDGE = 0x656179, GRID_COLOR = 0x484862
 };
 typedef struct {
-    uint32_t sequence;
+    uint32_t sequence, program_generation;
     uint8_t mask, values[CONTROL_COUNT];
 } noyu_gesture;
 static noyu_gesture pending;
 static uint32_t sent_sequence;
+static uint32_t visible_program;
 static uint8_t sent_mask;
 static uint8_t preview[CONTROL_COUNT], displayed[CONTROL_COUNT], axes[2];
 static lv_obj_t *keys[CONTROL_COUNT], *fills[CONTROL_COUNT], *meters[CONTROL_COUNT];
@@ -34,13 +35,13 @@ static struct {
     bool down, held, tapped;
 } touch;
 static preset_result last_result;
-static uint32_t acknowledged;
+static uint32_t acknowledged, program_generation;
 static bool save_ack;
 static preset_session *preset_cache;
 
 typedef struct {
     uint8_t values[CONTROL_COUNT];
-    uint32_t edit_ack;
+    uint32_t edit_ack, program_generation;
     bool saving, saved;
     preset_result result;
 } noyu_readout;
@@ -318,6 +319,8 @@ static bool create_panel(const mx_widgets *api, lv_obj_t *root,
     panel_root = root;
     pending = (noyu_gesture){0};
     sent_sequence = 0;
+    visible_program = 0;
+    sent_mask = 0;
     sent_mask = 0;
     memset(&touch, 0, sizeof(touch));
     memset(displayed, 255, sizeof(displayed));
@@ -374,6 +377,14 @@ static void sync_panel(const mx_readout *record) {
      * Other values follow the owner, including MIDI and recalled presets. */
     noyu_readout view;
     memcpy(&view,record->data,sizeof(view));
+    if (visible_program != view.program_generation) {
+        /* A preset recall replaces the sound. Drop an older drag or
+         * scheduled XY return instead of applying it to the new preset. */
+        visible_program = view.program_generation;
+        pending.mask = sent_mask = return_step = 0;
+        if (touch.down) highlight_value(touch.id,false);
+        pad_down = touch.down = touch.held = touch.tapped = false;
+    }
     if (view.edit_ack == sent_sequence) sent_mask = 0;
     if (!sent_mask) sent_sequence = view.edit_ack;
     unsigned local = pending.mask | sent_mask;
@@ -404,6 +415,7 @@ static bool take_panel(mx_gesture *record) {
     }
     if (!pending.mask) return false;
     pending.sequence = ++sent_sequence;
+    pending.program_generation = visible_program;
     sent_mask = pending.mask;
     memcpy(record->data, &pending, sizeof(pending));
     pending = (noyu_gesture){0};
@@ -417,6 +429,7 @@ static void read_panel(mx_readout *record, preset_session *cache, unsigned maste
     preset_cache = cache;
     noyu_readout view = {
         .edit_ack = acknowledged,
+        .program_generation = program_generation,
         .saving = cache->target != PRESET_NONE,
         .saved = save_ack, .result = last_result
     };
@@ -432,6 +445,7 @@ static mx_action apply_panel(const mx_gesture *record, preset_session *cache, in
     last_result = PRESET_OK;
     if (!gesture.mask) return MX_REJECTED;
     acknowledged = gesture.sequence;
+    if (gesture.program_generation != program_generation) return MX_REJECTED;
     noyu_state next = *active;
     for (unsigned i = 0; i < CONTROL_COUNT; i++)
         if (gesture.mask & (1u << i)) {
@@ -448,6 +462,7 @@ static void saved_panel(const preset_job *job) {
 }
 static void program_panel(unsigned slot, bool ok) {
     (void)slot;
+    program_generation++;
     last_result = ok ? PRESET_OK : PRESET_EMPTY;
     save_ack = false;
 }
